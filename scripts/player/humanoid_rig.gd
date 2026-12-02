@@ -1,25 +1,25 @@
 extends Node3D
 class_name HumanoidRig
-## Rig humanoide articulado provisório (1,80 m), construído por código.
+## Rig humanoide articulado (1,80 m), construído por código.
 ##
-## Substitui o "boneco de blocos" por um corpo com proporções humanas e
-## articulações reais (ombro, cotovelo, pulso, quadril, joelho, tornozelo).
-## As meshes são formas arredondadas (cápsulas e esferas) para leitura
-## anatômica, sem rosto e sem partes íntimas.
+## Aparência inspirada em manequins de aplicativos de academia: membros com
+## volume muscular (cilindros cônicos + esferas nas articulações), tronco
+## arredondado (peito, abdômen e pelve), pescoço, mãos e pés proporcionais.
+## Sem rosto detalhado e sem partes íntimas.
 ##
-## A estrutura é uma hierarquia de pivôs (solução equivalente a Skeleton3D
-## para um rig provisório): cada articulação é um Node3D cuja rotação move a
-## parte correspondente. Isso permite que o AnimationController anime as
-## articulações de verdade, e mantém a porta aberta para trocar por um
-## Skeleton3D/AnimationPlayer definitivo no futuro (basta manter a API).
+## Hierarquia de pivôs articulados (equivalente a Skeleton3D para um rig
+## provisório): cada articulação é um Node3D cuja rotação move a parte
+## correspondente. O AnimationController anima as articulações de verdade e a
+## estrutura aceita trocar por Skeleton3D/AnimationPlayer definitivo mantendo
+## a API (get_joint/reset_pose/joint_height).
 ##
-## Alturas de referência (mundo, personagem em pé, pés em y=0):
+## Alturas de referência (mundo, em pé, pés em y=0):
 ##   tornozelo 0.09 · joelho 0.48 · quadril 0.92 · ombro 1.45 ·
-##   pescoço 1.48 · cabeça (centro) 1.67 · topo da cabeça 1.80.
+##   pescoço 1.48 · cabeça (centro) 1.67 · topo 1.80.
 
 const TOTAL_HEIGHT: float = 1.80
 
-# Articulações (pivôs) — preenchidas em _build().
+# Articulações (pivôs).
 var pelvis: Node3D
 var spine: Node3D
 var neck: Node3D
@@ -48,7 +48,6 @@ func _ready() -> void:
 	ensure_built()
 
 
-## Constrói o rig uma única vez. Seguro para chamar várias vezes.
 func ensure_built() -> void:
 	if _built:
 		return
@@ -58,57 +57,68 @@ func ensure_built() -> void:
 
 
 func _make_materials() -> void:
-	_mat_shirt = _material(Color(0.34, 0.45, 0.62), 0.8)
-	_mat_pants = _material(Color(0.2, 0.22, 0.28), 0.9)
-	_mat_skin = _material(Color(0.8, 0.63, 0.5), 0.75)
-	_mat_shoe = _material(Color(0.1, 0.1, 0.12), 0.85)
+	# Paleta neutra tipo "manequim de app de academia", com leve variação.
+	_mat_shirt = _material(Color(0.30, 0.40, 0.55), 0.72)
+	_mat_pants = _material(Color(0.17, 0.19, 0.24), 0.82)
+	_mat_skin = _material(Color(0.78, 0.62, 0.50), 0.68)
+	_mat_shoe = _material(Color(0.09, 0.09, 0.11), 0.75)
 
 
 func _build_body() -> void:
-	# --- Quadril / pelve ---
+	# --- Pelve / glúteos ---
 	pelvis = _pivot(self, "Pelvis", Vector3(0, 0.92, 0))
-	var hips := _sphere(pelvis, 0.16, 0.26, Vector3(0, -0.01, 0), _mat_pants)
-	hips.scale = Vector3(1.12, 0.82, 0.92)
+	var glutes := _sphere(pelvis, 0.155, 0.24, Vector3(0, -0.02, 0.02), _mat_pants)
+	glutes.scale = Vector3(1.16, 0.80, 0.96)
 
-	# --- Coluna / tronco ---
+	# --- Tronco (coluna) em três volumes: abdômen, peito, trapézio ---
 	spine = _pivot(pelvis, "Spine", Vector3(0, 0, 0))
-	var torso := _capsule(spine, 0.155, 0.54, Vector3(0, 0.27, 0), _mat_shirt)
-	torso.scale = Vector3(1.0, 1.0, 0.82)
-	# Peito levemente mais largo.
-	var chest := _sphere(spine, 0.19, 0.30, Vector3(0, 0.40, 0), _mat_shirt)
-	chest.scale = Vector3(1.0, 0.7, 0.8)
+	var abdomen := _sphere(spine, 0.145, 0.30, Vector3(0, 0.13, 0), _mat_shirt)
+	abdomen.scale = Vector3(1.02, 0.95, 0.74)
+	var chest := _sphere(spine, 0.19, 0.36, Vector3(0, 0.36, -0.005), _mat_shirt)
+	chest.scale = Vector3(1.08, 0.86, 0.74)
+	var traps := _sphere(spine, 0.15, 0.20, Vector3(0, 0.50, 0), _mat_shirt)
+	traps.scale = Vector3(1.15, 0.55, 0.75)
 
 	# --- Pescoço e cabeça ---
 	neck = _pivot(spine, "Neck", Vector3(0, 0.56, 0))
-	_capsule(neck, 0.05, 0.14, Vector3(0, 0.07, 0), _mat_skin)
+	_cyl(neck, 0.052, 0.058, 0.13, Vector3(0, 0.06, 0), _mat_skin)
 	head = _pivot(neck, "Head", Vector3(0, 0.19, 0))
-	var skull := _sphere(head, 0.105, 0.26, Vector3.ZERO, _mat_skin)
-	skull.scale = Vector3(0.92, 1.0, 0.98)
+	var skull := _sphere(head, 0.105, 0.26, Vector3(0, 0.0, 0.0), _mat_skin)
+	skull.scale = Vector3(0.90, 1.0, 0.96)
+	# Mandíbula/queixo sutil (dá leitura de cabeça humana, sem rosto).
+	var jaw := _sphere(head, 0.075, 0.12, Vector3(0, -0.075, -0.03), _mat_skin)
+	jaw.scale = Vector3(0.9, 0.85, 0.9)
 
-	# --- Braços ---
-	shoulder_l = _pivot(spine, "ShoulderL", Vector3(-0.185, 0.53, 0))
+	# --- Braços (ombro → cotovelo → pulso) ---
+	shoulder_l = _pivot(spine, "ShoulderL", Vector3(-0.195, 0.50, 0))
+	shoulder_l.rotation.z = deg_to_rad(8.0)
 	_arm(shoulder_l, true)
-	shoulder_r = _pivot(spine, "ShoulderR", Vector3(0.185, 0.53, 0))
+	shoulder_r = _pivot(spine, "ShoulderR", Vector3(0.195, 0.50, 0))
+	shoulder_r.rotation.z = deg_to_rad(-8.0)
 	_arm(shoulder_r, false)
 
-	# --- Pernas ---
-	hip_l = _pivot(pelvis, "HipL", Vector3(-0.09, 0, 0))
+	# --- Pernas (quadril → joelho → tornozelo) ---
+	hip_l = _pivot(pelvis, "HipL", Vector3(-0.095, -0.02, 0))
 	_leg(hip_l, true)
-	hip_r = _pivot(pelvis, "HipR", Vector3(0.09, 0, 0))
+	hip_r = _pivot(pelvis, "HipR", Vector3(0.095, -0.02, 0))
 	_leg(hip_r, false)
 
 
 func _arm(shoulder: Node3D, is_left: bool) -> void:
-	_sphere(shoulder, 0.072, 0.144, Vector3.ZERO, _mat_shirt)
-	_capsule(shoulder, 0.055, 0.30, Vector3(0, -0.15, 0), _mat_shirt)
+	# Deltóide arredondado.
+	var delt := _sphere(shoulder, 0.078, 0.15, Vector3(0, 0.01, 0), _mat_shirt)
+	delt.scale = Vector3(1.0, 0.95, 1.0)
+	# Bíceps/tríceps (cilindro cônico).
+	_cyl(shoulder, 0.062, 0.048, 0.30, Vector3(0, -0.15, 0), _mat_shirt)
 	var elbow := _pivot(shoulder, "Elbow", Vector3(0, -0.30, 0))
-	_sphere(elbow, 0.052, 0.104, Vector3.ZERO, _mat_skin)
-	_capsule(elbow, 0.047, 0.28, Vector3(0, -0.14, 0), _mat_skin)
-	var wrist := _pivot(elbow, "Wrist", Vector3(0, -0.28, 0))
-	_sphere(wrist, 0.043, 0.086, Vector3.ZERO, _mat_skin)
-	# Mão: pequena, achatada e alongada (sem dedos detalhados).
-	var hand := _sphere(wrist, 0.045, 0.11, Vector3(0, -0.055, 0), _mat_skin)
-	hand.scale = Vector3(0.85, 1.15, 0.55)
+	_sphere(elbow, 0.05, 0.10, Vector3.ZERO, _mat_skin)
+	# Antebraço (mais fino no pulso).
+	_cyl(elbow, 0.05, 0.035, 0.27, Vector3(0, -0.135, 0), _mat_skin)
+	var wrist := _pivot(elbow, "Wrist", Vector3(0, -0.27, 0))
+	_sphere(wrist, 0.04, 0.08, Vector3.ZERO, _mat_skin)
+	# Mão: palma achatada e alongada.
+	var hand := _sphere(wrist, 0.045, 0.115, Vector3(0, -0.06, -0.005), _mat_skin)
+	hand.scale = Vector3(0.8, 1.15, 0.5)
 	if is_left:
 		elbow_l = elbow
 		wrist_l = wrist
@@ -118,15 +128,16 @@ func _arm(shoulder: Node3D, is_left: bool) -> void:
 
 
 func _leg(hip: Node3D, is_left: bool) -> void:
-	_sphere(hip, 0.085, 0.17, Vector3.ZERO, _mat_pants)
-	_capsule(hip, 0.075, 0.44, Vector3(0, -0.22, 0), _mat_pants)
+	# Coxa (quadríceps) cônica, mais grossa em cima.
+	_cyl(hip, 0.10, 0.068, 0.44, Vector3(0, -0.22, 0), _mat_pants)
 	var knee := _pivot(hip, "Knee", Vector3(0, -0.44, 0))
-	_sphere(knee, 0.07, 0.14, Vector3.ZERO, _mat_pants)
-	_capsule(knee, 0.06, 0.39, Vector3(0, -0.195, 0), _mat_pants)
+	_sphere(knee, 0.068, 0.13, Vector3.ZERO, _mat_pants)
+	# Panturrilha cônica.
+	_cyl(knee, 0.068, 0.042, 0.39, Vector3(0, -0.195, 0), _mat_pants)
 	var ankle := _pivot(knee, "Ankle", Vector3(0, -0.39, 0))
-	_sphere(ankle, 0.05, 0.10, Vector3.ZERO, _mat_shoe)
-	# Pé alongado para frente (-Z) com sola baixa.
-	var foot := _box(ankle, Vector3(0.10, 0.07, 0.26), Vector3(0, -0.045, -0.06), _mat_shoe)
+	_sphere(ankle, 0.048, 0.096, Vector3.ZERO, _mat_shoe)
+	# Pé alongado para frente (-Z), sola no chão.
+	var foot := _box(ankle, Vector3(0.095, 0.085, 0.25), Vector3(0, -0.045, -0.055), _mat_shoe)
 	foot.scale = Vector3(1.0, 1.0, 1.0)
 	if is_left:
 		knee_l = knee
@@ -146,12 +157,14 @@ func _pivot(parent: Node3D, node_name: String, pos: Vector3) -> Node3D:
 	return n
 
 
-func _capsule(parent: Node3D, radius: float, length: float, pos: Vector3, mat: Material) -> MeshInstance3D:
-	var mesh := CapsuleMesh.new()
-	mesh.radius = radius
-	mesh.height = maxf(length, radius * 2.0 + 0.001)
-	mesh.radial_segments = 12
-	mesh.rings = 4
+## Cilindro cônico (topo/base com raios diferentes) para membros com volume.
+func _cyl(parent: Node3D, top_r: float, bot_r: float, length: float, pos: Vector3, mat: Material) -> MeshInstance3D:
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = top_r
+	mesh.bottom_radius = bot_r
+	mesh.height = length
+	mesh.radial_segments = 14
+	mesh.rings = 2
 	mesh.material = mat
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
@@ -164,8 +177,8 @@ func _sphere(parent: Node3D, radius: float, height: float, pos: Vector3, mat: Ma
 	var mesh := SphereMesh.new()
 	mesh.radius = radius
 	mesh.height = height
-	mesh.radial_segments = 14
-	mesh.rings = 7
+	mesh.radial_segments = 16
+	mesh.rings = 8
 	mesh.material = mat
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
@@ -194,7 +207,6 @@ func _material(color: Color, roughness: float) -> StandardMaterial3D:
 
 # ------------------------------------------------------------- API ---------
 
-## Altura total oficial do personagem.
 func total_height() -> float:
 	return TOTAL_HEIGHT
 
@@ -208,7 +220,6 @@ func measured_height() -> float:
 	return 0.0 if lo == INF else (hi - lo)
 
 
-## Acumula os limites verticais (mundo) de todas as MeshInstance3D filhas.
 func _mesh_bounds(node: Node, acc: Array) -> Array:
 	var lo: float = acc[0]
 	var hi: float = acc[1]
@@ -237,7 +248,6 @@ func _mesh_bounds(node: Node, acc: Array) -> Array:
 	return [lo, hi]
 
 
-## Retorna o pivô de uma articulação pelo nome lógico.
 func get_joint(joint_name: String) -> Node3D:
 	ensure_built()
 	match joint_name:
@@ -260,7 +270,6 @@ func get_joint(joint_name: String) -> Node3D:
 		_: return null
 
 
-## Nomes lógicos de todas as articulações (útil em testes/HUD).
 func joint_names() -> Array:
 	return [
 		"pelvis", "spine", "neck", "head",
@@ -271,8 +280,6 @@ func joint_names() -> Array:
 	]
 
 
-## Altura local (no espaço do rig) de uma articulação, útil para testes de
-## proporção. Retorna -1.0 se não existir.
 func joint_height(joint_name: String) -> float:
 	var j := get_joint(joint_name)
 	if j == null:
@@ -280,15 +287,14 @@ func joint_height(joint_name: String) -> float:
 	return (global_transform.affine_inverse() * j.global_position).y
 
 
-## Repõe o rig na pose neutra (em pé, braços levemente flexionados).
 func reset_pose() -> void:
 	ensure_built()
 	pelvis.position.y = 0.92
 	spine.rotation = Vector3.ZERO
 	neck.rotation = Vector3.ZERO
 	head.rotation = Vector3.ZERO
-	for s in [shoulder_l, shoulder_r]:
-		s.rotation = Vector3.ZERO
+	shoulder_l.rotation = Vector3(0.0, 0.0, deg_to_rad(8.0))
+	shoulder_r.rotation = Vector3(0.0, 0.0, deg_to_rad(-8.0))
 	for e in [elbow_l, elbow_r]:
 		e.rotation = Vector3(0.22, 0.0, 0.0)
 	for w in [wrist_l, wrist_r]:

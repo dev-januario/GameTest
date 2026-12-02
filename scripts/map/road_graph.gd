@@ -1,0 +1,288 @@
+extends RefCounted
+class_name RoadGraph
+## Grafo viário direcionado, usado pelo GPS.
+##
+## Cada cruzamento é um nó; cada trecho de via entre dois cruzamentos é uma
+## aresta. Vias de mão única geram aresta só no sentido permitido, então uma
+## rota nunca "volta pela contramão". O custo é TEMPO (comprimento /
+## velocidade de projeto), portanto o A* prefere avenidas e a rodovia mesmo
+## quando o caminho geométrico é um pouco mais longo.
+##
+## Também expõe consultas de proximidade para transformar a posição do
+## jogador e o POI de destino em nós do grafo.
+
+## nós: Array[Vector2] (posição no plano XZ)
+var nodes: Array[Vector2] = []
+## arestas de saída: adjacency[i] = Array[{to: int, road: int, cost: float, len: float}]
+var adjacency: Array[Array] = []
+## arestas completas: {from, to, road, len, cost, class}
+var edges: Array[Dictionary] = []
+
+var _data: CityMapData
+
+
+func build(data: CityMapData) -> void:
+	_data = data
+	nodes.clear()
+	adjacency.clear()
+	edges.clear()
+
+	var index_by_pos := {}
+	for node in data.intersections:
+		var pos: Vector2 = node["pos"]
+		index_by_pos[_key(pos)] = nodes.size()
+		nodes.append(pos)
+		adjacency.append([])
+
+	for node in data.intersections:
+		var from_pos: Vector2 = node["pos"]
+		var from_idx: int = index_by_pos[_key(from_pos)]
+		for road_id in node["roads"]:
+			var road := _road_by_id(int(road_id))
+			if road.is_empty():
+				continue
+			# Encontra o cruzamento vizinho nesta mesma via.
+			var to_idx := _neighbor_along(road, from_pos, index_by_pos)
+			if to_idx < 0 or to_idx == from_idx:
+				continue
+			_add_edge(from_idx, to_idx, road)
+
+
+func _key(pos: Vector2) -> String:
+	return "%d_%d" % [roundi(pos.x * 10.0), roundi(pos.y * 10.0)]
+
+
+func _road_by_id(id: int) -> Dictionary:
+	for road in _data.roads:
+		if int(road["id"]) == id:
+			return road
+	return {}
+
+
+## Procura, ao longo da via, o cruzamento mais próximo na direção de b.
+func _neighbor_along(road: Dictionary, from_pos: Vector2, index_by_pos: Dictionary) -> int:
+	var a: Vector2 = road["a"]
+	var b: Vector2 = road["b"]
+	var dir := (b - a).normalized()
+	var best := -1
+	var best_dist := INF
+	for node in _data.intersections:
+		var pos: Vector2 = node["pos"]
+		if pos.distance_to(from_pos) < 0.5:
+			continue
+		# O nó precisa estar sobre esta via (mesma reta).
+		if absf((pos - a).cross(dir)) > 0.6:
+			continue
+		var along := (pos - from_pos).dot(dir)
+		if along <= 0.5:
+			continue
+		if along < best_dist:
+			best_dist = along
+			best = int(index_by_pos[_key(pos)])
+	return best
+
+
+func _add_edge(from_idx: int, to_idx: int, road: Dictionary) -> void:
+	var a: Vector2 = nodes[from_idx]
+	var b: Vector2 = nodes[to_idx]
+	var length := a.distance_to(b)
+	var cls := int(road["class"])
+	var speed := CityTypes.road_speed(cls)
+	var cost := length / maxf(1.0, speed)
+	var one_way := bool(road.get("one_way", false))
+	var dir: Vector2 = road.get("dir", Vector2.ZERO)
+
+	# Direção permitida (para vias de mão única, respeita o sentido).
+	var allowed_forward := true
+	var allowed_backward := true
+	if one_way:
+		var travel := (b - a).normalized()
+		var dot := travel.dot(dir)
+		allowed_forward = dot >= -0.01
+		allowed_backward = dot <= 0.01
+
+	if allowed_forward:
+		_register(from_idx, to_idx, road, length, cost, cls)
+	if allowed_backward:
+		_register(to_idx, from_idx, road, length, cost, cls)
+
+
+func _register(from_idx: int, to_idx: int, road: Dictionary, length: float,
+		cost: float, cls: int) -> void:
+	var edge := {
+		"from": from_idx,
+		"to": to_idx,
+		"road": int(road["id"]),
+		"len": length,
+		"cost": cost,
+		"class": cls,
+	}
+	edges.append(edge)
+	adjacency[from_idx].append({
+		"to": to_idx,
+		"road": int(road["id"]),
+		"cost": cost,
+		"len": length,
+	})
+
+
+# ------------------------------------------------------------ Consultas -----
+
+## Nó mais próximo de um ponto do plano (busca linear; o grafo tem poucos nós).
+func nearest_node(point: Vector2) -> int:
+	var best := -1
+	var best_dist := INF
+	for i in nodes.size():
+		var d := nodes[i].distance_squared_to(point)
+		if d < best_dist:
+			best_dist = d
+			best = i
+	return best
+
+
+func node_position(index: int) -> Vector2:
+	if index < 0 or index >= nodes.size():
+		return Vector2.ZERO
+	return nodes[index]
+
+
+## A* com heurística de distância/velocidade máxima (admissível).
+## Devolve {"found": bool, "path": Array[int], "cost": float}.
+func find_path(start_idx: int, goal_idx: int) -> Dictionary:
+	if start_idx < 0 or goal_idx < 0 or nodes.is_empty():
+		return {"found": false, "path": [], "cost": INF}
+	if start_idx == goal_idx:
+		return {"found": true, "path": [start_idx], "cost": 0.0}
+
+	var count := nodes.size()
+	var open := [start_idx]
+	var came_from := {}
+	var g_score := {}
+	g_score[start_idx] = 0.0
+	var f_score := {}
+	f_score[start_idx] = _heuristic(start_idx, goal_idx)
+	var closed := {}
+
+	while not open.is_empty():
+		# Extrai o nó com menor f (lista pequena: busca linear é suficiente).
+		var best_i := 0
+		var best_f := INF
+		for i in open.size():
+			var f := float(f_score.get(open[i], INF))
+			if f < best_f:
+				best_f = f
+				best_i = i
+		var current: int = open[best_i]
+		if current == goal_idx:
+			return {"found": true, "path": _reconstruct(came_from, current),
+				"cost": float(g_score.get(current, INF))}
+		open.remove_at(best_i)
+		closed[current] = true
+
+		for edge in adjacency[current]:
+			var neighbor := int(edge["to"])
+			if closed.has(neighbor):
+				continue
+			var tentative := float(g_score.get(current, INF)) + float(edge["cost"])
+			if tentative < float(g_score.get(neighbor, INF)):
+				came_from[neighbor] = current
+				g_score[neighbor] = tentative
+				f_score[neighbor] = tentative + _heuristic(neighbor, goal_idx)
+				if not open.has(neighbor):
+					open.append(neighbor)
+	return {"found": false, "path": [], "cost": INF}
+
+
+func _heuristic(a: int, b: int) -> float:
+	# Velocidade máxima do mapa => heurística nunca superestima o custo real.
+	var dist := nodes[a].distance_to(nodes[b])
+	return dist / CityTypes.road_speed(CityTypes.RoadClass.HIGHWAY)
+
+
+func _reconstruct(came_from: Dictionary, current: int) -> Array[int]:
+	var path: Array[int] = [current]
+	while came_from.has(current):
+		current = int(came_from[current])
+		path.push_front(current)
+	return path
+
+
+## Converte um caminho de nós em pontos de rota para desenho (XZ).
+## Aceita Array sem tipo porque o resultado do A* é um Array genérico.
+func path_points(path: Array) -> PackedVector2Array:
+	var points := PackedVector2Array()
+	for idx in path:
+		points.append(nodes[int(idx)])
+	return points
+
+
+## Comprimento total de um caminho de nós (m).
+func path_length(path: Array) -> float:
+	var total := 0.0
+	for i in range(1, path.size()):
+		total += nodes[int(path[i - 1])].distance_to(nodes[int(path[i])])
+	return total
+
+
+func is_physically_connected() -> bool:
+	# Conectividade FÍSICA: ignora o sentido das vias e verifica se todos os
+	# nós formam um único componente (nenhum cruzamento isolado).
+	if nodes.is_empty():
+		return false
+	var undirected := _undirected_adjacency()
+	var visited := {}
+	var stack: Array[int] = [0]
+	visited[0] = true
+	while not stack.is_empty():
+		var cur: int = stack.pop_back()
+		for nxt in undirected[cur]:
+			if not visited.has(int(nxt)):
+				visited[int(nxt)] = true
+				stack.append(int(nxt))
+	return visited.size() == nodes.size()
+
+
+## Conectividade DIRIGIDA: todo nó deve ser alcançável a partir do centro.
+## Detecta becos sem saída causados por ruas de mão única mal encadeadas.
+func is_strongly_reachable() -> bool:
+	if nodes.is_empty():
+		return false
+	var start := nearest_node(Vector2.ZERO)
+	var visited := {start: true}
+	var stack: Array[int] = [start]
+	while not stack.is_empty():
+		var cur: int = stack.pop_back()
+		for edge in adjacency[cur]:
+			var nxt := int(edge["to"])
+			if not visited.has(nxt):
+				visited[nxt] = true
+				stack.append(nxt)
+	return visited.size() == nodes.size()
+
+
+func _undirected_adjacency() -> Array[Array]:
+	var undirected: Array[Array] = []
+	undirected.resize(nodes.size())
+	for i in nodes.size():
+		undirected[i] = []
+	for i in adjacency.size():
+		for edge in adjacency[i]:
+			var to := int(edge["to"])
+			undirected[i].append(to)
+			undirected[to].append(i)
+	return undirected
+
+
+func orphan_nodes() -> Array[int]:
+	# Nós sem nenhuma aresta de entrada nem de saída.
+	var has_edge := {}
+	for i in adjacency.size():
+		if not adjacency[i].is_empty():
+			has_edge[i] = true
+		for e in adjacency[i]:
+			has_edge[int(e["to"])] = true
+	var orphans: Array[int] = []
+	for i in nodes.size():
+		if not has_edge.has(i):
+			orphans.append(i)
+	return orphans

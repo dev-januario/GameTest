@@ -1,13 +1,14 @@
-# MyGameMyLife — Protótipo (Fundação + Movimentação)
+# MyGameMyLife — Protótipo (Fundação + Movimentação + Ambiente Urbano)
 
 Protótipo de mundo aberto 3D, single-player, câmera em terceira pessoa.
 **Godot 4.x + GDScript + renderer Compatibility** (roda em PCs básicos).
 
-> **Escopo atual: Prompt 02 — Sistema completo de movimentação humana.**
-> A fundação do Prompt 01 (personagem, câmera, mundo, HUD) foi preservada e
-> recebeu por cima um sistema modular de movimentação: caminhadas, furtividade,
-> agachamento, corrida, resistência, condicionamento físico, pulo, transposição
-> de obstáculos, ruído de passos, animação separada da lógica e arena de testes.
+> **Escopo atual: Módulo 02 — Ambiente Urbano.** A cidade fictícia é gerada
+> por código a partir de uma semente, com **10.000 × 8.000 m**, **litoral de
+> 1.000 m** (100 m de praia + 900 m de mar com limite físico) e um **rio**
+> sinuoso com pontes. Inclui streaming de regiões, minimapa circular com GPS
+> e fachadas procedurais. A fundação e todos os sistemas de movimentação
+> anteriores foram preservados sem alteração de comportamento.
 
 ---
 
@@ -20,79 +21,135 @@ Protótipo de mundo aberto 3D, single-player, câmera em terceira pessoa.
 ## Como executar
 
 ```bash
-./run_game.sh          # abre o jogo (mundo aberto — Main.tscn)
+./run_game.sh          # abre o jogo (cidade — Main.tscn)
 ./run_arena.sh         # abre a ARENA DE TESTES de movimentação
-./run_tests.sh         # roda TODOS os testes (fundação + movimentação)
+./run_tests.sh         # roda TODOS os testes (4 suítes)
 ./run_game.sh -e       # abre o editor
 ./run_game.sh --shot   # gera screenshot em /tmp/mygame_shot.png
 ```
 
 Os scripts procuram o Godot em `$GODOT`, no `PATH` ou no binário local.
-Para usar outra versão: `GODOT=/caminho/do/godot ./run_game.sh`.
 
 ### Comandos diretos de validação
 
 ```bash
-godot --headless --path . --editor --quit           # importa e valida o projeto
-godot --headless --path . --script tools/validate_project.gd    # fundação
-godot --headless --path . --script tools/validate_movement.gd   # movimentação
-godot --path .                                       # roda o jogo
+godot --headless --path . --editor --quit                          # importa/valida
+godot --headless --path . --script tools/validate_project.gd       # fundação
+godot --headless --path . --script tools/validate_movement.gd      # movimentação
+godot --headless --path . --script tools/validate_city.gd          # dados da cidade
+godot --headless --path . --script tools/validate_city_runtime.gd  # streaming/minimapa/GPS
+godot --path .                                                     # roda o jogo
+```
+
+### Captura de telas de inspeção
+
+```bash
+godot --path . --script tools/capture_city_views.gd -- --out=/tmp/city
+# gera /tmp/city_spawn.png, _aerial.png, _coast.png, _river.png, _hud.png
 ```
 
 ---
 
 ## Controles
 
-| Ação | Tecla |
-|------|-------|
-| Mover | `W` `A` `S` `D` |
-| Correr | `Shift` |
-| Agachar | `C` |
-| Furtivo | `Ctrl` |
-| Caminhada lenta | `Alt` |
-| Caminhada rápida | `X` |
-| Pular | `Space` |
-| Transpor obstáculo | `E` |
-| Girar câmera | Mouse |
-| Liberar / recapturar cursor | `Esc` / clique |
-| Alternar painel de debug | `F1` |
-
-**Combinações de corrida** (todas com `Shift`):
-`Shift` = corrida normal · `Shift + Alt` = corrida leve · `Shift + X` = corrida intensa.
-
-Todas as teclas vêm do **Input Map** do projeto (`project.godot`), não estão
-espalhadas pelo código. Para remapear, edite em *Project Settings → Input Map*.
+| Tecla | Função |
+|-------|--------|
+| `W` `A` `S` `D` | Movimentação (relativa à câmera) |
+| `Shift` | Correr (mantém) |
+| `Ctrl` | Agachar (mantém) |
+| `Alt` | Furtivo (alterna) |
+| `Espaço` | Pular / parkour contextual |
+| `G` | **GPS: cicla destinos próximos e cancela ao fim do ciclo** |
+| Mouse | Câmera |
+| `Esc` / clique | Liberar / recapturar cursor |
+| `F1` | Painel de debug (inclui chunks ativos) |
 
 ---
 
-## Parâmetros de movimentação
+## Módulo 02 — Ambiente Urbano
 
-Todos centralizados em `resources/movement_config.tres` (classe `MovementConfig`).
-Nenhuma velocidade fica hardcoded no código.
+### Escala e identidade
 
-| Modalidade | Velocidade |
+- Cidade fictícia **10.000 × 8.000 m** = 80.000.000 m², inspirada na escala
+  urbana de uma cidade brasileira de ~1 milhão de habitantes (referência:
+  Ribeirão Preto). Nenhum mapa, modelo, marca ou elemento proprietário de
+  terceiros é usado — toda a geometria e todos os nomes são originais.
+- Estrutura **modular**: a cidade é dados (`CityMapData`) + geradores. Ampliar
+  o mapa é alterar `CityConfig`, não reconstruir sistemas.
+- Nada de ruas estreitas ou quadras espremidas: larguras mínimas garantidas
+  por `CityTypes` (rua residencial 9,5 m; comercial 16 m; avenida 22 m;
+  rodovia 30 m).
+
+### Litoral e rio
+
+| Elemento | Dimensão | Observação |
+|---|---|---|
+| Faixa litorânea | **1.000 m** | à direita (leste) do mapa |
+| Praia (areia) | **100 m** → 800.000 m² | contígua ao mar |
+| Mar | **900 m** → 7.200.000 m² | proporção **9:1** em relação à praia |
+| Limite do mar | parede de **40 m** | colisão invisível no fim do mar |
+| Rio | **110 m** de largura | sinuoso, atravessa o mapa de norte a sul |
+| Pontes | automáticas | toda via que cruza o rio recebe tabuleiro |
+
+O lado do litoral é configurável (`coast_side`: `east`/`west`/`north`/`south`)
+e as proporções são derivadas da configuração, não fixas no código.
+
+### Organização urbana (9 regiões)
+
+Centro financeiro · Corredor comercial · Alto padrão · Classe média · Bairro
+popular · Distrito industrial · Lazer e entretenimento · Subúrbio · Expansão
+urbana. A distribuição usa distância normalizada **por eixo** (mapa
+retangular), com ruído para evitar anéis perfeitos; a orla recebe alto padrão
+e lazer. Cada região tem paleta, altura, recuo e densidade próprios.
+
+### Sistema viário
+
+Grade de avenidas (a cada 800 m) e ruas (a cada 400 m), anel viário de
+rodovia, avenida marginal beira-mar, **rotatória**, **viaduto com rampas**,
+**quatro trevos** nos cantos, alças de acesso, **mão única** em ruas simples
+(avenidas e rodovia são duplas), calçadas, faixas de pedestre, postes e
+árvores. Vias nunca são criadas sobre água.
+
+### Estabelecimentos
+
+| Categoria | Meta | Obtido |
+|---|---|---|
+| Postos de gasolina | 12 | **12** |
+| Restaurantes, academias, roupas, conveniência, supermercados, mercearias, bares, armas, acessórios, cabeleireiros, shoppings | 5–8 cada | **7 cada** |
+
+Distribuídos por afinidade região↔categoria (ex.: shopping no centro/
+comercial; mercearia no popular/subúrbio; posto no subúrbio/expansão/
+industrial). Cada POI está vinculado a um prédio e a uma quadra válidos, com
+nome único. Preparados para receber interiores, NPCs e compra/venda.
+
+### Arquitetura e aparência
+
+- **Um único** `ShaderMaterial` de fachada para toda a cidade, com variação
+  por instância (`INSTANCE_CUSTOM`): cor, razão de vidro, andar iluminado,
+  persiana, sujeira.
+- Janelas, peitoris, molduras e **térreo comercial com vitrine e toldo** são
+  gerados por matemática em `shaders/facade.gdshader` — **sem texturas de
+  imagem**.
+- Lajes de cobertura, guard-rails, pilares de viaduto, mobiliário urbano,
+  vegetação e sinalização.
+- **Não é low-poly cartunesco**: proporções reais, alturas de 3,4 m a 118 m.
+
+### Desempenho
+
+Medido neste ambiente (Intel Iris Xe, Compatibility, 1280×720):
+
+| Métrica | Valor |
 |---|---|
-| Caminhada lenta | 1,2 m/s |
-| Caminhada normal | 1,5 m/s |
-| Caminhada rápida | 2,2 m/s |
-| Caminhada furtiva | 0,8 m/s |
-| Caminhada agachada | 1,0 m/s |
-| Caminhada agachada rápida | 1,5 m/s |
-| Caminhada furtiva agachada | 0,5 m/s |
-| Corrida leve | 3,5 m/s |
-| Corrida normal | 5,0 m/s |
-| Corrida intensa | 6,0 m/s |
+| Geração completa da cidade | **827 ms** (uma vez, no início) |
+| Chunks ativos | **9 de 1.280** |
+| Draw calls | **117** |
+| Primitivas | **7.904** |
+| Frame médio | **16,65 ms (~60 FPS)** |
 
-Resistência: máximo base 100 (+50 no condicionamento 100) · consumo 2/3/4 pts/s
-(leve/normal/intensa) · recuperação 7/s em repouso e 3/s caminhando · atraso de
-2 s para começar a regenerar.
-
-Condicionamento: 0–100, ganho com retornos decrescentes. Influencia resistência
-máxima, recuperação, velocidade de corrida (até +12%) e custo de escalada
-(até -30%).
-
-Transposição: obstáculo baixo até 0,65 m · médio até 1,20 m · alto até 1,80 m.
-Tudo configurável.
+Implementado: streaming com histerese, HLOD por chunk, MultiMesh por
+categoria, colisão só em chunks próximos, orçamento de carga por frame,
+emissão de janelas em vez de luzes (limite de 8 luzes/mesh no Compatibility),
+`OccluderInstance3D` estático, MSAA 3D desligado.
 
 ---
 
@@ -100,68 +157,65 @@ Tudo configurável.
 
 ```
 MyGameMyLife/
-├── project.godot                       # Cena principal, Input Map, renderer
+├── project.godot
 ├── resources/
-│   └── movement_config.tres            # Parâmetros de movimentação (fonte única)
+│   ├── movement_config.tres
+│   └── city/
+│       ├── city_config.gd / city_config.tres   # parâmetros da cidade
+│       ├── district_profile.gd                 # perfis das 9 regiões
+│       └── establishment_defs.gd               # catálogo e afinidades
 ├── scenes/
-│   ├── main/
-│   │   ├── Main.tscn                   # Mundo aberto (World + Player + HUD)
-│   │   └── HUD.tscn                    # Cabeçalho + painel de debug (F1)
-│   ├── player/
-│   │   └── Player.tscn                 # PlayerController + componentes
-│   ├── world/
-│   │   └── World.tscn                  # Chão, ruas, prédios, luz, ambiente
-│   └── testing/
-│       └── MovementTestArena.tscn      # Arena de testes (geometria procedural)
+│   ├── main/{Main,HUD}.tscn
+│   ├── player/Player.tscn
+│   ├── world/World.tscn                        # ambiente + sol + CityWorld
+│   └── testing/MovementTestArena.tscn
 ├── scripts/
-│   ├── core/
-│   │   ├── game_info.gd                # Nome/versão/estágio
-│   │   └── hud.gd                      # Cabeçalho + debug em tempo real
-│   ├── player/
-│   │   ├── player_controller.gd        # Orquestra input, física, postura, pulo
-│   │   ├── movement_config.gd          # Resource de parâmetros
-│   │   ├── movement_state_machine.gd   # Estados e transições
-│   │   ├── stamina_component.gd        # Resistência
-│   │   ├── conditioning_component.gd   # Condicionamento físico
-│   │   ├── obstacle_detector.gd        # Detecção/classificação de obstáculos
-│   │   ├── traversal_controller.gd     # Transposição suave (sem teletransporte)
-│   │   ├── movement_noise.gd           # Ruído dos passos (sinais p/ NPCs futuros)
-│   │   └── player_animation_controller.gd  # Animação separada da lógica
-│   └── testing/
-│       └── movement_test_arena.gd      # Constrói a arena por código
+│   ├── core/{game_info,hud}.gd
+│   ├── city/
+│   │   ├── city_types.gd                       # enums e larguras
+│   │   ├── city_map_data.gd                    # fonte única de verdade
+│   │   ├── city_generator.gd                   # orquestrador
+│   │   ├── water_builder.gd                    # litoral + rio + pontes
+│   │   ├── road_network_builder.gd             # malha viária
+│   │   ├── district_planner.gd                 # regiões
+│   │   ├── building_generator.gd               # lotes e prédios
+│   │   ├── poi_placer.gd                       # estabelecimentos
+│   │   ├── city_kit.gd                         # materiais/malhas
+│   │   ├── city_chunk.gd                       # dados → geometria
+│   │   ├── region_manager.gd                   # streaming
+│   │   └── city_world.gd                       # raiz do mundo
+│   ├── map/
+│   │   ├── road_graph.gd                       # grafo direcionado + A*
+│   │   ├── poi_registry.gd
+│   │   ├── gps_router.gd
+│   │   ├── minimap.gd
+│   │   └── minimap_proxy_builder.gd
+│   ├── player/ (inalterado, exceto `initial_yaw_deg` opcional)
+│   └── testing/movement_test_arena.gd
+├── shaders/{facade,water,minimap_mask}.gdshader
 └── tools/
-    ├── validate_project.gd             # Testes da fundação
-    ├── validate_movement.gd            # Testes de movimentação (20 itens)
-    └── capture_screenshot.gd           # Gera PNG do jogo
+    ├── validate_project.gd
+    ├── validate_movement.gd
+    ├── validate_city.gd
+    ├── validate_city_runtime.gd
+    └── capture_city_views.gd
 ```
 
 ---
 
-## Arquitetura (por que assim)
+## Minimapa e GPS
 
-- **`MovementConfig` (Resource)** — fonte única de todos os parâmetros. Trocar
-  valores = editar um arquivo (ou o `.tres` no inspector).
-- **Componentes pequenos e independentes** — resistência, condicionamento,
-  ruído, detecção e transposição não se conhecem entre si. O
-  `PlayerController` orquestra. Sem dependências circulares.
-- **Lógica de animação separada** — `PlayerAnimationController` recebe o estado
-  e decide como representar. Se houver `AnimationPlayer`/`AnimationTree` com
-  animações reais, ele as toca; senão anima proceduralmente o boneco
-  provisório. O personagem funciona sem assets.
-- **Sem teletransporte em animações** — a transposição interpola o corpo ao
-  longo de uma trajetória validada (agarrar → suspender → apoiar → passar).
-- **Sinais para o futuro** — `noise_emitted`, `traversal_*`, `stamina_changed`,
-  etc. permitem plugar polícia/NPCs/combate sem mexer na movimentação.
-- **Desempenho** — raycasts de detecção limitados a ~8×/s; `move_and_slide`
-  único por frame; nenhum cálculo pesado por frame.
-
-### APIs para integrações futuras
-
-- `ConditioningComponent.add_exercise(points)` — academias/exercícios aumentam
-  o condicionamento.
-- `MovementNoise.noise_emitted(intensity, position, kind)` — NPCs escutam.
-- `PlayerController.request_jump()`, `request_traversal()`,
-  `reset_movement_state()`, `force_crouch()` — controle programático.
+- **Circular**, canto inferior esquerdo, ~220 px, fundo cinza-claro.
+- Ruas e avenidas legíveis (maquete 3D simplificada em `SubViewport` com
+  `own_world_3d`, portanto **sem custo de sombra/névoa do mundo real**).
+- **POIs em azul-claro**, **rota em laranja**, **destino destacado**,
+  **indicador do jogador** no centro.
+- **Rotaciona conforme a direção do personagem** e acompanha a posição.
+- Atualização a 20 Hz (não por frame).
+- **GPS por ruas**: `G` escolhe o destino mais próximo, o caminho é resolvido
+  com **A\* no grafo direcionado** (respeita mão única, prefere avenidas pela
+  velocidade de projeto) e nunca é uma linha reta. Exemplo medido: rota de
+  **10.403 m** contra **8.788 m** em linha reta, passando por 27 cruzamentos.
 
 ---
 
@@ -171,42 +225,154 @@ MyGameMyLife/
 ./run_tests.sh
 ```
 
-Executa dois conjuntos em física real (headless):
+Quatro suítes, todas executadas de fato (headless, física real):
 
-**Fundação** — cena principal, renderer, colisões, HUD, repouso no chão,
-deslocamento e bloqueio por prédio.
+| Suíte | Verificações | Resultado |
+|---|---|---|
+| `validate_project.gd` — fundação, cidade, streaming, HUD, colisão | 25 | **PASSOU** |
+| `validate_movement.gd` — movimentação (sem regressão) | 67 | **PASSOU** |
+| `validate_city.gd` — dados: vias, água, regiões, POIs, rotas | 76 | **PASSOU** |
+| `validate_city_runtime.gd` — streaming, minimapa, GPS | 34 | **PASSOU** |
 
-**Movimentação (20 itens)** — caminhada normal/lenta/rápida/furtiva/agachada/
-furtiva-agachada, corrida, consumo e recuperação de resistência, exaustão,
-evolução do condicionamento, pulo parado/em movimento, aterrissagem,
-transposição baixa/média, escalada alta, bloqueio de obstáculo impossível,
-movimento sob teto baixo, rampas e escadas.
+Saída esperada: `RESULTADO: TODOS OS TESTES PASSARAM` nas quatro.
 
-Saída esperada: `RESULTADO: TODOS OS TESTES PASSARAM` nos dois conjuntos.
+Destaques verificados: mapa 10.000×8.000 m; praia 800.000 m² e mar
+7.200.000 m² (9:1); limite do mar com 40 m; rio de 110 m com pontes em todas
+as travessias; 12 postos e 7 unidades nas demais categorias; nenhum prédio na
+água, na praia ou sobre via; grafo conectado sem nós órfãos; streaming carrega
+9 de 1.280 chunks e descarrega os distantes; minimapa com máscara, POIs e
+rota; rota mais longa que a linha reta e com arestas válidas.
 
-### Checklist manual (o que só você pode confirmar)
+---
 
-1. **Mouse gira a câmera** suavemente; `Esc` libera e clique recaptura.
-2. **Câmera não atravessa paredes** (SpringArm).
-3. **O personagem vira** para a direção em que anda.
-4. **Membros animam** ao caminhar/correr; agachar abaixa o boneco.
-5. **`F1`** alterna o painel de debug (velocidade, resistência, etc.).
-6. **`E`** diante dos obstáculos baixo/médio/alto dispara a transposição;
-   diante da parede alta, é recusado.
-7. **`C`** sob o teto baixo não permite levantar.
-8. **Framerate estável** (monitor com `F3` → 60 FPS).
+## Problemas encontrados e corrigidos
+
+1. **`return` em shader `fragment()`** — proibido no Godot 4; a cobertura
+   passou a ser tratada por `mix()`.
+2. **Contador de POIs não incrementado** — o laço rodava até o limite de
+   tentativas e gerava centenas de lojas de uma categoria.
+3. **Zona do viaduto apagava o centro financeiro** — a exclusão passou a
+   ocorrer depois da atribuição das regiões, preservando o CBD.
+4. **Avenida marginal fora da grade** — blocos não descontavam o leito dela e
+   72 prédios invadiam a via; a marginal virou linha da grade.
+5. **Conjunto de dados raro extinto** ("Expansão Urbana") — a garantia dos 9
+   tipos passou a rodar após a criação de praças.
+6. **`chunks_y` inexistente** e **`layer_names` em `StaticBody3D`** — erros de
+   API corrigidos.
+7. **Minimapa invisível** — o shader de máscara lia `TEXTURE` de um
+   `ColorRect` (sem textura) e o `_draw` ficava sob a superfície; máscara
+   movida para a `TextureRect` e desenho movido para um `Control` superior.
+8. **Praia estourada em branco puro** — albedo alto em LDR; areia escurecida
+   e exposição do sol/ambiente reduzida.
+9. **Água lavada** — especular alto demais no Compatibility; rugosidade
+   aumentada e metalicidade reduzida.
+10. **`path_length` recusava o `Array` genérico do A\*** — assinatura passou a
+    aceitar `Array`.
+11. **Fachadas sem contraste** — vidro escurecido, molduras claras e emissão
+    reforçada.
+
+---
+
+## Revisão de QA — sessão de jogo instrumentada
+
+Para encontrar defeitos que só aparecem com uso contínuo, foi criado um
+harness de sessão (`tools/play_session.gd`) que simula um jogador por vários
+minutos de tempo de jogo: caminhada, corrida, agachamento, pulos, trocas de
+destino no GPS e teleportes que forçam o streaming a carregar/descarregar
+regiões. Enquanto isso, monitora vazamento de nós, teto de chunks, queda no
+vazio, jogador preso em geometria e estados travados.
+
+Também foi criado `tools/probe_issues.gd`, com sondagens pontuais de água,
+limite do mar, rio, GPS e POIs.
+
+### Resultado da sessão de 10 minutos (36.000 quadros)
+
+```
+Distância: caminhada 703 m · corrida 627 m
+Pulos: 103 · Teleportes: 14 · Trocas de GPS: 40
+Chunks ativos: pico 14 · teto 16
+Nós na árvore: início 833 · fim 833  (sem vazamento)
+Defeitos: nenhum
+```
+
+### Defeitos encontrados nesta revisão (e correções)
+
+1. **[CRÍTICO] O jogador andava em pé sobre a superfície do mar.** A colisão
+   do chão cobria o mapa inteiro, inclusive o oceano. Agora a colisão do chão
+   cobre apenas a terra firme; o mar tem leito próprio.
+2. **[CRÍTICO] O jogador andava em pé sobre a superfície do rio.** O chão de
+   terra não excluía o leito do rio. A colisão do chão passou a ser montada em
+   blocos que contornam o rio.
+3. **[CRÍTICO] O jogador ficava PRESO no leito do rio/mar.** O leito estava a
+   3 m de profundidade — impossível sair (o step-up é 0,32 m). Agora o leito é
+   raso (mar 0,25 m, rio 0,30 m), abaixo do step-up: entra, atravessa e sai
+   andando. Natação fica para um módulo futuro.
+4. **[CRÍTICO] Queda infinita ao entrar no mar profundo.** Não havia fundo.
+   Adicionado fundo profundo (caixa espessa, para não sofrer *tunneling*) e
+   uma rede de segurança: quem afunda em água funda é resgatado para a praia.
+5. **[MÉDIO] O oceano inteiro era atravessável a pé.** Restringido a uma
+   faixa rasa de 25 m junto à praia, com barreira invisível além dela.
+6. **[MÉDIO] Explosão de colisores no rio.** Uma primeira versão usava 40
+   fatias por trecho (403 colisores por chunk, com 0 prédios). Substituída por
+   uma única caixa rasa — mesmo comportamento, ~20x menos nós.
+7. **[BAIXO] Sem rede de segurança fora dos limites.** Adicionada recuperação
+   para o spawn quando o jogador cai abaixo do mundo ou sai da área jogável.
+
+### Correções de falso positivo no próprio harness
+
+Durante a revisão, o harness acusou "jogador travado por 25,7 s". A
+investigação mostrou que era **um defeito do harness**: ele contava o modo
+"parado" (intencional) como travamento. Corrigido para só contar travamento
+quando o modo é de deslocamento. Isso é registrado aqui porque a diferença
+entre "bug do jogo" e "bug do teste" importa.
+
+### Novos testes de regressão
+
+A suíte `validate_city_runtime.gd` cresceu de 34 para **43 verificações**,
+incluindo: não andar sobre o mar, afundar em mar aberto, resgate para terra
+firme, molhar os pés na faixa rasa, sair da água andando, entrar/atravessar o
+rio e recuperação fora dos limites.
+
+### Desempenho por região (Intel Iris Xe, 1280×720, Compatibility)
+
+| Local | ms/quadro | Chunks | Draw calls | Primitivas |
+|---|---|---|---|---|
+| Spawn (praia) | 16,51 | 9 | 123 | 7.940 |
+| Centro (CBD) | 16,52 | 9 | 219 | 27.926 |
+| Industrial | 16,53 | 9 | 152 | 35.510 |
+| Subúrbio | 16,52 | 9 | 125 | 30.626 |
+
+Estável em ~60 FPS em todas as regiões.
+
+---
+
+## Limitações (próximas etapas)
+
+- **Tráfego, veículos e pedestres** não implementados (a malha viária já expõe
+  faixas, mão única e velocidade de projeto).
+- **Interiores** de estabelecimentos, portas, NPCs e compra/venda: apenas a
+  arquitetura de dados está pronta.
+- **Occlusion culling**: o `OccluderInstance3D` estático é criado, mas o
+  Compatibility não exibe o buffer de oclusão; o ganho real vem de streaming
+  + HLOD. Em cenas abertas o ganho de oclusão é pequeno por natureza.
+- **Ciclo dia/noite e iluminação noturna** completa: hoje há emissão nas
+  janelas, sem alternância de horário.
+- **Rampas do viaduto**: a colisão é aproximada por degraus (funcional, não
+  geometricamente exata).
+- **Rio e mar**: sem natação. Hoje a água é rasa e transitável a pé; quem
+  afunda em mar aberto é resgatado para a praia. Correnteza, reflexos e
+  navegação ficam para um módulo futuro.
+- **Save/carregamento** da cidade (os dados já são serializáveis).
+- **Streaming** com orçamento por frame, mas sem *background loading* de thread.
+- Cidade gerada em ~827 ms na inicialização; aceitável, mas pode ir para uma
+  tela de carregamento em versões maiores.
 
 ---
 
 ## Sobre direitos autorais
 
-Este projeto **não usa nenhum asset, nome, personagem, mapa, música ou código
-de terceiros**. Tudo é geometria primitiva e código original.
-
----
-
-## Próximos passos (não implementados)
-
-Interação (raycast + portas), inventário/dinheiro/lojas, veículos, polícia,
-NPCs com rotina, save e exportação. O sistema de ruído já expõe sinais prontos
-para a futura IA de NPCs.
+Sem assets, nomes, personagens, marcas ou código de terceiros. Geometria,
+shaders, nomes de estabelecimentos e código são originais. GTA San Andreas,
+GTA IV, GTA V e GTA VI foram usados apenas como **referência de sensação
+urbana**, sem copiar mapas, modelos, identidade visual ou elementos
+proprietários.

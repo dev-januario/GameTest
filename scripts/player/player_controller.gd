@@ -34,6 +34,9 @@ signal landed(impact_speed: float, hard: bool)
 @export var mouse_sensitivity_deg: float = 0.16
 @export var pitch_min: float = -70.0
 @export var pitch_max: float = 55.0
+## Direção horizontal inicial da câmera/personagem (graus). 0 = olhando para
+## -Z. Usado para nascer de frente para o mar no mapa urbano.
+@export var initial_yaw_deg: float = 0.0
 
 @export_group("Depuração")
 ## Mostra aviso de transposição disponível (usado pela HUD).
@@ -76,6 +79,7 @@ var _step_distance: float = 0.0
 var _hint_timer: float = 0.0
 var _was_running: bool = false
 var _intended_horizontal: Vector3 = Vector3.ZERO
+var _force_crouch_latch: bool = false
 
 
 func _ready() -> void:
@@ -105,6 +109,8 @@ func _ready() -> void:
 
 	_pitch_deg = clampf(_pitch_deg, pitch_min, pitch_max)
 	_spring_arm.rotation.x = deg_to_rad(_pitch_deg)
+	_spring_arm.rotation.y = deg_to_rad(initial_yaw_deg)
+	_visual.rotation.y = _spring_arm.rotation.y
 	_spring_arm.position.y = config.camera_height_stand
 	_capture_mouse(true)
 	_state.change(MovementStateMachine.State.IDLE)
@@ -137,6 +143,18 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 
+	# Pendurado numa cerca/borda alta: "Espaço" executa o parkour de transposição;
+	# "Ctrl"/"S" solta.
+	if _traversal.is_hanging():
+		if event.is_action_pressed("crouch") or event.is_action_pressed("move_back"):
+			_traversal.request_drop()
+			get_viewport().set_input_as_handled()
+			return
+		if event.is_action_pressed("jump"):
+			_traversal.request_climb()
+			get_viewport().set_input_as_handled()
+			return
+
 	if event.is_action_pressed("jump"):
 		# Espaço é contextual: transpor se houver obstáculo válido; senão pular.
 		_parkour_or_jump()
@@ -148,6 +166,12 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _physics_process(delta: float) -> void:
 	if _traversal.active:
+		if _traversal.is_hanging():
+			# Pendurado: "Ctrl"/"S" solta (o parkour é disparado por "Espaço").
+			if Input.is_action_pressed("crouch") or Input.is_action_pressed("move_back"):
+				_traversal.request_drop()
+				_update_animation(delta)
+				return
 		_traversal.tick(delta)
 		_update_animation(delta)
 		return
@@ -167,7 +191,7 @@ func _physics_process(delta: float) -> void:
 
 func _read_posture_input() -> void:
 	# Ctrl segurado = agachado. Soltar tenta levantar (respeitando teto).
-	_crouch_wanted = _pressed("crouch")
+	_crouch_wanted = _pressed("crouch") or _force_crouch_latch
 	# Furtividade é um estado alternado por Alt (não depende da postura).
 
 
@@ -389,6 +413,18 @@ func _update_traversal_hint() -> void:
 		traversal_available.emit(kind != "", kind)
 
 
+## Espaço contextual: se houver obstáculo válido à frente, inicia a
+## transposição (parkour). Caso contrário, agenda um pulo normal.
+func _parkour_or_jump() -> void:
+	if not _traversal.active and is_on_floor():
+		var info := _detector.detect(_facing_forward())
+		if info.get("can_traverse", false):
+			_try_traversal()
+			return
+	# Sem obstáculo: pulo convencional (respeita coyote time/buffer).
+	_jump_buffer = config.jump_buffer_time
+
+
 func _try_traversal() -> void:
 	if _traversal.active or not is_on_floor():
 		return
@@ -440,7 +476,8 @@ func _update_animation(delta: float) -> void:
 		_exhausted,
 		traversal_kind,
 		_traversal.progress,
-		move_dir
+		move_dir,
+		_traversal.phase_name()
 	)
 
 
@@ -520,19 +557,21 @@ func get_debug_info() -> Dictionary:
 		"crouch": _crouch_blend,
 		"stealth": _stealth,
 		"running": _noise_kind == "run" and _current_speed > 0.1,
-		"run_intensity": _run_intensity,
+		"run_intensity": 1,
 		"exhausted": _exhausted,
 		"on_floor": is_on_floor(),
 		"noise": _noise.level,
 		"traversal_available": _traversal_hint_kind != "",
 		"traversal_kind": _traversal_hint_kind,
 		"traversing": _traversal.active,
+		"hanging": _traversal.is_hanging(),
+		"traversal_phase": _traversal.phase_name(),
 	}
 
 
-## Define a intensidade de corrida (0=leve, 1=normal, 2=intensa). Útil em testes.
-func set_run_intensity(level: int) -> void:
-	_run_intensity = clampi(level, 0, 2)
+## Mantido por compatibilidade: agora há uma única corrida (Shift).
+func set_run_intensity(_level: int) -> void:
+	pass
 
 
 ## Estado atual legível.
@@ -547,6 +586,7 @@ func current_speed() -> float:
 
 ## Força o agachamento (usado em testes e futuras cutscenes).
 func force_crouch(enabled: bool) -> void:
+	_force_crouch_latch = enabled
 	_crouch_wanted = enabled
 	if enabled:
 		_crouch_blend = 1.0
@@ -559,8 +599,8 @@ func reset_movement_state() -> void:
 	velocity = Vector3.ZERO
 	_crouch_blend = 0.0
 	_crouch_wanted = false
+	_force_crouch_latch = false
 	_stealth = false
-	_run_intensity = 1
 	_jump_buffer = 0.0
 	_coyote = 0.0
 	_land_recovery = 0.0
@@ -575,6 +615,8 @@ func reset_movement_state() -> void:
 	_shape.height = config.stand_height
 	_collision.position.y = config.stand_height * 0.5
 	_spring_arm.position.y = config.camera_height_stand
+	if _anim.has_method("reset_animation"):
+		_anim.reset_animation()
 	_state.change(MovementStateMachine.State.IDLE)
 
 
@@ -588,12 +630,22 @@ func capsule_height() -> float:
 	return _shape.height if _shape != null else 0.0
 
 
+## Liga/desliga o modo furtivo (equivalente a apertar Alt).
+func set_stealth(enabled: bool) -> void:
+	_stealth = enabled
+
+
+## True se o modo furtivo está ativo.
+func is_stealth() -> bool:
+	return _stealth
+
+
 ## Pede um pulo (equivale a apertar o botão; ignora se no ar).
 func request_jump() -> void:
 	_jump_buffer = config.jump_buffer_time
 
 
-## Pede uma transposição (equivale a apertar E).
+## Pede uma transposição (equivale a Espaço diante de um obstáculo).
 func request_traversal() -> void:
 	_try_traversal()
 
@@ -601,6 +653,16 @@ func request_traversal() -> void:
 ## True se uma transposição está em andamento.
 func is_traversing() -> bool:
 	return _traversal.active
+
+
+## True se o personagem está pendurado numa borda (obstáculo alto).
+func is_hanging() -> bool:
+	return _traversal.is_hanging()
+
+
+## Fase atual da transposição ("", "approach", "hang", "climb").
+func traversal_phase() -> String:
+	return _traversal.phase_name()
 
 
 ## Olha numa direção horizontal (usado em testes/teleporte de debug).

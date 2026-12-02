@@ -5,5 +5,5 @@ extends RefCounted
 ## Ao mudar o nome do jogo, altere apenas aqui.
 
 const DISPLAY_NAME: String = "MyGameMyLife"
-const VERSION: String = "0.2.0"
-const STAGE: String = "Movimentação"
+const VERSION: String = "0.5.0"
+const STAGE: String = "Ambiente urbano"

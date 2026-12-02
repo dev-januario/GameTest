@@ -4,9 +4,11 @@
 # Uso:
 #   ./run_tests.sh
 #
-# Executa dois conjuntos:
-#   1. tools/validate_project.gd  — fundação (cena, física, colisão, HUD)
-#   2. tools/validate_movement.gd — módulo de movimentação (20 testes)
+# Executa quatro conjuntos:
+#   1. tools/validate_project.gd       — fundação (cena, física, colisão, HUD)
+#   2. tools/validate_movement.gd      — módulo de movimentação
+#   3. tools/validate_city.gd          — dados da cidade (vias, água, POIs, rotas)
+#   4. tools/validate_city_runtime.gd  — streaming, minimapa e GPS em execução
 #
 # Código de saída: 0 = tudo passou, 1 = alguma falha.
 set -uo pipefail
@@ -42,6 +44,8 @@ run_suite() {
 STATUS=0
 run_suite tools/validate_project.gd "Validação da fundação" || STATUS=1
 run_suite tools/validate_movement.gd "Validação da movimentação" || STATUS=1
+run_suite tools/validate_city.gd "Validação dos dados da cidade" || STATUS=1
+run_suite tools/validate_city_runtime.gd "Validação de runtime (streaming, minimapa, GPS)" || STATUS=1
 
 echo ""
 if [[ $STATUS -eq 0 ]]; then

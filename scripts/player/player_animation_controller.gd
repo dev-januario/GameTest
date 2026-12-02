@@ -2,19 +2,14 @@ extends Node
 class_name PlayerAnimationController
 ## Controlador de animação, separado da lógica de movimentação.
 ##
-## Recebe apenas "o que está acontecendo" (velocidade, estado, postura, ar) e
-## decide como representar. Com um HumanoidRig articulado, anima de fato as
-## articulações (quadril, joelho, tornozelo, ombro, cotovelo, pulso, coluna).
+## Anima as articulações reais do HumanoidRig. As poses são calculadas como
+## alvos por articulação e aplicadas com suavização (sem robótica).
 ##
-## Estratégia em duas camadas:
-##  1. Se existir um AnimationPlayer/AnimationTree com animações nomeadas, ele
-##     toca a animação correspondente (integração futura com assets reais).
-##  2. Caso contrário, anima proceduralmente o rig articulado (este projeto).
-##
-## As poses são calculadas como alvos por articulação e aplicadas com
-## suavização, evitando movimentos robóticos e mantendo transições naturais.
+## Personagem DESTRO: perna de apoio = esquerda, braço de apoio = esquerdo.
+## Isso guia o agachamento (joelho esquerdo para fora, direito para frente) e
+## o parkour de obstáculo médio (apoio no braço esquerdo, corpo inclina para a
+## direita).
 
-## Nomes de animação esperados (usados se houver AnimationPlayer).
 const ANIM_IDLE := "idle"
 const ANIM_WALK := "walk"
 const ANIM_SLOW_WALK := "slow_walk"
@@ -31,6 +26,7 @@ const ANIM_LAND := "land"
 const ANIM_VAULT_LOW := "vault_low"
 const ANIM_VAULT_MEDIUM := "vault_medium_one_arm"
 const ANIM_CLIMB_HIGH := "climb_high_two_hands"
+const ANIM_HANG := "hang"
 const ANIM_EXHAUSTED := "exhausted"
 
 @export var animation_player_path: NodePath
@@ -39,10 +35,8 @@ const ANIM_EXHAUSTED := "exhausted"
 @export var visual_path: NodePath = ^"../Visual"
 @export var rig_path: NodePath = ^"../Visual/Rig"
 
-## Altura da pelve em pé (m). Deve casar com o HumanoidRig.
 const PELVIS_STAND_Y := 0.92
-## Altura da pelve agachado (m).
-const PELVIS_CROUCH_Y := 0.62
+const PELVIS_CROUCH_Y := 0.60
 
 var _animation_player: AnimationPlayer
 var _animation_tree: AnimationTree
@@ -56,13 +50,9 @@ var _phase: float = 0.0
 var _crouch_blend: float = 0.0
 var _air_blend: float = 0.0
 var _exhausted_blend: float = 0.0
-var _traversal_blend: float = 0.0
-var _lean: float = 0.0
 var _bob: float = 0.0
 
-# Pose atual por articulação (para suavização). Chave = nome lógico.
 var _cur: Dictionary = {}
-# Pose alvo calculada neste frame.
 var _tgt: Dictionary = {}
 
 
@@ -84,10 +74,9 @@ func _ready() -> void:
 				_cur[jn] = j.rotation
 
 
-## Atualiza a animação. Chamado uma vez por frame de física.
-## Parâmetros: delta, speed (m/s), state_name, crouch_ratio (0..1),
-## on_floor, vertical_velocity, exhausted, traversal_kind ("", low/medium/high),
-## traversal_progress (0..1), move_dir (Vector3).
+## Parâmetros: delta, speed, state_name, crouch_ratio, on_floor,
+## vertical_velocity, exhausted, traversal_kind, traversal_progress,
+## move_dir, traversal_phase ("approach"/"hang"/"climb"/"").
 func update_animation(
 	delta: float,
 	speed: float,
@@ -98,37 +87,28 @@ func update_animation(
 	exhausted: bool,
 	traversal_kind: String,
 	traversal_progress: float,
-	move_dir: Vector3
+	move_dir: Vector3,
+	traversal_phase: String = ""
 ) -> void:
 	_crouch_blend = lerpf(_crouch_blend, clampf(crouch_ratio, 0.0, 1.0), clampf(12.0 * delta, 0.0, 1.0))
 	_air_blend = lerpf(_air_blend, 0.0 if on_floor else 1.0, clampf(10.0 * delta, 0.0, 1.0))
 	_exhausted_blend = lerpf(_exhausted_blend, 1.0 if exhausted else 0.0, clampf(6.0 * delta, 0.0, 1.0))
-	var target_traversal := 1.0 if traversal_kind != "" else 0.0
-	_traversal_blend = lerpf(_traversal_blend, target_traversal, clampf(16.0 * delta, 0.0, 1.0))
 
-	var anim := _pick_animation(speed, state_name, crouch_ratio, on_floor, vertical_velocity, exhausted, traversal_kind)
+	var anim := _pick_animation(speed, state_name, crouch_ratio, on_floor, vertical_velocity, exhausted, traversal_kind, traversal_phase)
 	if _has_assets:
 		_play_asset_animation(anim)
 	else:
-		_pose(delta, speed, state_name, crouch_ratio, on_floor, vertical_velocity, traversal_kind, traversal_progress)
+		_pose(delta, speed, state_name, crouch_ratio, on_floor, vertical_velocity, traversal_kind, traversal_progress, traversal_phase)
 
 
-func _pick_animation(
-	speed: float,
-	state_name: String,
-	crouch_ratio: float,
-	on_floor: bool,
-	vertical_velocity: float,
-	exhausted: bool,
-	traversal_kind: String
-) -> String:
+func _pick_animation(speed: float, state_name: String, crouch_ratio: float, on_floor: bool, vertical_velocity: float, exhausted: bool, traversal_kind: String, traversal_phase: String) -> String:
 	match traversal_kind:
 		"low":
 			return ANIM_VAULT_LOW
 		"medium":
 			return ANIM_VAULT_MEDIUM
 		"high":
-			return ANIM_CLIMB_HIGH
+			return ANIM_HANG if traversal_phase == "hang" else ANIM_CLIMB_HIGH
 	if not on_floor:
 		return ANIM_FALL if vertical_velocity < 0.0 else ANIM_JUMP
 	if state_name == "Land":
@@ -137,8 +117,7 @@ func _pick_animation(
 		return ANIM_EXHAUSTED
 	if speed < 0.05:
 		return ANIM_CROUCH if crouch_ratio > 0.5 else ANIM_IDLE
-	var crouched := crouch_ratio > 0.5
-	if crouched:
+	if crouch_ratio > 0.5:
 		return ANIM_CROUCH_WALK
 	if state_name == "Run":
 		return ANIM_SPRINT if speed > 5.2 else ANIM_RUN
@@ -171,7 +150,8 @@ func _pose(
 	on_floor: bool,
 	vertical_velocity: float,
 	traversal_kind: String,
-	traversal_progress: float
+	traversal_progress: float,
+	traversal_phase: String
 ) -> void:
 	if _rig == null:
 		return
@@ -179,7 +159,6 @@ func _pose(
 	var crouch := _crouch_blend
 	var stealth := state_name == "Walk" and speed > 0.05 and speed < 1.15
 
-	# Cadência do passo (rad/s). Correr acelera a cadência.
 	var cadence := 0.0
 	if speed > 0.05:
 		cadence = clampf(speed * 2.1 + 2.2, 3.0, 14.0)
@@ -189,12 +168,10 @@ func _pose(
 			cadence *= 0.8
 	_phase = fmod(_phase + delta * cadence, TAU)
 
-	# Intensidade geral (0..1) usada em amplitudes.
 	var intensity := clampf(speed / 6.0, 0.0, 1.0)
 	var stride := sin(_phase)
 	var stride_off := sin(_phase + PI)
 
-	# Zera alvos.
 	_tgt = {
 		"spine": Vector3.ZERO, "neck": Vector3.ZERO, "head": Vector3.ZERO,
 		"shoulder_l": Vector3.ZERO, "elbow_l": Vector3.ZERO, "wrist_l": Vector3.ZERO,
@@ -203,52 +180,40 @@ func _pose(
 		"hip_r": Vector3.ZERO, "knee_r": Vector3.ZERO, "ankle_r": Vector3.ZERO,
 	}
 
-	# ---- Locomoção base (caminhada/corrida) ----
+	# ---- Locomoção base ----
 	var moving := speed > 0.05
 	if moving:
-		# Amplitude das pernas cresce com a velocidade.
 		var leg_amp := lerpf(0.42, 0.95, intensity)
 		var arm_amp := lerpf(0.30, 0.85, intensity)
-		# Corrida: joelhos mais altos, tronco inclinado, braços dobrados.
 		var knee_base := lerpf(0.15, 0.55, intensity)
 		var knee_amp := lerpf(0.25, 0.75, intensity)
 		var elbow_bend := lerpf(0.35, 1.45, intensity)
 
-		# Pernas (positivo X = para frente).
 		_tgt.hip_l = Vector3(stride * leg_amp, 0.0, 0.0)
 		_tgt.hip_r = Vector3(stride_off * leg_amp, 0.0, 0.0)
-		# Joelho dobra (negativo X) quando a perna vai para trás/passa.
 		_tgt.knee_l = Vector3(-(knee_base + maxf(0.0, -stride) * knee_amp), 0.0, 0.0)
 		_tgt.knee_r = Vector3(-(knee_base + maxf(0.0, -stride_off) * knee_amp), 0.0, 0.0)
-		# Tornozelo compensa levemente.
 		_tgt.ankle_l = Vector3(stride * 0.18, 0.0, 0.0)
 		_tgt.ankle_r = Vector3(stride_off * 0.18, 0.0, 0.0)
 
-		# Braços opostos às pernas.
-		_tgt.shoulder_l = Vector3(stride_off * arm_amp, 0.0, 0.06)
-		_tgt.shoulder_r = Vector3(stride * arm_amp, 0.0, -0.06)
+		_tgt.shoulder_l = Vector3(stride_off * arm_amp, 0.0, deg_to_rad(8.0))
+		_tgt.shoulder_r = Vector3(stride * arm_amp, 0.0, deg_to_rad(-8.0))
 		_tgt.elbow_l = Vector3(elbow_bend, 0.0, 0.0)
 		_tgt.elbow_r = Vector3(elbow_bend, 0.0, 0.0)
 		_tgt.wrist_l = Vector3(0.1, 0.0, 0.0)
 		_tgt.wrist_r = Vector3(0.1, 0.0, 0.0)
 
-		# Tronco inclina para frente com a velocidade; balanço lateral sutil.
 		_tgt.spine = Vector3(deg_to_rad(-7.0) * intensity, sin(_phase) * 0.05 * intensity, 0.0)
-		# Cabeça estabiliza (olha à frente).
 		_tgt.head = Vector3(deg_to_rad(5.0) * intensity, 0.0, 0.0)
-
-		# Balanço vertical do quadril (dois picos por ciclo).
 		_bob = -absf(cos(_phase)) * 0.03 * lerpf(0.5, 1.0, intensity)
 	else:
-		# Idle: pose neutra com respiração leve.
 		_tgt.elbow_l = Vector3(0.28, 0.0, 0.0)
 		_tgt.elbow_r = Vector3(0.28, 0.0, 0.0)
-		_tgt.shoulder_l = Vector3(0.0, 0.0, 0.05)
-		_tgt.shoulder_r = Vector3(0.0, 0.0, -0.05)
+		_tgt.shoulder_l = Vector3(0.0, 0.0, deg_to_rad(8.0))
+		_tgt.shoulder_r = Vector3(0.0, 0.0, deg_to_rad(-8.0))
 		_tgt.spine = Vector3(sin(_phase * 0.5) * 0.01, 0.0, 0.0)
 		_bob = sin(_phase * 0.9) * 0.006
 
-	# ---- Furtividade: postura mais baixa e cuidadosa ----
 	if stealth:
 		_tgt.spine.x += deg_to_rad(-9.0)
 		_tgt.shoulder_l.x = lerpf(_tgt.shoulder_l.x, 0.35, 0.5)
@@ -257,49 +222,36 @@ func _pose(
 		_tgt.elbow_r.x = 0.7
 		_bob = -0.02
 
-	# ---- Agachamento: joelhos dobram, pelve desce, tronco inclina ----
+	# ---- Agachamento natural (destro: perna de apoio = esquerda) ----
 	if crouch > 0.01:
-		var c := crouch
-		_tgt.hip_l.x += 0.75 * c
-		_tgt.hip_r.x += 0.75 * c
-		_tgt.knee_l.x += -1.15 * c
-		_tgt.knee_r.x += -1.15 * c
-		_tgt.ankle_l.x += 0.45 * c
-		_tgt.ankle_r.x += 0.45 * c
-		_tgt.spine.x += deg_to_rad(-18.0) * c
-		_tgt.elbow_l.x += 0.25 * c
-		_tgt.elbow_r.x += 0.25 * c
+		_apply_crouch(crouch)
 
-	# ---- No ar (pulo/queda) ----
+	# ---- No ar ----
 	if not on_floor:
 		if vertical_velocity > 0.0:
-			# Subindo: pernas recolhem, braços sobem.
-			_tgt.hip_l.x = 0.55; _tgt.hip_r.x = 0.35
-			_tgt.knee_l.x = -0.9; _tgt.knee_r.x = -0.6
-			_tgt.shoulder_l.x = -1.2; _tgt.shoulder_r.x = -1.2
-			_tgt.elbow_l.x = 0.9; _tgt.elbow_r.x = 0.9
+			_apply_jump_air()
 		else:
-			# Caindo: pernas estendem para aterrissar, braços abrem.
-			_tgt.hip_l.x = 0.25; _tgt.hip_r.x = 0.15
-			_tgt.knee_l.x = -0.35; _tgt.knee_r.x = -0.25
-			_tgt.shoulder_l.x = -0.6; _tgt.shoulder_r.x = -0.6
-			_tgt.shoulder_l.z = 0.5; _tgt.shoulder_r.z = -0.5
-			_tgt.elbow_l.x = 0.5; _tgt.elbow_r.x = 0.5
+			_apply_fall()
 		_bob = 0.0
 
-	# ---- Aterrissagem (Land): absorve o impacto ----
+	# ---- Aterrissagem ----
 	if state_name == "Land":
-		_tgt.hip_l.x = 0.7; _tgt.hip_r.x = 0.7
-		_tgt.knee_l.x = -1.0; _tgt.knee_r.x = -1.0
-		_tgt.spine.x = deg_to_rad(-16.0)
-		_tgt.shoulder_l.x = 0.4; _tgt.shoulder_r.x = 0.4
+		_tgt.hip_l = Vector3(0.75, 0.0, 0.18)
+		_tgt.hip_r = Vector3(0.85, 0.0, -0.10)
+		_tgt.knee_l = Vector3(-1.05, 0.0, 0.0)
+		_tgt.knee_r = Vector3(-1.25, 0.0, 0.0)
+		_tgt.spine = Vector3(deg_to_rad(-16.0), 0.0, deg_to_rad(4.0))
+		_tgt.shoulder_l = Vector3(0.5, 0.0, 0.3)
+		_tgt.shoulder_r = Vector3(0.5, 0.0, -0.3)
+		_tgt.elbow_l = Vector3(0.6, 0.0, 0.0)
+		_tgt.elbow_r = Vector3(0.6, 0.0, 0.0)
 		_bob = -0.16
 
-	# ---- Transposição de obstáculos (poses articuladas por progresso) ----
+	# ---- Transposição ----
 	if traversal_kind != "":
-		_pose_traversal(traversal_kind, traversal_progress)
+		_pose_traversal(traversal_kind, traversal_progress, traversal_phase)
 
-	# ---- Cansaço: tronco cai, cabeça baixa ----
+	# ---- Cansaço ----
 	if _exhausted_blend > 0.01:
 		var e := _exhausted_blend
 		_tgt.spine.x += deg_to_rad(-12.0) * e
@@ -307,7 +259,7 @@ func _pose(
 		_tgt.shoulder_l.x += 0.2 * e
 		_tgt.shoulder_r.x += 0.2 * e
 
-	# Aplica pelve (altura) + articulações com suavização.
+	# Aplica pelve + articulações.
 	var pelvis_y := lerpf(PELVIS_STAND_Y, PELVIS_CROUCH_Y, crouch) + _bob
 	_rig.pelvis.position.y = lerpf(_rig.pelvis.position.y, pelvis_y, clampf(12.0 * delta, 0.0, 1.0))
 
@@ -323,70 +275,209 @@ func _pose(
 		_cur[jn] = cur
 
 
-## Poses articuladas para cada tipo de transposição.
-func _pose_traversal(kind: String, t: float) -> void:
+## Agachamento cotidiano: joelho esquerdo (perna de apoio) abre para fora,
+## joelho direito vai para frente. Tronco inclina levemente.
+func _apply_crouch(c: float) -> void:
+	# Perna de apoio (esquerda): quadril abduz (joelho para fora) e flete menos.
+	_tgt.hip_l += Vector3(0.55 * c, 0.0, 0.42 * c)
+	_tgt.knee_l += Vector3(-0.75 * c, 0.0, -0.15 * c)
+	_tgt.ankle_l += Vector3(0.35 * c, 0.0, 0.10 * c)
+	# Perna direita: joelho para frente, flexão maior.
+	_tgt.hip_r += Vector3(0.95 * c, 0.0, -0.06 * c)
+	_tgt.knee_r += Vector3(-1.35 * c, 0.0, 0.0)
+	_tgt.ankle_r += Vector3(0.55 * c, 0.0, 0.0)
+	# Tronco inclina à frente e levemente para o lado do apoio.
+	_tgt.spine += Vector3(deg_to_rad(-16.0) * c, 0.0, deg_to_rad(-5.0) * c)
+	_tgt.head += Vector3(deg_to_rad(12.0) * c, 0.0, 0.0)
+	# Braços relaxados à frente, cotovelos levemente dobrados.
+	_tgt.shoulder_l += Vector3(0.25 * c, 0.0, 0.10 * c)
+	_tgt.shoulder_r += Vector3(0.25 * c, 0.0, -0.10 * c)
+	_tgt.elbow_l += Vector3(0.45 * c, 0.0, 0.0)
+	_tgt.elbow_r += Vector3(0.45 * c, 0.0, 0.0)
+
+
+## Pulo: pernas dobram, uma perna à frente e outra atrás, braços sobem para
+## dar impulso. (Usado na subida do salto.)
+func _apply_jump_air() -> void:
+	_tgt.hip_l = Vector3(0.62, 0.0, 0.08)   # perna esquerda à frente
+	_tgt.knee_l = Vector3(-0.75, 0.0, 0.0)
+	_tgt.ankle_l = Vector3(0.25, 0.0, 0.0)
+	_tgt.hip_r = Vector3(-0.32, 0.0, -0.06)  # perna direita atrás
+	_tgt.knee_r = Vector3(-0.95, 0.0, 0.0)
+	_tgt.ankle_r = Vector3(-0.15, 0.0, 0.0)
+	# Braços sobem à frente (impulso), sem cruzar atrás.
+	_tgt.shoulder_l = Vector3(-1.15, 0.0, 0.20)
+	_tgt.shoulder_r = Vector3(-1.15, 0.0, -0.20)
+	_tgt.elbow_l = Vector3(0.55, 0.0, 0.0)
+	_tgt.elbow_r = Vector3(0.55, 0.0, 0.0)
+	_tgt.spine = Vector3(deg_to_rad(-6.0), 0.0, 0.0)
+
+
+## Queda: braços abertos para os lados e à frente (equilíbrio), NÃO atrás.
+## Pernas afastadas e levemente dobradas, uma à frente e outra atrás.
+func _apply_fall() -> void:
+	# Braços para os lados e um pouco à frente — nada de cruzar atrás.
+	_tgt.shoulder_l = Vector3(-0.35, 0.0, 0.75)
+	_tgt.shoulder_r = Vector3(-0.35, 0.0, -0.75)
+	_tgt.elbow_l = Vector3(0.55, 0.0, 0.0)
+	_tgt.elbow_r = Vector3(0.55, 0.0, 0.0)
+	_tgt.wrist_l = Vector3(0.0, 0.0, 0.0)
+	_tgt.wrist_r = Vector3(0.0, 0.0, 0.0)
+	# Pernas: uma à frente, outra atrás, joelhos levemente dobrados.
+	_tgt.hip_l = Vector3(0.30, 0.0, 0.10)
+	_tgt.knee_l = Vector3(-0.45, 0.0, 0.0)
+	_tgt.ankle_l = Vector3(0.20, 0.0, 0.0)
+	_tgt.hip_r = Vector3(-0.18, 0.0, -0.10)
+	_tgt.knee_r = Vector3(-0.30, 0.0, 0.0)
+	_tgt.ankle_r = Vector3(0.0, 0.0, 0.0)
+	_tgt.spine = Vector3(deg_to_rad(4.0), 0.0, 0.0)
+	_tgt.head = Vector3(deg_to_rad(6.0), 0.0, 0.0)
+
+
+func _pose_traversal(kind: String, t: float, phase: String) -> void:
 	match kind:
 		"low":
-			# Salto simples: pernas recolhem e estendem, braços ajudam o impulso.
-			var s := sin(t * PI)
-			_tgt.hip_l = Vector3(0.7 * s, 0.0, 0.0)
-			_tgt.hip_r = Vector3(0.5 * s, 0.0, 0.0)
-			_tgt.knee_l = Vector3(-1.1 * s, 0.0, 0.0)
-			_tgt.knee_r = Vector3(-0.8 * s, 0.0, 0.0)
-			_tgt.shoulder_l = Vector3(-0.9 * s, 0.0, 0.2)
-			_tgt.shoulder_r = Vector3(-0.9 * s, 0.0, -0.2)
-			_tgt.elbow_l = Vector3(0.6, 0.0, 0.0)
-			_tgt.elbow_r = Vector3(0.6, 0.0, 0.0)
-			_tgt.spine = Vector3(deg_to_rad(-14.0) * s, 0.0, 0.0)
+			_pose_low_vault(t)
 		"medium":
-			# Parkour com um braço: aproxima, impulsiona, apoia a mão direita,
-			# eleva o corpo, passa as pernas e recupera.
-			var reach := smoothstep(0.0, 0.45, t)
-			var push := smoothstep(0.25, 0.7, t)
-			var clear := smoothstep(0.55, 1.0, t)
-			# Braço direito estende para o apoio; esquerdo equilibra.
-			_tgt.shoulder_r = Vector3(lerpf(0.0, -2.1, reach) + 1.4 * clear, 0.0, -0.25)
-			_tgt.elbow_r = Vector3(lerpf(0.3, 0.15, reach) + 0.6 * clear, 0.0, 0.0)
-			_tgt.wrist_r = Vector3(-0.3 * reach, 0.0, 0.0)
-			_tgt.shoulder_l = Vector3(lerpf(0.0, 0.6, push), 0.0, 0.35)
-			_tgt.elbow_l = Vector3(0.9, 0.0, 0.0)
-			# Pernas: impulso e passagem lateral.
-			_tgt.hip_l = Vector3(lerpf(0.1, 1.3, push) - 0.6 * clear, 0.0, 0.15 * clear)
-			_tgt.hip_r = Vector3(lerpf(0.0, 0.9, push) - 0.3 * clear, 0.0, -0.1 * clear)
-			_tgt.knee_l = Vector3(lerpf(-0.2, -1.4, push) + 0.6 * clear, 0.0, 0.0)
-			_tgt.knee_r = Vector3(lerpf(-0.1, -1.0, push) + 0.4 * clear, 0.0, 0.0)
-			_tgt.spine = Vector3(deg_to_rad(-20.0) * sin(t * PI), 0.0, deg_to_rad(10.0) * push * (1.0 - clear))
-			_tgt.head = Vector3(deg_to_rad(12.0) * sin(t * PI), 0.0, 0.0)
+			_pose_medium_vault(t)
 		"high":
-			# Transposição com as duas mãos: apoio duplo, elevação, tronco sobre
-			# a superfície, pernas passam e projeção para frente.
-			var grab := smoothstep(0.0, 0.35, t)
-			var pull := smoothstep(0.2, 0.6, t)
-			var mantle := smoothstep(0.5, 0.8, t)
-			var swing := smoothstep(0.65, 1.0, t)
-			# Dois braços sobem e agarram a borda.
-			_tgt.shoulder_l = Vector3(lerpf(0.0, -2.3, grab) + 0.5 * mantle, 0.0, 0.22)
-			_tgt.shoulder_r = Vector3(lerpf(0.0, -2.3, grab) + 0.5 * mantle, 0.0, -0.22)
-			_tgt.elbow_l = Vector3(lerpf(0.2, 1.7, grab) - 1.2 * pull, 0.0, 0.0)
-			_tgt.elbow_r = Vector3(lerpf(0.2, 1.7, grab) - 1.2 * pull, 0.0, 0.0)
-			_tgt.wrist_l = Vector3(-0.4 * grab, 0.0, 0.0)
-			_tgt.wrist_r = Vector3(-0.4 * grab, 0.0, 0.0)
-			# Pernas recolhem para subir e depois passam para o outro lado.
-			_tgt.hip_l = Vector3(0.4 * pull + 0.9 * mantle - 0.5 * swing, 0.0, 0.1 * swing)
-			_tgt.hip_r = Vector3(0.3 * pull + 0.7 * mantle - 0.3 * swing, 0.0, -0.1 * swing)
-			_tgt.knee_l = Vector3(-0.5 * pull - 1.0 * mantle + 0.5 * swing, 0.0, 0.0)
-			_tgt.knee_r = Vector3(-0.4 * pull - 0.8 * mantle + 0.4 * swing, 0.0, 0.0)
-			_tgt.spine = Vector3(deg_to_rad(-25.0) * grab + deg_to_rad(18.0) * mantle, 0.0, 0.0)
-			_tgt.head = Vector3(deg_to_rad(15.0) * grab, 0.0, 0.0)
+			_pose_high_climb(t, phase)
 
 
-## Repõe a fase (útil ao reiniciar um teste).
+## Obstáculo baixo: salto simples com impulso das pernas e aterrissagem.
+func _pose_low_vault(t: float) -> void:
+	var s := sin(t * PI)
+	# Impulso: pernas dobram e estendem, uma à frente e outra atrás.
+	_tgt.hip_l = Vector3(0.85 * s, 0.0, 0.10 * s)
+	_tgt.knee_l = Vector3(-1.05 * s, 0.0, 0.0)
+	_tgt.ankle_l = Vector3(0.30 * s, 0.0, 0.0)
+	_tgt.hip_r = Vector3(-0.35 * s, 0.0, -0.08 * s)
+	_tgt.knee_r = Vector3(-0.70 * s, 0.0, 0.0)
+	_tgt.ankle_r = Vector3(-0.10 * s, 0.0, 0.0)
+	# Braços sobem para o impulso e descem na aterrissagem.
+	_tgt.shoulder_l = Vector3(-1.0 * s, 0.0, 0.25)
+	_tgt.shoulder_r = Vector3(-1.0 * s, 0.0, -0.25)
+	_tgt.elbow_l = Vector3(0.5 + 0.3 * (1.0 - s), 0.0, 0.0)
+	_tgt.elbow_r = Vector3(0.5 + 0.3 * (1.0 - s), 0.0, 0.0)
+	_tgt.spine = Vector3(deg_to_rad(-12.0) * s, 0.0, 0.0)
+
+
+## Obstáculo médio: parkour com UM braço. As PERNAS varrem para a ESQUERDA
+## (trajetória preservada). Pela regra (braço oposto às pernas), o braço de
+## apoio é o DIREITO. O corpo inclina para o lado das pernas (esquerda).
+func _pose_medium_vault(t: float) -> void:
+	var reach := smoothstep(0.0, 0.30, t)     # aproxima e estende o braço
+	var plant := smoothstep(0.20, 0.55, t)    # apoia a mão e sobe
+	var sweep := smoothstep(0.45, 0.85, t)    # pernas varrem para o lado
+	var recover := smoothstep(0.80, 1.0, t)   # recupera a postura
+
+	# Braço DIREITO de apoio: estende à frente e desce sobre o obstáculo.
+	_tgt.shoulder_r = Vector3(lerpf(0.0, -1.5, reach) + 1.6 * recover, 0.0, -0.30 * reach)
+	_tgt.elbow_r = Vector3(lerpf(0.2, 0.10, reach) + 0.7 * recover, 0.0, 0.0)
+	_tgt.wrist_r = Vector3(-0.35 * reach, 0.0, 0.0)
+	# Braço ESQUERDO de equilíbrio: abre para o lado oposto.
+	_tgt.shoulder_l = Vector3(lerpf(0.0, -0.3, plant), 0.0, 0.9 * plant)
+	_tgt.elbow_l = Vector3(0.7, 0.0, 0.0)
+
+	# Corpo inclina para a ESQUERDA (lado das pernas / oposto ao apoio direito).
+	_tgt.spine = Vector3(deg_to_rad(-18.0) * sin(t * PI), 0.0, deg_to_rad(-22.0) * plant * (1.0 - recover))
+	_tgt.head = Vector3(deg_to_rad(10.0) * sin(t * PI), 0.0, deg_to_rad(8.0) * plant)
+
+	# Pernas: impulso e varredura lateral para a esquerda (PRESERVADO).
+	# Perna esquerda (impulso) sobe primeiro; direita varre por cima.
+	_tgt.hip_l = Vector3(lerpf(0.1, 1.35, plant) - 0.9 * recover, 0.0, -0.55 * sweep)
+	_tgt.knee_l = Vector3(lerpf(-0.2, -1.45, plant) + 0.8 * recover, 0.0, 0.0)
+	_tgt.ankle_l = Vector3(0.3 * plant, 0.0, 0.0)
+	_tgt.hip_r = Vector3(lerpf(0.0, 1.0, sweep) - 0.5 * recover, 0.0, -0.75 * sweep)
+	_tgt.knee_r = Vector3(lerpf(-0.1, -1.15, sweep) + 0.6 * recover, 0.0, 0.0)
+	_tgt.ankle_r = Vector3(0.2 * sweep, 0.0, 0.0)
+
+
+## Obstáculo alto: pula, agarra a borda, PENDURA (phase "hang"), depois sobe
+## (phase "climb") empurrando os pés na parede, ou solta.
+func _pose_high_climb(t: float, phase: String) -> void:
+	match phase:
+		"hang":
+			_pose_hang()
+		"vault":
+			_pose_high_vault(t)
+		"climb":
+			_pose_high_vault(t)
+		_:
+			# approach: estende os dois braços para agarrar a borda.
+			var grab := smoothstep(0.0, 0.6, t)
+			_tgt.shoulder_l = Vector3(lerpf(0.0, -2.5, grab), 0.0, 0.20)
+			_tgt.shoulder_r = Vector3(lerpf(0.0, -2.5, grab), 0.0, -0.20)
+			_tgt.elbow_l = Vector3(lerpf(0.3, 0.25, grab), 0.0, 0.0)
+			_tgt.elbow_r = Vector3(lerpf(0.3, 0.25, grab), 0.0, 0.0)
+			_tgt.wrist_l = Vector3(-0.45 * grab, 0.0, 0.0)
+			_tgt.wrist_r = Vector3(-0.45 * grab, 0.0, 0.0)
+			# Pernas recolhem para o salto.
+			_tgt.hip_l = Vector3(0.55 * grab, 0.0, 0.08)
+			_tgt.knee_l = Vector3(-0.8 * grab, 0.0, 0.0)
+			_tgt.hip_r = Vector3(0.40 * grab, 0.0, -0.08)
+			_tgt.knee_r = Vector3(-0.7 * grab, 0.0, 0.0)
+			_tgt.spine = Vector3(deg_to_rad(-10.0) * grab, 0.0, 0.0)
+			_tgt.head = Vector3(deg_to_rad(14.0) * grab, 0.0, 0.0)
+
+
+## Pose de pendurado: dois braços acima segurando a borda, corpo estendido,
+## pernas levemente dobradas balançando.
+func _pose_hang() -> void:
+	_tgt.shoulder_l = Vector3(-2.75, 0.0, 0.12)
+	_tgt.shoulder_r = Vector3(-2.75, 0.0, -0.12)
+	_tgt.elbow_l = Vector3(0.20, 0.0, 0.0)
+	_tgt.elbow_r = Vector3(0.20, 0.0, 0.0)
+	_tgt.wrist_l = Vector3(-0.5, 0.0, 0.0)
+	_tgt.wrist_r = Vector3(-0.5, 0.0, 0.0)
+	# Corpo pendurado, pernas para baixo, joelhos levemente dobrados.
+	_tgt.hip_l = Vector3(0.18, 0.0, 0.06)
+	_tgt.knee_l = Vector3(-0.45, 0.0, 0.0)
+	_tgt.hip_r = Vector3(0.12, 0.0, -0.06)
+	_tgt.knee_r = Vector3(-0.35, 0.0, 0.0)
+	_tgt.ankle_l = Vector3(-0.15, 0.0, 0.0)
+	_tgt.ankle_r = Vector3(-0.15, 0.0, 0.0)
+	_tgt.spine = Vector3(deg_to_rad(2.0), 0.0, 0.0)
+	_tgt.head = Vector3(deg_to_rad(-8.0), 0.0, 0.0)
+
+
+## Subida por parkour a partir do pendurado: puxa com os dois braços, transfere
+## o apoio para o braço DIREITO e projeta as pernas para a ESQUERDA (regra:
+## braço de apoio oposto ao lado das pernas), eleva o quadril, passa as pernas
+## por cima, solta a cerca e projeta o corpo para frente para aterrissar.
+## (NÃO é escalada: começa pendurado e termina com varredura lateral.)
+func _pose_high_vault(t: float) -> void:
+	var pull := smoothstep(0.0, 0.30, t)       # puxa com os dois braços
+	var transfer := smoothstep(0.25, 0.55, t)  # transfere p/ o braço direito
+	var sweep := smoothstep(0.45, 0.85, t)     # pernas varrem para a esquerda
+	var recover := smoothstep(0.80, 1.0, t)    # solta e projeta à frente
+
+	# Braço DIREITO de apoio (sustenta o corpo na transferência).
+	_tgt.shoulder_r = Vector3(lerpf(-2.75, -1.3, pull) + 1.5 * recover, 0.0, -0.15)
+	_tgt.elbow_r = Vector3(lerpf(0.2, 1.7, pull) - 1.3 * recover, 0.0, 0.0)
+	_tgt.wrist_r = Vector3(-0.3 * transfer, 0.0, 0.0)
+	# Braço ESQUERDO solta após a transferência e abre para equilíbrio.
+	_tgt.shoulder_l = Vector3(lerpf(-2.75, -1.3, pull) + 1.9 * transfer, 0.0, 0.9 * transfer)
+	_tgt.elbow_l = Vector3(lerpf(0.2, 1.7, pull) + 0.4 * transfer, 0.0, 0.0)
+
+	# Corpo inclina para a ESQUERDA (lado das pernas / oposto ao apoio direito).
+	_tgt.spine = Vector3(deg_to_rad(-22.0) * pull + deg_to_rad(10.0) * recover, 0.0, deg_to_rad(-24.0) * sweep * (1.0 - recover))
+	_tgt.head = Vector3(deg_to_rad(12.0) * pull, 0.0, deg_to_rad(8.0) * sweep)
+
+	# Pernas: sobem e varrem para a ESQUERDA (oposto ao braço direito de apoio).
+	_tgt.hip_l = Vector3(lerpf(0.18, 1.35, transfer) - 0.9 * recover, 0.0, -0.55 * sweep)
+	_tgt.knee_l = Vector3(lerpf(-0.45, -1.45, transfer) + 0.8 * recover, 0.0, 0.0)
+	_tgt.ankle_l = Vector3(0.3 * transfer, 0.0, 0.0)
+	_tgt.hip_r = Vector3(lerpf(0.12, 1.0, sweep) - 0.5 * recover, 0.0, -0.75 * sweep)
+	_tgt.knee_r = Vector3(lerpf(-0.35, -1.15, sweep) + 0.6 * recover, 0.0, 0.0)
+	_tgt.ankle_r = Vector3(0.2 * sweep, 0.0, 0.0)
+
+
 func reset_animation() -> void:
 	_phase = 0.0
 	_crouch_blend = 0.0
 	_air_blend = 0.0
 	_exhausted_blend = 0.0
-	_traversal_blend = 0.0
 	_bob = 0.0
 	if _rig != null:
 		_rig.reset_pose()

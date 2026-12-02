@@ -16,6 +16,7 @@ var landmarks: Dictionary = {}
 var _world_material: StandardMaterial3D
 var _obstacle_material: StandardMaterial3D
 var _ramp_material: StandardMaterial3D
+var _fence_material: StandardMaterial3D
 
 
 func _ready() -> void:
@@ -31,13 +32,17 @@ func build() -> void:
 	_world_material = _make_material(Color(0.44, 0.47, 0.4))
 	_obstacle_material = _make_material(Color(0.62, 0.5, 0.36))
 	_ramp_material = _make_material(Color(0.4, 0.42, 0.5))
+	_fence_material = _make_metal_material()
 
 	_build_ground()
 	_build_ramp(Vector3(-8, 0, 6), 30.0)
 	_build_stairs(Vector3(4, 0, 8), 6, 0.22, 0.34)
+	# Dimensões dimensionadas para um personagem de 1,80 m:
+	# baixo ~0,55 m · médio ~1,00 m · alto ~2,40 m (alto o bastante para
+	# pendurar na borda com os pés fora do chão).
 	_build_low_obstacle(Vector3(0, 0, -4), 0.55)
-	_build_medium_obstacle(Vector3(3, 0, -4), 0.95)
-	_build_high_obstacle(Vector3(6, 0, -4), 1.6)
+	_build_medium_obstacle(Vector3(3, 0, -4), 1.00)
+	_build_high_obstacle(Vector3(6, 0, -4), 2.70)
 	_build_unscalable_wall(Vector3(-3, 0, -4))
 	_build_low_ceiling(Vector3(-6, 0, -2))
 	_build_walls()
@@ -129,33 +134,67 @@ func _build_stairs(pos: Vector3, steps: int, rise: float, run: float) -> void:
 
 
 func _build_low_obstacle(pos: Vector3, height: float) -> void:
-	var body := _box_body("LowObstacle", pos + Vector3(0, height * 0.5, 0), Vector3(2.4, height, 0.5), _obstacle_material)
+	var body := _box_body("LowObstacle", pos + Vector3(0, height * 0.5, 0), Vector3(3.0, height, 0.6), _obstacle_material)
 	landmarks["low_obstacle"] = pos
-	landmarks["low_obstacle_front"] = pos + Vector3(0, 0.1, 0.95)
+	landmarks["low_obstacle_front"] = pos + Vector3(0, 0.1, 1.05)
 
 
 func _build_medium_obstacle(pos: Vector3, height: float) -> void:
-	_box_body("MediumObstacle", pos + Vector3(0, height * 0.5, 0), Vector3(2.4, height, 0.6), _obstacle_material)
+	_box_body("MediumObstacle", pos + Vector3(0, height * 0.5, 0), Vector3(3.0, height, 0.7), _obstacle_material)
 	landmarks["medium_obstacle"] = pos
-	landmarks["medium_obstacle_front"] = pos + Vector3(0, 0.1, 1.0)
+	landmarks["medium_obstacle_front"] = pos + Vector3(0, 0.1, 1.10)
 
 
 func _build_high_obstacle(pos: Vector3, height: float) -> void:
-	_box_body("HighObstacle", pos + Vector3(0, height * 0.5, 0), Vector3(2.4, height, 0.7), _obstacle_material)
+	# CERCA METÁLICA alta (grade vertical estreita). A colisão é um volume fino
+	# e sólido (para o personagem não atravessar e para a detecção ler a face e
+	# a borda superior onde se agarra); o visual é uma grade de barras.
+	var thickness := 0.12
+	var width := 3.0
+	var body := _box_body("HighObstacle", pos + Vector3(0, height * 0.5, 0), Vector3(width, height, thickness), _fence_material)
+	# Remove a mesh única do volume e desenha a grade por cima.
+	for child in body.get_children():
+		if child is MeshInstance3D:
+			child.queue_free()
+
+	# Trilhos horizontais (topo e base) e postes verticais.
+	_fence_bar(body, Vector3(0, height * 0.5 - 0.03, 0), Vector3(width, 0.08, thickness * 1.4))  # topo
+	_fence_bar(body, Vector3(0, -height * 0.5 + 0.06, 0), Vector3(width, 0.10, thickness * 1.4))  # base
+	_fence_bar(body, Vector3(0, height * 0.5 - 0.55, 0), Vector3(width, 0.05, thickness * 1.2))    # trilho médio
+	# Barras verticais (grade).
+	var bars := 11
+	for i in bars:
+		var bx := -width * 0.5 + width * float(i) / float(bars - 1)
+		_fence_bar(body, Vector3(bx, 0.0, 0), Vector3(0.045, height - 0.06, thickness * 0.7))
+	# Postes grossos nas pontas.
+	_fence_bar(body, Vector3(-width * 0.5, 0.0, 0), Vector3(0.09, height, thickness * 1.5))
+	_fence_bar(body, Vector3(width * 0.5, 0.0, 0), Vector3(0.09, height, thickness * 1.5))
+
 	landmarks["high_obstacle"] = pos
-	landmarks["high_obstacle_front"] = pos + Vector3(0, 0.1, 1.05)
+	landmarks["high_obstacle_front"] = pos + Vector3(0, 0.1, 0.75)
+
+
+## Barra de grade (mesh apenas visual; a colisão é do volume do corpo).
+func _fence_bar(parent: Node3D, local_pos: Vector3, size: Vector3) -> void:
+	var mi := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = size
+	box.material = _fence_material
+	mi.mesh = box
+	mi.position = local_pos
+	parent.add_child(mi)
 
 
 func _build_unscalable_wall(pos: Vector3) -> void:
 	var height := 3.2
 	_box_body("UnscalableWall", pos + Vector3(0, height * 0.5, 0), Vector3(3.0, height, 0.8), _obstacle_material)
 	landmarks["unscalable_wall"] = pos
-	landmarks["unscalable_wall_front"] = pos + Vector3(0, 0.1, 1.1)
+	landmarks["unscalable_wall_front"] = pos + Vector3(0, 0.1, 1.2)
 
 
 func _build_low_ceiling(pos: Vector3) -> void:
-	# Teto a 1.35 m do chão: dá para andar agachado, não em pé.
-	var ceiling_height := 1.35
+	# Teto a 1.45 m do chão: cabe agachado (cápsula 1,15 m), não em pé (1,80 m).
+	var ceiling_height := 1.45
 	_box_body("LowCeiling", pos + Vector3(0, ceiling_height + 0.15, 0), Vector3(4.0, 0.3, 4.0), _world_material)
 	# Pilares para sustentar visualmente.
 	_box_body("LowCeilingPillarL", pos + Vector3(-1.8, ceiling_height * 0.5, 0), Vector3(0.3, ceiling_height, 0.3), _world_material)
@@ -199,6 +238,14 @@ func _make_material(color: Color) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = color
 	mat.roughness = 0.95
+	return mat
+
+
+func _make_metal_material() -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.55, 0.57, 0.6)
+	mat.metallic = 0.75
+	mat.roughness = 0.45
 	return mat
 
 

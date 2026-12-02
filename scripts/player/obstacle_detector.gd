@@ -69,9 +69,9 @@ func detect(forward_override: Vector3 = Vector3.ZERO) -> Dictionary:
 	last_result.hit_point = hit_point
 	last_result.forward = forward
 
-	# 2) Achar o topo: raio vertical descendente de bem acima (cobre até
-	#    obstáculos altos demais para escalar, que classificamos como tal).
-	var top_probe := Vector3(hit_point.x, feet_y + 5.0, hit_point.z) + forward * 0.15
+	# 2) Achar o topo: raio vertical descendente de bem acima. O deslocamento
+	#    para dentro é pequeno para funcionar também em obstáculos finos (cercas).
+	var top_probe := Vector3(hit_point.x, feet_y + 5.0, hit_point.z) + forward * 0.03
 	var top_hit := _ray(space, top_probe, Vector3(top_probe.x, feet_y - 0.2, top_probe.z), exclude)
 	if top_hit.is_empty():
 		last_result.reason = "sem_topo"

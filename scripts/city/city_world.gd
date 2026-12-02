@@ -1,0 +1,248 @@
+extends Node3D
+class_name CityWorld
+## Raiz do mundo urbano.
+##
+## Gera os dados da cidade uma única vez, monta o streaming e expõe o grafo
+## viário e o registro de POIs para o minimapa e o GPS. Preserva a API que o
+## resto do projeto espera de um "mundo": ambiente, luz e chão com colisão.
+
+signal city_ready(data: CityMapData)
+
+@export var config: CityConfig
+@export var generate_on_ready: bool = true
+
+var data: CityMapData
+var road_graph: RoadGraph
+var poi_registry: PoiRegistry
+var region_manager: RegionManager
+
+var _occluder: OccluderInstance3D
+
+
+func _ready() -> void:
+	if generate_on_ready:
+		generate()
+
+
+func generate() -> void:
+	if config == null:
+		config = CityConfig.default()
+
+	var result := CityGenerator.generate_with_graph(config)
+	data = result["data"]
+	road_graph = result["graph"]
+
+	poi_registry = PoiRegistry.new()
+	poi_registry.build(data)
+
+	region_manager = RegionManager.new()
+	region_manager.name = "RegionManager"
+	add_child(region_manager)
+	region_manager.setup(data, config)
+
+	_build_ground()
+	_build_occluders()
+
+	city_ready.emit(data)
+
+
+## Chão de terra firme. A colisão cobre SOMENTE a terra: se cobrisse o mapa
+## inteiro, o jogador andaria sobre o mar e sobre o rio. A água tem leito
+## próprio (mais baixo), gerado por chunk.
+func _build_ground() -> void:
+	var ground := StaticBody3D.new()
+	ground.name = "Ground"
+	ground.collision_layer = 1
+	ground.collision_mask = 0
+	add_child(ground)
+
+	var land := WaterBuilder.new().land_rect(data)
+
+	_build_ground_collision(ground, land)
+
+	# Malha do chão apenas em terra firme (a água tem superfície própria).
+	var mesh := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = land.size
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.34, 0.36, 0.30)
+	mat.roughness = 0.98
+	plane.material = mat
+	mesh.mesh = plane
+	mesh.position = Vector3(land.get_center().x, 0.01, land.get_center().y)
+	mesh.name = "GroundMesh"
+	add_child(mesh)
+
+
+## Colisão do chão em terra firme, EXCLUINDO o leito do rio.
+##
+## O rio corta a terra: um único bloco de colisão faria o jogador andar sobre
+## a água. Como os trechos do rio já vêm como retângulos contíguos ao longo de
+## Z, o chão é montado como pares de blocos (esquerda/direita do rio) por
+## trecho, mais um bloco cheio nas faixas sem rio.
+func _build_ground_collision(ground: StaticBody3D, land: Rect2) -> void:
+	var river_rects: Array = []
+	if not data.river.is_empty() and bool(data.river.get("enabled", false)):
+		river_rects = data.river.get("water_rects", [])
+
+	if river_rects.is_empty():
+		_add_ground_box(ground, land)
+		return
+
+	# Ordena os trechos do rio por Z e monta o chão dos dois lados.
+	var sorted := river_rects.duplicate()
+	sorted.sort_custom(func(a: Rect2, b: Rect2) -> bool:
+		return a.position.y < b.position.y)
+
+	var cursor := land.position.y
+	for i in sorted.size():
+		var r: Rect2 = sorted[i]
+		var band_top: float = maxf(land.position.y, r.position.y)
+		var band_bottom: float = minf(land.end.y, r.end.y)
+		# Faixa de terra antes do rio (se houver).
+		if band_top > cursor + 0.5:
+			_add_ground_box(ground, Rect2(
+				Vector2(land.position.x, cursor),
+				Vector2(land.size.x, band_top - cursor)))
+		if band_bottom <= band_top:
+			continue
+		# Esquerda do rio.
+		var left_w := r.position.x - land.position.x
+		if left_w > 0.5:
+			_add_ground_box(ground, Rect2(
+				Vector2(land.position.x, band_top),
+				Vector2(left_w, band_bottom - band_top)))
+		# Direita do rio.
+		var right_x := r.end.x
+		var right_w := land.end.x - right_x
+		if right_w > 0.5:
+			_add_ground_box(ground, Rect2(
+				Vector2(right_x, band_top),
+				Vector2(right_w, band_bottom - band_top)))
+		cursor = maxf(cursor, band_bottom)
+
+	# Faixa final depois do último trecho do rio.
+	if land.end.y > cursor + 0.5:
+		_add_ground_box(ground, Rect2(
+			Vector2(land.position.x, cursor),
+			Vector2(land.size.x, land.end.y - cursor)))
+
+
+func _add_ground_box(ground: StaticBody3D, rect: Rect2) -> void:
+	if rect.size.x <= 0.1 or rect.size.y <= 0.1:
+		return
+	var shape := CollisionShape3D.new()
+	shape.name = "CollisionShape3D"
+	var box := BoxShape3D.new()
+	box.size = Vector3(rect.size.x, 1.0, rect.size.y)
+	shape.shape = box
+	shape.position = Vector3(rect.get_center().x, -0.5, rect.get_center().y)
+	ground.add_child(shape)
+
+
+## Occluders estáticos do miolo urbano, criados UMA vez e nunca movidos.
+## No renderer Compatibility o debug de oclusão não é exibido, mas o
+## OccluderInstance3D é honrado pelo engine; o ganho principal continua sendo
+## o streaming + HLOD.
+func _build_occluders() -> void:
+	_occluder = OccluderInstance3D.new()
+	_occluder.name = "CityOccluders"
+	add_child(_occluder)
+	var boxes := BoxOccluder3D.new()
+	var points := PackedVector3Array()
+	# Uma caixa por prédio alto perto do centro (as torres que mais ocluem).
+	var center := data.bounds().get_center()
+	var count := 0
+	for b in data.buildings:
+		if float(b["height"]) < 30.0:
+			continue
+		var r: Rect2 = b["rect"]
+		if r.get_center().distance_to(center) > 1200.0:
+			continue
+		_add_box_triangles(points, r, float(b["height"]))
+		count += 1
+		if count >= 260:
+			break
+	if points.is_empty():
+		return
+	var array_occ := ArrayOccluder3D.new()
+	array_occ.set_vertices(points)
+	_occluder.occluder = array_occ
+
+
+func _add_box_triangles(points: PackedVector3Array, rect: Rect2, height: float) -> void:
+	var x0 := rect.position.x
+	var z0 := rect.position.y
+	var x1 := rect.end.x
+	var z1 := rect.end.y
+	var y0 := 0.0
+	var y1 := height
+	var v := [
+		Vector3(x0, y0, z0), Vector3(x1, y0, z0), Vector3(x1, y0, z1), Vector3(x0, y0, z1),
+		Vector3(x0, y1, z0), Vector3(x1, y1, z0), Vector3(x1, y1, z1), Vector3(x0, y1, z1),
+	]
+	# Faces: baixo, topo, e as quatro laterais (12 triângulos).
+	var faces := [
+		[0, 2, 1], [0, 3, 2],
+		[4, 5, 6], [4, 6, 7],
+		[0, 1, 5], [0, 5, 4],
+		[1, 2, 6], [1, 6, 5],
+		[2, 3, 7], [2, 7, 6],
+		[3, 0, 4], [3, 4, 7],
+	]
+	for f in faces:
+		points.append(v[f[0]])
+		points.append(v[f[1]])
+		points.append(v[f[2]])
+
+
+## Recuperação de segurança: se o jogador cair abaixo do mundo (teleporte
+## para o mar profundo, erro de física, geometria ausente), ele é devolvido
+## ao spawn em vez de cair para sempre.
+const KILL_PLANE_Y: float = -60.0
+
+var _recovery_timer: float = 0.0
+
+
+func _physics_process(delta: float) -> void:
+	if data == null:
+		return
+	var player := get_tree().get_first_node_in_group("player") as Node3D
+	if player == null:
+		return
+	if player.global_position.y < KILL_PLANE_Y:
+		_recover_player(player)
+		return
+	# Sem natação: se o jogador afundar em água funda (mar aberto), ele é
+	# resgatado para a praia em vez de ficar preso no leito profundo.
+	if player.global_position.y < -1.5:
+		var p2 := Vector2(player.global_position.x, player.global_position.z)
+		if data.is_water(p2):
+			_recover_player(player)
+			return
+	# Recuperação por tempo: se ficar muito tempo fora da área jogável.
+	_recovery_timer += delta
+	if _recovery_timer > 2.0:
+		_recovery_timer = 0.0
+		var b := data.bounds()
+		var p := Vector2(player.global_position.x, player.global_position.z)
+		if not b.grow(200.0).has_point(p):
+			_recover_player(player)
+
+
+func _recover_player(player: Node3D) -> void:
+	if player is CharacterBody3D:
+		(player as CharacterBody3D).velocity = Vector3.ZERO
+	player.global_position = spawn_point() + Vector3(0.0, 1.0, 0.0)
+	if player.has_method("reset_movement_state"):
+		player.reset_movement_state()
+	print("[CityWorld] jogador recuperado (fora dos limites) para o spawn")
+
+
+## Ponto de nascimento do jogador (calculado pelo gerador).
+func spawn_point() -> Vector3:
+	return data.spawn_point if data != null else Vector3(0, 0.2, 0)
+
+
+func active_chunk_count() -> int:
+	return region_manager.active_count() if region_manager != null else 0

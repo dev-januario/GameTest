@@ -10,11 +10,12 @@ class_name MovementConfig
 ## PlayerController criar uma automaticamente quando `config` estiver vazio.
 
 @export_group("Caminhada")
-## Caminhada lenta (m/s).
+## Caminhada lenta (m/s). Reservado para analógico/uso futuro; no teclado a
+## marcha lenta acessível é a furtiva (Alt), em speed_stealth.
 @export var speed_walk_slow: float = 1.5
-## Caminhada normal (m/s).
+## Caminhada normal (m/s). Marcha padrão com WASD.
 @export var speed_walk_normal: float = 2.5
-## Caminhada rápida (m/s).
+## Caminhada rápida (m/s). Reservado para uso futuro.
 @export var speed_walk_fast: float = 3.2
 ## Caminhada furtiva, sem agachar (m/s).
 @export var speed_stealth: float = 1.0
@@ -26,11 +27,11 @@ class_name MovementConfig
 @export var speed_stealth_crouch: float = 0.7
 
 @export_group("Corrida")
-## Corrida leve (m/s).
+## Corrida leve (m/s). Reservado para uso futuro.
 @export var speed_run_light: float = 4.2
-## Corrida normal (m/s).
+## Corrida normal (m/s). Corrida padrão (Shift).
 @export var speed_run_normal: float = 5.5
-## Corrida intensa (m/s).
+## Corrida intensa (m/s). Reservado para uso futuro.
 @export var speed_run_intense: float = 6.5
 
 @export_group("Aceleração")
@@ -101,7 +102,9 @@ class_name MovementConfig
 ## Altura máxima de obstáculo médio (m).
 @export var obstacle_medium_max: float = 1.20
 ## Altura máxima de obstáculo alto escalável (m).
-@export var obstacle_high_max: float = 1.80
+## Precisa ser bem maior que a altura do personagem para permitir PENDURAR
+## na borda com os pés longe do chão. 3,0 m permite muros de ~2,7 m.
+@export var obstacle_high_max: float = 3.00
 ## Altura mínima para o obstáculo ser considerado (m).
 @export var obstacle_min_height: float = 0.12
 ## Inclinação mínima da superfície (normal.y) para apoiar o corpo.

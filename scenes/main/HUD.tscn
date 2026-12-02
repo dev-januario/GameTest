@@ -1,6 +1,7 @@
-[gd_scene load_steps=5 format=3]
+[gd_scene load_steps=7 format=3]
 
 [ext_resource type="Script" path="res://scripts/core/hud.gd" id="1_hud"]
+[ext_resource type="Script" path="res://scripts/map/minimap.gd" id="2_minimap"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_panel"]
 bg_color = Color(0.05, 0.06, 0.08, 0.45)
@@ -25,6 +26,17 @@ content_margin_right = 14.0
 content_margin_bottom = 10.0
 border_width_left = 2
 border_color = Color(0.25, 0.6, 0.45, 0.9)
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_gps"]
+bg_color = Color(0.05, 0.06, 0.08, 0.55)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+content_margin_left = 10.0
+content_margin_top = 6.0
+content_margin_right = 10.0
+content_margin_bottom = 6.0
 
 [node name="HUD" type="CanvasLayer"]
 script = ExtResource("1_hud")
@@ -68,10 +80,10 @@ text = "protótipo"
 layout_mode = 0
 anchor_left = 1.0
 anchor_right = 1.0
-offset_left = -360.0
+offset_left = -380.0
 offset_top = 18.0
 offset_right = -20.0
-offset_bottom = 330.0
+offset_bottom = 360.0
 grow_horizontal = 0
 mouse_filter = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_debug")
@@ -93,19 +105,49 @@ theme_override_colors/font_color = Color(0.88, 0.92, 0.96, 1)
 theme_override_font_sizes/font_size = 13
 text = ""
 
+[node name="Minimap" type="Control" parent="Root"]
+custom_minimum_size = Vector2(220, 220)
+layout_mode = 0
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 24.0
+offset_top = -244.0
+offset_right = 244.0
+offset_bottom = -24.0
+grow_vertical = 0
+mouse_filter = 2
+script = ExtResource("2_minimap")
+
+[node name="GpsInfo" type="Label" parent="Root"]
+layout_mode = 0
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 24.0
+offset_top = -286.0
+offset_right = 420.0
+offset_bottom = -250.0
+grow_vertical = 0
+mouse_filter = 2
+theme_override_colors/font_color = Color(1.0, 0.78, 0.5, 1)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.7)
+theme_override_constants/shadow_offset_x = 1
+theme_override_constants/shadow_offset_y = 1
+theme_override_font_sizes/font_size = 13
+text = ""
+
 [node name="Hint" type="Label" parent="Root"]
 layout_mode = 0
 anchor_top = 1.0
 anchor_bottom = 1.0
 offset_left = 24.0
-offset_top = -42.0
-offset_right = 1100.0
-offset_bottom = -20.0
+offset_top = -22.0
+offset_right = 1200.0
+offset_bottom = -2.0
 grow_vertical = 0
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.9, 0.92, 0.95, 0.85)
 theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.6)
 theme_override_constants/shadow_offset_x = 1
 theme_override_constants/shadow_offset_y = 1
-theme_override_font_sizes/font_size = 14
+theme_override_font_sizes/font_size = 13
 text = ""

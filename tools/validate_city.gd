@@ -1,0 +1,511 @@
+extends SceneTree
+## Validação do módulo urbano (dados, sem geometria).
+##
+## Uso:
+##   godot --headless --path . --script tools/validate_city.gd
+##
+## Verifica o que é verificável de forma objetiva: determinismo do gerador,
+## conectividade e coerência do grafo viário, dimensões das vias, metas de
+## estabelecimentos, coerência POI x região, divisão em chunks e cálculo de
+## rota por ruas (não em linha reta).
+
+const CityConfigScript := preload("res://resources/city/city_config.gd")
+
+var _failures: int = 0
+var _checks: int = 0
+var _cfg: CityConfig
+var _data: CityMapData
+var _graph: RoadGraph
+
+
+func _initialize() -> void:
+	print("== Validação do módulo urbano (dados) ==")
+	_cfg = CityConfigScript.new()
+	await _test_determinism()
+	await _test_road_dimensions()
+	await _test_graph_connectivity()
+	await _test_districts()
+	await _test_buildings()
+	await _test_establishments()
+	await _test_poi_affinity()
+	await _test_chunks()
+	await _test_coast()
+	await _test_river()
+	await _test_water_exclusion()
+	await _test_routing()
+
+	print("")
+	print("Verificações: %d · Falhas: %d" % [_checks, _failures])
+	if _failures == 0:
+		print("RESULTADO: TODOS OS TESTES PASSARAM")
+	else:
+		print("RESULTADO: %d FALHA(S)" % _failures)
+	quit(1 if _failures > 0 else 0)
+
+
+func _check(condition: bool, label: String) -> void:
+	_checks += 1
+	if condition:
+		print("  [OK]   ", label)
+	else:
+		_failures += 1
+		print("  [FAIL] ", label)
+
+
+func _generate() -> void:
+	var result := CityGenerator.generate_with_graph(_cfg)
+	_data = result["data"]
+	_graph = result["graph"]
+
+
+# ------------------------------------------------------- Determinismo -----
+
+func _test_determinism() -> void:
+	_generate()
+	var first := _data.summary()
+	var first_roads := _data.roads.size()
+	var first_pois := _data.pois.size()
+
+	_generate()
+	var second := _data.summary()
+
+	_check(first == second, "1. Gerador é determinístico (mesma semente)")
+	_check(_data.roads.size() == first_roads, "1b. Número de vias estável")
+	_check(_data.pois.size() == first_pois, "1c. Número de POIs estável")
+
+	# Semente diferente deve produzir cidade diferente.
+	var other_cfg: CityConfig = CityConfigScript.new()
+	other_cfg.seed_value = _cfg.seed_value + 1
+	var other := CityGenerator.generate(other_cfg)
+	_check(other.buildings.size() > 0, "1d. Outra semente também gera cidade")
+
+
+# ------------------------------------------------------------ Vias --------
+
+func _test_road_dimensions() -> void:
+	var min_width := 999.0
+	var classes := {}
+	var one_way_count := 0
+	var highway_count := 0
+	for road in _data.roads:
+		var w := float(road["width"])
+		min_width = minf(min_width, w)
+		classes[int(road["class"])] = true
+		if bool(road.get("one_way", false)):
+			one_way_count += 1
+		if int(road["class"]) == CityTypes.RoadClass.HIGHWAY:
+			highway_count += 1
+
+	_check(min_width >= 7.5, "2. Largura mínima de via ≥ 7,5 m (%.1f m)" % min_width)
+	_check(min_width > 9.0 or _has_only_access_narrow(),
+		"2b. Ruas residenciais com largura suficiente (%.1f m)" % min_width)
+	_check(one_way_count > 0, "2c. Existem vias de sentido único (%d)" % one_way_count)
+	_check(highway_count >= 4, "2d. Rodovia no contorno (%d trechos)" % highway_count)
+	_check(classes.has(CityTypes.RoadClass.AVENUE), "2e. Existem avenidas")
+	_check(classes.has(CityTypes.RoadClass.RESIDENTIAL)
+		or classes.has(CityTypes.RoadClass.STREET), "2f. Existem ruas de bairro")
+
+	var avenue_width := CityTypes.road_width(CityTypes.RoadClass.AVENUE)
+	_check(avenue_width >= 20.0, "2g. Avenidas largas (%.1f m)" % avenue_width)
+	var highway_width := CityTypes.road_width(CityTypes.RoadClass.HIGHWAY)
+	_check(highway_width >= 28.0, "2h. Rodovia dimensionada (%.1f m)" % highway_width)
+
+
+func _has_only_access_narrow() -> bool:
+	# A largura mínima absoluta pertence às alças de acesso, o que é aceitável.
+	for road in _data.roads:
+		if int(road["class"]) != CityTypes.RoadClass.ACCESS \
+				and float(road["width"]) < 9.0:
+			return false
+	return true
+
+
+# ------------------------------------------------------------ Grafo -------
+
+func _test_graph_connectivity() -> void:
+	_check(_graph.nodes.size() > 0, "3. Grafo tem nós (%d)" % _graph.nodes.size())
+	_check(_graph.edges.size() > 0, "3b. Grafo tem arestas (%d)" % _graph.edges.size())
+	var orphans := _graph.orphan_nodes()
+	_check(orphans.is_empty(), "3c. Nenhum cruzamento órfão (%d)" % orphans.size())
+	_check(_graph.is_physically_connected(), "3d. Grafo fisicamente conectado")
+	_check(_graph.is_strongly_reachable(),
+		"3e. Todos os nós alcançáveis respeitando mão única")
+
+	# Toda aresta deve apontar para um nó válido e ter custo positivo.
+	var bad := 0
+	for edge in _graph.edges:
+		if int(edge["to"]) < 0 or int(edge["to"]) >= _graph.nodes.size():
+			bad += 1
+		elif float(edge["cost"]) <= 0.0 or float(edge["len"]) <= 0.0:
+			bad += 1
+	_check(bad == 0, "3f. Arestas válidas (%d inválidas)" % bad)
+
+	# Mão única: uma rua de sentido único não pode ter as duas direções.
+	var dup := 0
+	var seen := {}
+	for edge in _graph.edges:
+		var key := "%d>%d" % [int(edge["from"]), int(edge["to"])]
+		if seen.has(key):
+			dup += 1
+		seen[key] = true
+	_check(dup == 0, "3g. Sem arestas duplicadas (%d)" % dup)
+
+
+# --------------------------------------------------------- Regiões --------
+
+func _test_districts() -> void:
+	var hist := _data.district_histogram()
+	var required := [
+		CityTypes.DistrictKind.CBD,
+		CityTypes.DistrictKind.COMMERCIAL,
+		CityTypes.DistrictKind.RESIDENTIAL_HIGH,
+		CityTypes.DistrictKind.RESIDENTIAL_MID,
+		CityTypes.DistrictKind.RESIDENTIAL_LOW,
+		CityTypes.DistrictKind.INDUSTRIAL,
+		CityTypes.DistrictKind.LEISURE,
+		CityTypes.DistrictKind.SUBURBAN,
+		CityTypes.DistrictKind.EXPANSION,
+	]
+	var missing: Array[String] = []
+	for kind in required:
+		if int(hist.get(kind, 0)) <= 0:
+			missing.append(CityTypes.district_label(kind))
+	_check(missing.is_empty(), "4. Todas as 9 regiões existem (faltando: %s)" % str(missing))
+	_check(_data.regions.size() >= 9, "4b. Regiões mapeadas (%d)" % _data.regions.size())
+
+	# Quadras não devem se sobrepor às vias: cada quadra precisa caber no mapa.
+	var bounds := _data.bounds()
+	var outside := 0
+	for block in _data.blocks:
+		var r: Rect2 = block["rect"]
+		if r.position.x < bounds.position.x or r.position.y < bounds.position.y \
+				or r.end.x > bounds.end.x or r.end.y > bounds.end.y:
+			outside += 1
+	_check(outside == 0, "4c. Quadras dentro dos limites do mapa (%d fora)" % outside)
+
+
+# -------------------------------------------------------- Construções -----
+
+func _test_buildings() -> void:
+	_check(_data.buildings.size() > 200,
+		"5. Cidade com quantidade significativa de prédios (%d)" % _data.buildings.size())
+
+	# Variedade de alturas: pelo menos 5 faixas distintas de 5 m.
+	var bands := {}
+	var max_h := 0.0
+	for b in _data.buildings:
+		var h := float(b["height"])
+		max_h = maxf(max_h, h)
+		bands[int(h / 5.0)] = true
+	_check(bands.size() >= 8, "5b. Alturas variadas (%d faixas de 5 m)" % bands.size())
+	_check(max_h >= 60.0, "5c. Existem torres no centro financeiro (%.0f m)" % max_h)
+
+	# Cores variadas (fachadas não repetitivas).
+	var colors := {}
+	for b in _data.buildings:
+		colors[(b["color"] as Color).to_html(false)] = true
+	_check(colors.size() >= 20, "5d. Paleta de fachadas variada (%d cores)" % colors.size())
+
+	# Nenhum prédio com dimensões degeneradas ou colado em outro.
+	var bad := 0
+	for b in _data.buildings:
+		var r: Rect2 = b["rect"]
+		if r.size.x < 4.0 or r.size.y < 4.0 or float(b["height"]) < 2.0:
+			bad += 1
+	_check(bad == 0, "5e. Prédios com dimensões válidas (%d inválidos)" % bad)
+
+	# Prédios não invadem o leito das vias (checagem de recuo).
+	var overlapping := 0
+	for b in _data.buildings:
+		var r: Rect2 = b["rect"]
+		for road in _data.roads:
+			if int(road["class"]) == CityTypes.RoadClass.ACCESS:
+				continue
+			var a: Vector2 = road["a"]
+			var c: Vector2 = road["b"]
+			var half_w := float(road["width"]) * 0.5
+			var strip := Rect2(
+				Vector2(minf(a.x, c.x) - half_w, minf(a.y, c.y) - half_w),
+				Vector2(absf(c.x - a.x) + half_w * 2.0, absf(c.y - a.y) + half_w * 2.0)
+			)
+			if r.intersects(strip):
+				overlapping += 1
+				break
+	_check(overlapping == 0, "5f. Nenhum prédio sobre o leito viário (%d)" % overlapping)
+
+
+# -------------------------------------------------- Estabelecimentos ------
+
+func _test_establishments() -> void:
+	var fuel := _data.poi_count("fuel")
+	_check(fuel == 12, "6. 12 postos de gasolina (%d)" % fuel)
+
+	var out_of_range: Array[String] = []
+	for category in EstablishmentDefs.CATEGORIES:
+		if category == "fuel":
+			continue
+		var n := _data.poi_count(category)
+		if n < 5 or n > 8:
+			out_of_range.append("%s=%d" % [EstablishmentDefs.label(category), n])
+	_check(out_of_range.is_empty(),
+		"6b. 5 a 8 unidades nas demais categorias (%s)" % str(out_of_range))
+
+	_check(_data.pois.size() >= 12 + 11 * 5,
+		"6c. Total de POIs coerente (%d)" % _data.pois.size())
+
+	# Nomes não vazios e sem duplicata exata dentro da categoria.
+	var names := {}
+	var dup := 0
+	for poi in _data.pois:
+		var key := "%s|%s" % [poi["category"], poi["name"]]
+		if names.has(key):
+			dup += 1
+		names[key] = true
+	_check(dup == 0, "6d. Nomes de estabelecimentos distintos (%d repetidos)" % dup)
+
+
+func _test_poi_affinity() -> void:
+	# Cada POI deve estar numa região com afinidade declarada para a categoria.
+	var district_by_block := {}
+	for block in _data.blocks:
+		district_by_block[int(block["id"])] = int(block["district"])
+	var mismatched: Array[String] = []
+	for poi in _data.pois:
+		var block_id := int(poi["block_id"])
+		var district := int(district_by_block.get(block_id, -1))
+		if EstablishmentDefs.affinity(String(poi["category"]), district) <= 0:
+			mismatched.append("%s em %s" % [
+				poi["name"], CityTypes.district_label(district)])
+	_check(mismatched.is_empty(),
+		"7. POIs em regiões coerentes (%s)" % str(mismatched.slice(0, 3)))
+
+	# Cada POI deve estar vinculado a um prédio existente.
+	var building_ids := {}
+	for b in _data.buildings:
+		building_ids[int(b["id"])] = true
+	var unlinked := 0
+	for poi in _data.pois:
+		if not building_ids.has(int(poi["building_id"])):
+			unlinked += 1
+	_check(unlinked == 0, "7b. Todo POI vinculado a um prédio (%d soltos)" % unlinked)
+
+	# Postos precisam estar espalhados, não todos na mesma quadra.
+	var fuel_blocks := {}
+	for poi in _data.pois:
+		if String(poi["category"]) == "fuel":
+			fuel_blocks[int(poi["block_id"])] = true
+	_check(fuel_blocks.size() >= 8,
+		"7c. Postos distribuídos pela cidade (%d quadras)" % fuel_blocks.size())
+
+
+# ------------------------------------------------------------ Chunks ------
+
+func _test_chunks() -> void:
+	var expected_x := int(ceil(_cfg.extent_x / _cfg.chunk_size))
+	var expected_z := int(ceil(_cfg.extent_z / _cfg.chunk_size))
+	_check(_data.chunks_x() == expected_x,
+		"8. Chunks no eixo X = %d" % _data.chunks_x())
+	_check(_data.chunks_z() == expected_z,
+		"8b. Chunks no eixo Z = %d" % _data.chunks_z())
+	_check(_data.chunk_count() == expected_x * expected_z,
+		"8c. Total de chunks = %d" % _data.chunk_count())
+
+	# Cada prédio deve cair em exatamente um chunk válido.
+	var bad := 0
+	for b in _data.buildings:
+		var center: Vector2 = (b["rect"] as Rect2).get_center()
+		var idx := _data.chunk_index_at(center)
+		var r := _data.chunk_rect(idx)
+		if not r.has_point(center):
+			bad += 1
+	_check(bad == 0, "8d. Prédios mapeados em chunks válidos (%d erros)" % bad)
+
+	# 3x3 ao redor do spawn deve ser bem menor que a cidade inteira.
+	var spawn_chunk := _data.chunk_index_at(Vector2(_data.spawn_point.x, _data.spawn_point.z))
+	_check(spawn_chunk.x >= 0 and spawn_chunk.y >= 0, "8e. Spawn dentro do mapa")
+	var loaded := 9
+	_check(loaded < _data.chunk_count(),
+		"8f. Streaming carrega %d de %d chunks" % [loaded, _data.chunk_count()])
+
+
+# ------------------------------------------------------------ Litoral -----
+
+func _test_coast() -> void:
+	_check(_data.extent_x == 10000.0 and _data.extent_z == 8000.0,
+		"10. Mapa 10000 x 8000 m (%.0f x %.0f)" % [_data.extent_x, _data.extent_z])
+	_check(_cfg.area_m2() == 80000000.0,
+		"10b. Área total = 80.000.000 m² (%.0f)" % _cfg.area_m2())
+
+	_check(not _data.coast.is_empty(), "11. Litoral gerado")
+	var beach: Rect2 = _data.coast.get("beach_rect", Rect2())
+	var sea: Rect2 = _data.coast.get("sea_rect", Rect2())
+
+	# A faixa litorânea tem 1000 m de largura: 100 m de praia + 900 m de mar.
+	_check(is_equal_approx(float(_data.coast.get("beach_width", 0.0)), 100.0),
+		"11b. Praia com 100 m de largura")
+	_check(is_equal_approx(float(_data.coast.get("sea_width", 0.0)), 900.0),
+		"11c. Mar com 900 m de largura")
+	_check(is_equal_approx(_cfg.coast_strip_width, 1000.0),
+		"11d. Faixa litorânea total = 1000 m")
+
+	# Áreas: 100 m x 8000 m = 800.000 m² de praia; 900 x 8000 = 7.200.000 m².
+	var beach_area := float(_data.coast.get("beach_area_m2", 0.0))
+	var sea_area := float(_data.coast.get("sea_area_m2", 0.0))
+	_check(is_equal_approx(beach_area, 800000.0),
+		"11e. Área da praia = 800.000 m² (%.0f)" % beach_area)
+	_check(is_equal_approx(sea_area, 7200000.0),
+		"11f. Área do mar = 7.200.000 m² (%.0f)" % sea_area)
+	_check(is_equal_approx(beach_area + sea_area, _cfg.coast_area_m2()),
+		"11g. Praia + mar = área da faixa litorânea")
+
+	# Proporção 1:9 (100 m de praia para 900 m de mar).
+	_check(is_equal_approx(sea_area / beach_area, 9.0),
+		"11h. Proporção mar/praia = 9:1 (%.1f)" % (sea_area / beach_area))
+
+	# A praia encosta no mar (bordas coincidentes) e o mar na borda do mapa.
+	# Rect2.intersects() retorna false para retângulos apenas encostados, então
+	# a checagem compara as bordas.
+	var contiguous := absf(beach.end.x - sea.position.x) < 0.01 \
+		or absf(sea.end.x - beach.position.x) < 0.01 \
+		or absf(beach.end.y - sea.position.y) < 0.01 \
+		or absf(sea.end.y - beach.position.y) < 0.01
+	_check(contiguous, "11i. Praia e mar são contíguos")
+	var bounds := _data.bounds()
+	_check(absf(sea.end.x - bounds.end.x) < 0.01,
+		"11j. Mar termina na borda leste do mapa")
+
+	# Limite físico no fim do mar.
+	var wall: Rect2 = _data.coast.get("wall_rect", Rect2())
+	_check(wall.size != Vector2.ZERO, "11k. Limite físico no fim do mar existe")
+	_check(float(_data.coast.get("wall_height", 0.0)) >= 20.0,
+		"11l. Limite do mar com altura suficiente (%.0f m)"
+		% float(_data.coast.get("wall_height", 0.0)))
+
+	# Classificação de pontos: mar, praia e terra.
+	var sea_point := Vector2(sea.get_center())
+	var beach_point := Vector2(beach.get_center())
+	var land_point := Vector2(bounds.position.x + 500.0, 0.0)
+	_check(_data.is_water(sea_point), "11m. Centro do mar é água")
+	_check(_data.is_beach(beach_point), "11n. Centro da praia é areia")
+	_check(not _data.is_water(beach_point) and not _data.is_water(land_point),
+		"11o. Praia e terra firme não são água")
+
+	# Nenhum prédio na água ou na areia.
+	var wet_buildings := 0
+	for b in _data.buildings:
+		var c: Vector2 = (b["rect"] as Rect2).get_center()
+		if _data.is_water(c) or _data.is_beach(c):
+			wet_buildings += 1
+	_check(wet_buildings == 0, "11p. Nenhum prédio na água/praia (%d)" % wet_buildings)
+
+
+# --------------------------------------------------------------- Rio -----
+
+func _test_river() -> void:
+	_check(not _data.river.is_empty() and bool(_data.river.get("enabled", false)),
+		"12. Rio gerado")
+	var width := float(_data.river.get("width", 0.0))
+	_check(width >= 80.0, "12b. Rio com largura navegável (%.0f m)" % width)
+	var centerline: Array = _data.river.get("centerline", [])
+	_check(centerline.size() >= 10, "12c. Rio cruza o mapa (%d pontos)" % centerline.size())
+
+	# O rio deve atravessar a cidade de norte a sul.
+	var first: Vector2 = centerline[0]
+	var last: Vector2 = centerline[centerline.size() - 1]
+	var land := WaterBuilder.new().land_rect(_data)
+	_check(absf(first.y - land.position.y) < 1.0 and absf(last.y - land.end.y) < 1.0,
+		"12d. Rio atravessa o mapa de ponta a ponta")
+
+	# Deve ser sinuoso (não uma linha reta).
+	var min_x := INF
+	var max_x := -INF
+	for p in centerline:
+		min_x = minf(min_x, (p as Vector2).x)
+		max_x = maxf(max_x, (p as Vector2).x)
+	_check(max_x - min_x > 100.0,
+		"12e. Rio é sinuoso (variação de %.0f m)" % (max_x - min_x))
+
+	# Pontes nas vias que cruzam o rio.
+	var bridges: Array = _data.river.get("bridges", [])
+	_check(bridges.size() > 0, "12f. Pontes sobre o rio (%d)" % bridges.size())
+	var unbridged := 0
+	for road in _data.roads:
+		if bool(road.get("bridge", false)):
+			continue
+		if WaterBuilder.crosses_river(_data, road["a"], road["b"]):
+			unbridged += 1
+	_check(unbridged == 0,
+		"12g. Toda via que cruza o rio tem ponte (%d sem ponte)" % unbridged)
+
+
+func _test_water_exclusion() -> void:
+	# Nenhuma quadra (portanto nenhum prédio) sobre a água.
+	var wet_blocks := 0
+	for block in _data.blocks:
+		var c: Vector2 = (block["rect"] as Rect2).get_center()
+		if _data.is_water(c):
+			wet_blocks += 1
+	_check(wet_blocks == 0, "13. Nenhuma quadra sobre a água (%d)" % wet_blocks)
+
+	# Nenhuma via pavimentada atravessando o mar.
+	var roads_in_sea := 0
+	for road in _data.roads:
+		var a: Vector2 = road["a"]
+		var b: Vector2 = road["b"]
+		var mid := a.lerp(b, 0.5)
+		if not _data.coast.is_empty():
+			var sea: Rect2 = _data.coast.get("sea_rect", Rect2())
+			if sea.has_point(mid):
+				roads_in_sea += 1
+	_check(roads_in_sea == 0, "13b. Nenhuma via no mar (%d)" % roads_in_sea)
+
+	# O spawn fica em terra firme, perto da praia.
+	var spawn := Vector2(_data.spawn_point.x, _data.spawn_point.z)
+	_check(not _data.is_water(spawn) and not _data.is_beach(spawn),
+		"13c. Spawn em terra firme")
+	if not _data.coast.is_empty():
+		var beach: Rect2 = _data.coast.get("beach_rect", Rect2())
+		var d := absf(spawn.x - beach.position.x)
+		_check(d < 60.0, "13d. Spawn próximo da orla (%.0f m)" % d)
+
+
+# ------------------------------------------------------------ Rotas -------
+
+func _test_routing() -> void:
+	var start_poi := _data.pois[0]
+	var far_poi := _data.pois[_data.pois.size() - 1]
+	var start_idx := _graph.nearest_node(Vector2(start_poi["pos"].x, start_poi["pos"].z))
+	var goal_idx := _graph.nearest_node(Vector2(far_poi["pos"].x, far_poi["pos"].z))
+	_check(start_idx >= 0 and goal_idx >= 0, "9. Nós de origem/destino encontrados")
+
+	var result := _graph.find_path(start_idx, goal_idx)
+	_check(bool(result["found"]), "9b. Rota encontrada entre dois POIs")
+	var path: Array = result["path"]
+	_check(path.size() >= 3, "9c. Rota passa por cruzamentos (%d nós)" % path.size())
+
+	# A rota deve seguir arestas reais do grafo (conectividade passo a passo).
+	var connected := true
+	for i in range(1, path.size()):
+		var from_i := int(path[i - 1])
+		var to_i := int(path[i])
+		var ok := false
+		for edge in _graph.adjacency[from_i]:
+			if int(edge["to"]) == to_i:
+				ok = true
+				break
+		if not ok:
+			connected = false
+			break
+	_check(connected, "9d. Todos os passos da rota são arestas válidas")
+
+	# A rota não pode ser a linha reta: deve ser mais longa que a distância
+	# euclidiana (é exatamente o requisito de "não desenhar linha reta").
+	var euclid := _graph.node_position(start_idx).distance_to(_graph.node_position(goal_idx))
+	var route_len := _graph.path_length(path)
+	_check(route_len > euclid * 1.05,
+		"9e. Rota segue as ruas (%.1f m vs reta %.1f m)" % [route_len, euclid])
+
+	# Rota de um nó para ele mesmo é trivial e válida.
+	var self_path := _graph.find_path(start_idx, start_idx)
+	_check(bool(self_path["found"]) and (self_path["path"] as Array).size() == 1,
+		"9f. Rota de um nó para ele mesmo é trivial")

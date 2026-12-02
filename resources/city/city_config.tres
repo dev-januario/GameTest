@@ -1,0 +1,40 @@
+[gd_resource type="Resource" script_class="CityConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/city/city_config.gd" id="1_config"]
+
+[resource]
+script = ExtResource("1_config")
+city_name = "Cidade Modelo"
+seed_value = 20261202
+extent_x = 10000.0
+extent_z = 8000.0
+chunk_size = 250.0
+load_radius_chunks = 1
+unload_margin_chunks = 1
+hlod_distance = 900.0
+coast_strip_width = 1000.0
+beach_width = 100.0
+sea_depth = 900.0
+coast_side = "east"
+sea_wall_height = 40.0
+surf_height = 0.12
+river_enabled = true
+river_width = 110.0
+river_depth = 3.0
+river_x_fraction = 0.3
+river_bends = 5
+river_meander = 260.0
+avenue_spacing = 400.0
+lot_depth_max = 26.0
+lot_width_min = 18.0
+cbd_max_height = 118.0
+high_end_max_height = 46.0
+mid_max_height = 21.0
+low_max_height = 9.0
+max_buildings_per_block = 40
+target_fuel_stations = 12
+target_per_other_category = 7
+poi_marker_height = 4.0
+streaming_budget_nodes_per_frame = 900
+max_active_chunks = 16
+collision_radius_chunks = 1

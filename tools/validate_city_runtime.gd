@@ -1,0 +1,364 @@
+extends SceneTree
+## Validação de runtime do módulo urbano.
+##
+## Uso:
+##   godot --headless --path . --script tools/validate_city_runtime.gd
+##
+## Testa o que só existe em tempo de execução: streaming real por teleporte,
+## colisão dos chunks ativos, minimapa (SubViewport, POIs e rota) e GPS
+## (rota por ruas, não em linha reta).
+
+const MAIN_SCENE := "res://scenes/main/Main.tscn"
+
+var _failures: int = 0
+var _checks: int = 0
+var _city: CityWorld
+var _player: CharacterBody3D
+var _hud: CanvasLayer
+var _minimap: Minimap
+
+
+func _initialize() -> void:
+	print("== Validação de runtime do módulo urbano ==")
+	var main: Node = load(MAIN_SCENE).instantiate()
+	root.add_child(main)
+	await process_frame
+	await process_frame
+	await process_frame
+
+	_city = main.get_node_or_null("World/CityWorld") as CityWorld
+	_player = main.get_node_or_null("Player") as CharacterBody3D
+	_hud = main.get_node_or_null("HUD") as CanvasLayer
+	_minimap = _hud.get_node_or_null("Root/Minimap") as Minimap if _hud != null else null
+
+	_check(_city != null, "CityWorld instanciado")
+	_check(_player != null, "Player instanciado")
+	_check(_minimap != null, "Minimapa instanciado")
+	if _city == null or _player == null:
+		_finish()
+		return
+
+	await _test_streaming_load()
+	await _test_streaming_teleport()
+	await _test_chunk_collision()
+	await _test_minimap()
+	await _test_water()
+	await _test_out_of_bounds()
+	await _test_gps()
+
+	_finish()
+
+
+func _check(condition: bool, label: String) -> void:
+	_checks += 1
+	if condition:
+		print("  [OK]   ", label)
+	else:
+		_failures += 1
+		print("  [FAIL] ", label)
+
+
+# ------------------------------------------------------- Streaming -------
+
+func _test_streaming_load() -> void:
+	_player.global_position = _city.spawn_point() + Vector3(0, 1.0, 0)
+	for i in 90:
+		await physics_frame
+	var rm := _city.region_manager
+	_check(rm.active_count() > 0, "1. Chunks carregados perto do spawn (%d)" % rm.active_count())
+	_check(rm.active_count() <= rm.config.max_active_chunks,
+		"1b. Respeita o teto de chunks ativos (%d ≤ %d)"
+		% [rm.active_count(), rm.config.max_active_chunks])
+	_check(rm.active_count() < rm.total_chunks(),
+		"1c. Não carrega a cidade inteira (%d de %d)"
+		% [rm.active_count(), rm.total_chunks()])
+	var stats := rm.stats()
+	_check(int(stats.get("collisions", 0)) > 0,
+		"1d. Chunks próximos têm colisão (%d caixas)" % int(stats.get("collisions", 0)))
+
+
+func _test_streaming_teleport() -> void:
+	var rm := _city.region_manager
+	var data := _city.data
+	# Teleporta para os quatro cantos de terra firme.
+	var b := data.bounds()
+	var corners := [
+		Vector2(b.position.x + 300.0, b.position.y + 300.0),
+		Vector2(b.end.x - 300.0, b.position.y + 300.0),
+		Vector2(b.position.x + 300.0, b.end.y - 300.0),
+		Vector2(b.end.x - 300.0, b.end.y - 300.0),
+	]
+	var max_seen := 0
+	var ok := true
+	for corner in corners:
+		if data.is_water(corner):
+			continue
+		_player.global_position = Vector3(corner.x, 1.0, corner.y)
+		for i in 45:
+			await physics_frame
+		max_seen = maxi(max_seen, rm.active_count())
+		if rm.active_count() == 0 or rm.active_count() > rm.config.max_active_chunks:
+			ok = false
+	_check(ok, "2. Streaming funciona nos quatro cantos do mapa")
+	_check(max_seen <= rm.config.max_active_chunks,
+		"2b. Nunca excede o teto após teleportes (máx %d)" % max_seen)
+
+	# Volta ao spawn e confirma que os chunks distantes foram descarregados.
+	_player.global_position = _city.spawn_point() + Vector3(0, 1.0, 0)
+	for i in 60:
+		await physics_frame
+	var spawn_chunk := data.chunk_index_at(Vector2(_city.spawn_point().x, _city.spawn_point().z))
+	var far_loaded := 0
+	for idx in rm.active_indices():
+		if maxi(absi(idx.x - spawn_chunk.x), absi(idx.y - spawn_chunk.y)) > 3:
+			far_loaded += 1
+	_check(far_loaded == 0, "2c. Chunks distantes foram descarregados (%d restantes)" % far_loaded)
+
+
+func _test_chunk_collision() -> void:
+	# O jogador deve parar sobre uma calçada/prédio, nunca cair no vazio.
+	var spawn := _city.spawn_point()
+	_player.global_position = spawn + Vector3(0, 2.0, 0)
+	for i in 120:
+		await physics_frame
+	_check(_player.is_on_floor(), "3. Jogador fica apoiado no chão do chunk")
+	_check(_player.global_position.y > -2.0,
+		"3b. Jogador não cai no vazio (y=%.2f)" % _player.global_position.y)
+
+
+# --------------------------------------------------------- Minimapa ------
+
+func _test_minimap() -> void:
+	# O minimapa liga-se ao mundo de forma assíncrona: espera o mapa pronto.
+	var guard := 0
+	while not _hud._map_ready and guard < 240:
+		await process_frame
+		guard += 1
+	_check(_hud._map_ready, "4. Minimapa conectado ao mundo")
+
+	var viewport := _minimap.get_node_or_null("MinimapViewport") as SubViewport
+	_check(viewport != null, "4b. SubViewport do minimapa existe")
+	if viewport != null:
+		_check(viewport.own_world_3d, "4c. Minimapa usa mundo 3D próprio (sem custo do mundo real)")
+		_check(viewport.get_node_or_null("MinimapWorld") != null,
+			"4d. Maquete simplificada construída")
+		var cam := viewport.get_node_or_null("Camera3D") as Camera3D
+		_check(cam != null and cam.projection == Camera3D.PROJECTION_ORTHOGONAL,
+			"4e. Câmera ortográfica top-down")
+
+	var surface := _minimap.get_node_or_null("Surface") as TextureRect
+	_check(surface != null and surface.material is ShaderMaterial,
+		"4f. Máscara circular aplicada na superfície")
+	_check(_minimap.get_node_or_null("Overlay") != null,
+		"4f2. Camada de POIs/rota acima do mapa")
+
+	# Pontos de interesse em azul-claro: aproxima o jogador de um POI para
+	# que ele caia dentro do raio de leitura do minimapa.
+	var any_poi := _city.poi_registry.nearest(_player.global_position)
+	if not any_poi.is_empty():
+		var p: Vector3 = any_poi["pos"]
+		_player.global_position = Vector3(p.x + 40.0, 1.0, p.z + 40.0)
+	for i in 30:
+		await process_frame
+	_check(_minimap._poi_screen.size() > 0,
+		"4g. POIs visíveis no minimapa (%d)" % _minimap._poi_screen.size())
+
+	# O minimapa acompanha a direção do personagem (rotação).
+	var visual := _player.get_node_or_null("Visual") as Node3D
+	var before_heading: float = _minimap._heading
+	if visual != null:
+		visual.rotation.y += PI * 0.5
+	for i in 5:
+		await process_frame
+	var changed := absf(_minimap._heading - before_heading) > 0.1
+	_check(changed, "4h. Minimapa acompanha a direção do personagem")
+
+	# O jogador se move e o centro do mapa acompanha.
+	var pos_before := _minimap._player_pos
+	_player.global_position += Vector3(0, 0, 30.0)
+	for i in 5:
+		await process_frame
+	_check(_minimap._player_pos.distance_to(pos_before) > 10.0,
+		"4i. Minimapa acompanha a posição do jogador")
+
+
+# -------------------------------------------------------------- GPS ------
+
+func _test_gps() -> void:
+	var registry := _city.poi_registry
+	_check(registry != null and registry.count() > 0, "5. Registro de POIs disponível")
+
+	# Caminho REAL do jogador: a tecla G cicla destinos na HUD.
+	var gps: GpsRouter = _hud._gps
+	_check(gps != null, "5b. GPS ligado à HUD")
+	_hud._cycle_destination()
+	_check(gps != null and gps.is_active(), "5c. Tecla G define destino")
+	if gps == null or not gps.is_active():
+		return
+	for i in 20:
+		await process_frame
+	_check(_minimap._route_screen.size() >= 2,
+		"5d. Rota desenhada no minimapa (%d pontos)" % _minimap._route_screen.size())
+
+	# Rota LONGA (POI mais distante): precisa passar por vários cruzamentos e
+	# ser claramente mais longa que a linha reta — a prova de que não é reta.
+	var router := GpsRouter.new()
+	router.setup(_city.road_graph)
+	var all_pois := registry.all()
+	var farthest: Dictionary = {}
+	var farthest_d := -1.0
+	var from := _city.spawn_point()
+	for poi in all_pois:
+		var p: Vector3 = poi["pos"]
+		var d := Vector2(p.x - from.x, p.z - from.z).length()
+		if d > farthest_d:
+			farthest_d = d
+			farthest = poi
+	_check(not farthest.is_empty(), "5e. POI mais distante encontrado")
+
+	var route := router.set_destination(from, farthest)
+	_check(bool(route.get("active", false)), "5f. Rota longa calculada")
+	var target_pos: Vector3 = farthest["pos"]
+	var euclid := Vector2(target_pos.x - from.x, target_pos.z - from.z).length()
+	var route_len := float(route.get("distance_m", 0.0))
+	_check(route_len > euclid * 1.05,
+		"5g. Rota longa segue ruas (%.0f m vs reta %.0f m)" % [route_len, euclid])
+	_check(int(route.get("nodes", 0)) >= 4,
+		"5h. Rota longa passa por cruzamentos (%d nós)" % int(route.get("nodes", 0)))
+
+	var points: PackedVector2Array = route["points"]
+	var max_gap := 0.0
+	for i in range(1, points.size()):
+		max_gap = maxf(max_gap, points[i - 1].distance_to(points[i]))
+	_check(max_gap < 2000.0, "5i. Rota contínua (maior salto %.0f m)" % max_gap)
+
+	var remaining := router.remaining_distance(from)
+	_check(remaining > 0.0, "5j. Distância restante calculada (%.0f m)" % remaining)
+	var instruction := router.next_instruction(from)
+	_check(instruction != "", "5k. Instrução de navegação (%s)" % instruction)
+
+	# Ciclar até o fim cancela o destino na HUD.
+	for i in 20:
+		_hud._cycle_destination()
+		if not gps.is_active():
+			break
+	_check(not gps.is_active(), "5l. Rota pode ser cancelada (ciclo completo)")
+
+
+# -------------------------------------------------------------- Água -----
+
+func _test_water() -> void:
+	# 1) O mar aberto não é atravessável a pé: o jogador afunda (sem natação)
+	#    e é resgatado para terra firme. O bug original era ficar EM PÉ sobre
+	#    a superfície do mar, o que nunca deve acontecer.
+	var sea: Rect2 = _city.data.coast.get("sea_rect", Rect2())
+	var sea_center := sea.get_center()
+	_player.global_position = Vector3(sea_center.x, 3.0, sea_center.y)
+	_player.velocity = Vector3.ZERO
+	var standing_on_surface := false
+	var sank := false
+	for i in 200:
+		await physics_frame
+		if _player.is_on_floor() and absf(_player.global_position.y) < 0.2 \
+				and _city.data.is_water(Vector2(_player.global_position.x, _player.global_position.z)):
+			standing_on_surface = true
+		if _player.global_position.y < -1.0:
+			sank = true
+	_check(not standing_on_surface,
+		"6. Jogador nunca fica em pé sobre a superfície do mar")
+	_check(sank, "6b. Mar aberto afunda o jogador (sem natação)")
+	# E termina em terra firme (resgatado), não preso no leito.
+	var on_land := false
+	for i in 200:
+		await physics_frame
+		var p := Vector2(_player.global_position.x, _player.global_position.z)
+		if not _city.data.is_water(p) and _player.is_on_floor():
+			on_land = true
+			break
+	_check(on_land, "6c. Jogador resgatado para terra firme após afundar")
+
+	# 2) A faixa rasa junto à praia permite entrar na água e SAIR andando.
+	var beach: Rect2 = _city.data.coast.get("beach_rect", Rect2())
+	_player.global_position = Vector3(beach.end.x + 4.0, 1.0, beach.get_center().y)
+	_player.velocity = Vector3.ZERO
+	# Assentamento fixo: o chunk pode já estar carregado (perto do spawn) e o
+	# corpo ainda está caindo logo após o teleporte.
+	for i in 150:
+		await physics_frame
+	var y_wade := _player.global_position.y
+	_check(y_wade < -0.1 and y_wade > -0.6,
+		"6d. Faixa rasa da praia: molha os pés (y=%.2f)" % y_wade)
+	_aim(Vector3(-1, 0, 0))
+	Input.action_press("move_forward")
+	var escaped := false
+	for i in 400:
+		await physics_frame
+		if not _city.data.is_beach(Vector2(_player.global_position.x, _player.global_position.z)) \
+				and not _city.data.is_water(Vector2(_player.global_position.x, _player.global_position.z)) \
+				and _player.is_on_floor():
+			escaped = true
+			break
+	Input.action_release("move_forward")
+	_check(escaped, "6e. Consegue sair da água rasa andando")
+
+	# 3) O rio é atravessável: entra, caminha e sai sem ficar preso.
+	var river_rects: Array = _city.data.river.get("water_rects", [])
+	if not river_rects.is_empty():
+		var mid: Rect2 = river_rects[river_rects.size() / 2]
+		var c := mid.get_center()
+		_player.global_position = Vector3(c.x, 1.0, c.y)
+		_player.velocity = Vector3.ZERO
+		for i in 150:
+			await physics_frame
+		var y_river := _player.global_position.y
+		_check(y_river < -0.1, "6f. Entra no leito do rio (y=%.2f)" % y_river)
+		_aim(Vector3(-1, 0, 0))
+		Input.action_press("move_forward")
+		var crossed := false
+		for i in 3600:
+			await physics_frame
+			if _player.global_position.y > -0.05:
+				crossed = true
+				break
+		Input.action_release("move_forward")
+		_check(crossed, "6g. Atravessa o rio e sai andando")
+
+
+# ------------------------------------------------- Fora de limites --------
+
+func _test_out_of_bounds() -> void:
+	# Teleporte para fora do mapa: a rede de segurança devolve ao spawn.
+	_player.global_position = Vector3(0.0, -500.0, 0.0)
+	_player.velocity = Vector3.ZERO
+	var recovered := false
+	for i in 240:
+		await physics_frame
+		if _player.global_position.distance_to(_city.spawn_point()) < 30.0:
+			recovered = true
+			break
+	_check(recovered, "7. Jogador fora dos limites é recuperado para o spawn")
+
+	# Fica apoiado em terra firme depois da recuperação.
+	for i in 60:
+		await physics_frame
+	_check(_player.is_on_floor() and _player.global_position.y > -1.0,
+		"7b. Recuperação deixa o jogador apoiado em terra firme")
+
+
+## Orienta a câmera (base do movimento relativo) e o visual.
+func _aim(dir: Vector3) -> void:
+	var arm := _player.get_node_or_null("SpringArm") as Node3D
+	if arm != null:
+		arm.rotation.y = atan2(-dir.x, -dir.z)
+	if _player.has_method("face_direction"):
+		_player.face_direction(dir)
+
+
+func _finish() -> void:
+	print("")
+	print("Verificações: %d · Falhas: %d" % [_checks, _failures])
+	if _failures == 0:
+		print("RESULTADO: TODOS OS TESTES PASSARAM")
+	else:
+		print("RESULTADO: %d FALHA(S)" % _failures)
+	quit(1 if _failures > 0 else 0)
