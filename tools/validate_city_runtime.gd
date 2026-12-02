@@ -44,6 +44,9 @@ func _initialize() -> void:
 	await _test_minimap()
 	await _test_water()
 	await _test_out_of_bounds()
+	await _test_ambient_life()
+	await _test_day_night()
+	await _test_minimap_zoom()
 	await _test_gps()
 
 	_finish()
@@ -185,6 +188,10 @@ func _test_minimap() -> void:
 # -------------------------------------------------------------- GPS ------
 
 func _test_gps() -> void:
+	# Testes anteriores movem o jogador; volta ao spawn para uma rota longa.
+	_player.global_position = _city.spawn_point() + Vector3(0, 1.0, 0)
+	for i in 90:
+		await physics_frame
 	var registry := _city.poi_registry
 	_check(registry != null and registry.count() > 0, "5. Registro de POIs disponível")
 
@@ -248,41 +255,29 @@ func _test_gps() -> void:
 # -------------------------------------------------------------- Água -----
 
 func _test_water() -> void:
-	# 1) O mar aberto não é atravessável a pé: o jogador afunda (sem natação)
-	#    e é resgatado para terra firme. O bug original era ficar EM PÉ sobre
-	#    a superfície do mar, o que nunca deve acontecer.
+	# 1) Mar aberto: o jogador NADA (não anda sobre a água, não afunda).
 	var sea: Rect2 = _city.data.coast.get("sea_rect", Rect2())
 	var sea_center := sea.get_center()
-	_player.global_position = Vector3(sea_center.x, 3.0, sea_center.y)
+	_player.global_position = Vector3(sea_center.x, 2.0, sea_center.y)
 	_player.velocity = Vector3.ZERO
 	var standing_on_surface := false
-	var sank := false
-	for i in 200:
+	var swam := false
+	for i in 240:
 		await physics_frame
-		if _player.is_on_floor() and absf(_player.global_position.y) < 0.2 \
-				and _city.data.is_water(Vector2(_player.global_position.x, _player.global_position.z)):
+		if _player.has_method("is_swimming") and _player.is_swimming():
+			swam = true
+		if _player.is_on_floor() and absf(_player.global_position.y) < 0.2:
 			standing_on_surface = true
-		if _player.global_position.y < -1.0:
-			sank = true
 	_check(not standing_on_surface,
-		"6. Jogador nunca fica em pé sobre a superfície do mar")
-	_check(sank, "6b. Mar aberto afunda o jogador (sem natação)")
-	# E termina em terra firme (resgatado), não preso no leito.
-	var on_land := false
-	for i in 200:
-		await physics_frame
-		var p := Vector2(_player.global_position.x, _player.global_position.z)
-		if not _city.data.is_water(p) and _player.is_on_floor():
-			on_land = true
-			break
-	_check(on_land, "6c. Jogador resgatado para terra firme após afundar")
+		"6. Jogador não anda sobre a superfície do mar")
+	_check(swam, "6b. Em água funda o jogador NADA")
+	_check(_player.global_position.y > -2.0,
+		"6c. Nada na superfície, não afunda (y=%.2f)" % _player.global_position.y)
 
-	# 2) A faixa rasa junto à praia permite entrar na água e SAIR andando.
+	# 2) Faixa rasa junto à praia: molha os pés e sai andando.
 	var beach: Rect2 = _city.data.coast.get("beach_rect", Rect2())
 	_player.global_position = Vector3(beach.end.x + 4.0, 1.0, beach.get_center().y)
 	_player.velocity = Vector3.ZERO
-	# Assentamento fixo: o chunk pode já estar carregado (perto do spawn) e o
-	# corpo ainda está caindo logo após o teleporte.
 	for i in 150:
 		await physics_frame
 	var y_wade := _player.global_position.y
@@ -293,15 +288,15 @@ func _test_water() -> void:
 	var escaped := false
 	for i in 400:
 		await physics_frame
-		if not _city.data.is_beach(Vector2(_player.global_position.x, _player.global_position.z)) \
-				and not _city.data.is_water(Vector2(_player.global_position.x, _player.global_position.z)) \
+		var p := Vector2(_player.global_position.x, _player.global_position.z)
+		if not _city.data.is_beach(p) and not _city.data.is_water(p) \
 				and _player.is_on_floor():
 			escaped = true
 			break
 	Input.action_release("move_forward")
 	_check(escaped, "6e. Consegue sair da água rasa andando")
 
-	# 3) O rio é atravessável: entra, caminha e sai sem ficar preso.
+	# 3) Rio raso: atravessável a pé (sem nadar).
 	var river_rects: Array = _city.data.river.get("water_rects", [])
 	if not river_rects.is_empty():
 		var mid: Rect2 = river_rects[river_rects.size() / 2]
@@ -312,6 +307,8 @@ func _test_water() -> void:
 			await physics_frame
 		var y_river := _player.global_position.y
 		_check(y_river < -0.1, "6f. Entra no leito do rio (y=%.2f)" % y_river)
+		var swimming_river: bool = bool(_player.call("is_swimming"))
+		_check(not swimming_river, "6g. Rio é raso: atravessa a pé, sem nadar")
 		_aim(Vector3(-1, 0, 0))
 		Input.action_press("move_forward")
 		var crossed := false
@@ -321,7 +318,7 @@ func _test_water() -> void:
 				crossed = true
 				break
 		Input.action_release("move_forward")
-		_check(crossed, "6g. Atravessa o rio e sai andando")
+		_check(crossed, "6h. Atravessa o rio e sai andando")
 
 
 # ------------------------------------------------- Fora de limites --------
@@ -352,6 +349,96 @@ func _aim(dir: Vector3) -> void:
 		arm.rotation.y = atan2(-dir.x, -dir.z)
 	if _player.has_method("face_direction"):
 		_player.face_direction(dir)
+
+
+# ------------------------------------------------- Ambientação viva -------
+
+func _test_ambient_life() -> void:
+	# Volta para o centro, onde há vias e calçadas.
+	_player.global_position = Vector3(0, 1.0, 120)
+	for i in 120:
+		await physics_frame
+	for i in 240:
+		await process_frame
+	_check(_city.traffic != null, "8. Sistema de tráfego instanciado")
+	_check(_city.vehicle_count() > 0,
+		"8b. Veículos circulando (%d)" % _city.vehicle_count())
+	_check(_city.pedestrian_count() > 0,
+		"8c. Pedestres nas calçadas (%d)" % _city.pedestrian_count())
+
+	# Limite de instâncias (desempenho): nunca acima do teto.
+	_check(_city.vehicle_count() <= TrafficSystem.MAX_VEHICLES,
+		"8d. Veículos dentro do teto (%d ≤ %d)"
+		% [_city.vehicle_count(), TrafficSystem.MAX_VEHICLES])
+	_check(_city.pedestrian_count() <= PedestrianSystem.MAX_PEDS,
+		"8e. Pedestres dentro do teto (%d ≤ %d)"
+		% [_city.pedestrian_count(), PedestrianSystem.MAX_PEDS])
+
+	# Os veículos realmente se movem.
+	var t := _city.traffic
+	var first_before := _vehicle_position(t, 0)
+	for i in 30:
+		await process_frame
+	var first_after := _vehicle_position(t, 0)
+	_check(first_before != Vector3.INF and first_after != first_before,
+		"8f. Veículos se deslocam ao longo das vias")
+
+
+func _vehicle_position(t: TrafficSystem, index: int) -> Vector3:
+	if t == null or t._cars.size() <= index:
+		return Vector3.INF
+	# Usa a posição lógica do veículo (a instância 0 do MultiMesh pode estar
+	# ocupada por outro carro ou oculta).
+	var car: Dictionary = t._cars[index]
+	var p: Vector2 = car["pos"]
+	return Vector3(p.x, 0.0, p.y)
+
+
+# ----------------------------------------------------- Ciclo dia/noite ----
+
+func _test_day_night() -> void:
+	_check(_city.day_night != null, "9. Ciclo dia/noite instanciado")
+	var dn := _city.day_night
+	dn.auto_advance = false
+	dn.set_hour(12.0)
+	var sun := _city.get_node_or_null("../Sun") as DirectionalLight3D
+	if sun == null:
+		sun = root.find_child("Sun", true, false) as DirectionalLight3D
+	_check(sun != null, "9b. Sol encontrado")
+	var noon_energy := sun.light_energy if sun != null else 0.0
+	dn.set_hour(1.0)
+	var night_energy := sun.light_energy if sun != null else 0.0
+	_check(noon_energy > night_energy * 2.0,
+		"9c. Sol mais forte ao meio-dia (%.2f) que de madrugada (%.2f)"
+		% [noon_energy, night_energy])
+	_check(dn.phase_name() == "Noite", "9d. Fase noturna identificada (%s)" % dn.phase_name())
+	dn.set_hour(12.0)
+	_check(dn.phase_name() == "Dia", "9e. Fase diurna identificada (%s)" % dn.phase_name())
+	# A hora avança com o tempo.
+	dn.auto_advance = true
+	var h0 := dn.current_hour()
+	for i in 30:
+		await process_frame
+	_check(dn.current_hour() != h0, "9f. Hora avança automaticamente")
+	dn.auto_advance = false
+
+
+# ---------------------------------------------------- Zoom do minimapa ----
+
+func _test_minimap_zoom() -> void:
+	var start_zoom: String = _minimap.zoom_name()
+	_minimap.cycle_zoom()
+	_check(_minimap.zoom_name() != start_zoom,
+		"10. Zoom do minimapa alterna (%s → %s)" % [start_zoom, _minimap.zoom_name()])
+	var cam := _minimap.get_node_or_null("MinimapViewport/Camera3D") as Camera3D
+	_check(cam != null and cam.size > 420.0,
+		"10b. Câmera do minimapa amplia a visão (%.0f m)" % (cam.size if cam else 0.0))
+	# Volta ao nível de rua.
+	for i in 3:
+		if _minimap.zoom_name() == start_zoom:
+			break
+		_minimap.cycle_zoom()
+	_check(_minimap.zoom_name() == start_zoom, "10c. Ciclo de zoom retorna ao início")
 
 
 func _finish() -> void:

@@ -222,6 +222,10 @@ func _pose(
 		_tgt.elbow_r.x = 0.7
 		_bob = -0.02
 
+	# ---- Natação: corpo horizontal, braçadas e pernadas alternadas ----
+	if state_name == "Swim":
+		_apply_swim(delta, speed)
+
 	# ---- Agachamento natural (destro: perna de apoio = esquerda) ----
 	if crouch > 0.01:
 		_apply_crouch(crouch)
@@ -273,6 +277,35 @@ func _pose(
 		cur = cur.lerp(target, smooth)
 		joint.rotation = cur
 		_cur[jn] = cur
+
+
+## Pose de natação: tronco na horizontal, braços em braçada alternada e
+## pernas em pernada curta. A pelve sobe para o corpo ficar alinhado à água.
+func _apply_swim(delta: float, speed: float) -> void:
+	var stroke := _phase * 1.35
+	var power := clampf(speed / 3.6, 0.15, 1.0)
+	# Tronco deitado (quase horizontal), cabeça erguida para respirar.
+	_tgt.spine = Vector3(deg_to_rad(-62.0), 0.0, sin(stroke) * 0.06 * power)
+	_tgt.neck = Vector3(deg_to_rad(38.0), 0.0, 0.0)
+	_tgt.head = Vector3(deg_to_rad(26.0), 0.0, 0.0)
+	# Braçadas alternadas: um braço à frente, outro puxando atrás.
+	_tgt.shoulder_l = Vector3(deg_to_rad(-120.0) + sin(stroke) * 0.85 * power,
+		0.0, deg_to_rad(28.0))
+	_tgt.shoulder_r = Vector3(deg_to_rad(-120.0) + sin(stroke + PI) * 0.85 * power,
+		0.0, deg_to_rad(-28.0))
+	_tgt.elbow_l = Vector3(0.55 + maxf(0.0, sin(stroke)) * 0.7, 0.0, 0.0)
+	_tgt.elbow_r = Vector3(0.55 + maxf(0.0, sin(stroke + PI)) * 0.7, 0.0, 0.0)
+	_tgt.wrist_l = Vector3(0.15, 0.0, 0.0)
+	_tgt.wrist_r = Vector3(0.15, 0.0, 0.0)
+	# Pernadas curtas e rápidas.
+	var kick := sin(_phase * 2.4)
+	_tgt.hip_l = Vector3(-0.10 + kick * 0.28 * power, 0.0, 0.0)
+	_tgt.hip_r = Vector3(-0.10 - kick * 0.28 * power, 0.0, 0.0)
+	_tgt.knee_l = Vector3(-0.35 - maxf(0.0, kick) * 0.45, 0.0, 0.0)
+	_tgt.knee_r = Vector3(-0.35 - maxf(0.0, -kick) * 0.45, 0.0, 0.0)
+	_tgt.ankle_l = Vector3(0.25, 0.0, 0.0)
+	_tgt.ankle_r = Vector3(0.25, 0.0, 0.0)
+	_bob = 0.0
 
 
 ## Agachamento cotidiano: joelho esquerdo (perna de apoio) abre para fora,

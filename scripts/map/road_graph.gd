@@ -19,6 +19,8 @@ var adjacency: Array[Array] = []
 var edges: Array[Dictionary] = []
 
 var _data: CityMapData
+## road_id -> [índices de nós sobre aquela via]
+var _road_nodes: Dictionary = {}
 
 
 func build(data: CityMapData) -> void:
@@ -26,6 +28,26 @@ func build(data: CityMapData) -> void:
 	nodes.clear()
 	adjacency.clear()
 	edges.clear()
+
+	# Indexa os nós por via (evita varredura quadrática na construção).
+	_road_nodes.clear()
+	var road_by_id := {}
+	for road in data.roads:
+		road_by_id[int(road["id"])] = road
+		_road_nodes[int(road["id"])] = []
+	for i in data.intersections.size():
+		var node_i: Dictionary = data.intersections[i]
+		var npos: Vector2 = node_i["pos"]
+		for road_id in node_i["roads"]:
+			var rid := int(road_id)
+			if not road_by_id.has(rid):
+				continue
+			var road_i: Dictionary = road_by_id[rid]
+			var a_i: Vector2 = road_i["a"]
+			var b_i: Vector2 = road_i["b"]
+			var dir_i := (b_i - a_i).normalized()
+			if absf((npos - a_i).cross(dir_i)) <= 0.8:
+				(_road_nodes[rid] as Array).append(i)
 
 	var index_by_pos := {}
 	for node in data.intersections:
@@ -61,24 +83,21 @@ func _road_by_id(id: int) -> Dictionary:
 
 ## Procura, ao longo da via, o cruzamento mais próximo na direção de b.
 func _neighbor_along(road: Dictionary, from_pos: Vector2, index_by_pos: Dictionary) -> int:
-	var a: Vector2 = road["a"]
-	var b: Vector2 = road["b"]
-	var dir := (b - a).normalized()
+	# Índice pré-computado por via (era O(nós²) e custava 6 s).
+	var nodes_on_road: Array = _road_nodes.get(int(road["id"]), [])
+	var dir := ((road["b"] as Vector2) - (road["a"] as Vector2)).normalized()
 	var best := -1
 	var best_dist := INF
-	for node in _data.intersections:
-		var pos: Vector2 = node["pos"]
+	for node_idx in nodes_on_road:
+		var pos: Vector2 = nodes[int(node_idx)]
 		if pos.distance_to(from_pos) < 0.5:
-			continue
-		# O nó precisa estar sobre esta via (mesma reta).
-		if absf((pos - a).cross(dir)) > 0.6:
 			continue
 		var along := (pos - from_pos).dot(dir)
 		if along <= 0.5:
 			continue
 		if along < best_dist:
 			best_dist = along
-			best = int(index_by_pos[_key(pos)])
+			best = int(node_idx)
 	return best
 
 

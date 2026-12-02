@@ -30,6 +30,7 @@ static func for_kind(kind: int, config: CityConfig) -> Dictionary:
 				"glass": 0.78,
 				"lot_width": 30.0,
 				"height_curve": 0.55,
+				"lot_depth": 22.0,
 			}
 		CityTypes.DistrictKind.COMMERCIAL:
 			return {
@@ -46,6 +47,7 @@ static func for_kind(kind: int, config: CityConfig) -> Dictionary:
 				"glass": 0.46,
 				"lot_width": 24.0,
 				"height_curve": 1.1,
+				"lot_depth": 18.0,
 			}
 		CityTypes.DistrictKind.RESIDENTIAL_HIGH:
 			return {
@@ -62,6 +64,7 @@ static func for_kind(kind: int, config: CityConfig) -> Dictionary:
 				"glass": 0.34,
 				"lot_width": 26.0,
 				"height_curve": 1.4,
+				"lot_depth": 20.0,
 			}
 		CityTypes.DistrictKind.RESIDENTIAL_MID:
 			return {
@@ -78,6 +81,7 @@ static func for_kind(kind: int, config: CityConfig) -> Dictionary:
 				"glass": 0.18,
 				"lot_width": 20.0,
 				"height_curve": 1.8,
+				"lot_depth": 16.0,
 			}
 		CityTypes.DistrictKind.RESIDENTIAL_LOW:
 			return {
@@ -94,6 +98,7 @@ static func for_kind(kind: int, config: CityConfig) -> Dictionary:
 				"glass": 0.10,
 				"lot_width": 14.0,
 				"height_curve": 2.2,
+				"lot_depth": 13.0,
 			}
 		CityTypes.DistrictKind.INDUSTRIAL:
 			return {
@@ -109,6 +114,7 @@ static func for_kind(kind: int, config: CityConfig) -> Dictionary:
 				"glass": 0.12,
 				"lot_width": 40.0,
 				"height_curve": 1.6,
+				"lot_depth": 26.0,
 			}
 		CityTypes.DistrictKind.LEISURE:
 			return {
@@ -124,6 +130,7 @@ static func for_kind(kind: int, config: CityConfig) -> Dictionary:
 				"glass": 0.30,
 				"lot_width": 30.0,
 				"height_curve": 2.0,
+				"lot_depth": 22.0,
 			}
 		CityTypes.DistrictKind.SUBURBAN:
 			return {
@@ -139,6 +146,7 @@ static func for_kind(kind: int, config: CityConfig) -> Dictionary:
 				"glass": 0.08,
 				"lot_width": 18.0,
 				"height_curve": 2.2,
+				"lot_depth": 15.0,
 			}
 		_:
 			# EXPANSION
@@ -155,4 +163,5 @@ static func for_kind(kind: int, config: CityConfig) -> Dictionary:
 				"glass": 0.08,
 				"lot_width": 20.0,
 				"height_curve": 2.2,
+				"lot_depth": 16.0,
 			}

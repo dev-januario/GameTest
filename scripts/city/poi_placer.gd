@@ -17,20 +17,55 @@ func place(cfg: CityConfig, data: CityMapData) -> void:
 	_rng.seed = cfg.seed_value + 777
 	data.pois.clear()
 
+	# Índice por região: evita varrer 85 mil prédios a cada tentativa (era o
+	# gargalo: 8,3 s). Agora cada categoria consulta só a sua lista.
+	var district_by_block := {}
+	for block in data.blocks:
+		district_by_block[int(block["id"])] = int(block["district"])
+	var by_district := {}
+	for b in data.buildings:
+		var dist_kind := int(district_by_block.get(int(b["block_id"]), -1))
+		if not by_district.has(dist_kind):
+			by_district[dist_kind] = []
+		(by_district[dist_kind] as Array).append(b)
+
 	var poi_id := 0
 	for category in EstablishmentDefs.CATEGORIES:
 		var target := EstablishmentDefs.target(category, cfg)
 		var placed := 0
 		var attempts := 0
 		var used_blocks := {}
-		var used_buildings := {}
-		while placed < target and attempts < target * 80:
+		var ranked: Array = []
+		for kind in by_district.keys():
+			var w := EstablishmentDefs.affinity(category, int(kind))
+			if w > 0:
+				ranked.append({"kind": int(kind), "weight": w,
+					"list": by_district[kind]})
+		ranked.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return int(a["weight"]) > int(b["weight"]))
+		if ranked.is_empty():
+			continue
+		var total_weight := 0
+		for r in ranked:
+			total_weight += int(r["weight"])
+		while placed < target and attempts < target * 40:
 			attempts += 1
-			var building := _pick_building(data, category, used_blocks, used_buildings)
-			if building.is_empty():
-				break
-			var bid := int(building["id"])
+			var pick_w := _rng.randi_range(1, maxi(1, total_weight))
+			var chosen: Dictionary = ranked[0]
+			var acc := 0
+			for r in ranked:
+				acc += int(r["weight"])
+				if pick_w <= acc:
+					chosen = r
+					break
+			var list: Array = chosen["list"]
+			if list.is_empty():
+				continue
+			var building: Dictionary = list[_rng.randi_range(0, list.size() - 1)]
 			if int(building.get("poi_id", -1)) >= 0:
+				continue
+			var block_id := int(building["block_id"])
+			if int(used_blocks.get(block_id, 0)) >= 2:
 				continue
 			var rect: Rect2 = building["rect"]
 			var front: Vector2 = building["front"]
@@ -41,41 +76,11 @@ func place(cfg: CityConfig, data: CityMapData) -> void:
 				"name": EstablishmentDefs.display_name(category, placed),
 				"pos": Vector3(ground.x, 0.0, ground.y),
 				"district": int(building["district"]),
-				"block_id": int(building["block_id"]),
-				"building_id": bid,
+				"block_id": block_id,
+				"building_id": int(building["id"]),
 			})
 			building["poi_id"] = poi_id
 			building["kind"] = category
-			var block_key := int(building["block_id"])
-			used_blocks[block_key] = int(used_blocks.get(block_key, 0)) + 1
-			used_buildings[bid] = true
+			used_blocks[block_id] = int(used_blocks.get(block_id, 0)) + 1
 			poi_id += 1
 			placed += 1
-
-
-func _pick_building(data: CityMapData, category: String, used_blocks: Dictionary,
-		used_buildings: Dictionary) -> Dictionary:
-	var district_by_block := {}
-	for block in data.blocks:
-		district_by_block[int(block["id"])] = int(block["district"])
-
-	var best: Dictionary = {}
-	var best_weight := -1.0
-	for b in data.buildings:
-		if int(b.get("poi_id", -1)) >= 0:
-			continue
-		if used_buildings.has(int(b["id"])):
-			continue
-		var block_id := int(b["block_id"])
-		var district := int(district_by_block.get(block_id, CityTypes.DistrictKind.RESIDENTIAL_MID))
-		var weight := float(EstablishmentDefs.affinity(category, district))
-		if weight <= 0.0:
-			continue
-		weight -= float(used_blocks.get(block_id, 0)) * 2.5
-		var rect: Rect2 = b["rect"]
-		weight += clampf(rect.size.x * rect.size.y / 400.0, 0.0, 1.5)
-		weight += _rng.randf() * 0.9
-		if weight > best_weight:
-			best_weight = weight
-			best = b
-	return best

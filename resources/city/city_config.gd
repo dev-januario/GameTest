@@ -71,7 +71,7 @@ class_name CityConfig
 @export var mid_max_height: float = 21.0
 @export var low_max_height: float = 9.0
 ## Máximo de construções por quadra (controle de desempenho).
-@export var max_buildings_per_block: int = 40
+@export var max_buildings_per_block: int = 90
 
 @export_group("Estabelecimentos")
 ## Meta de postos de gasolina.

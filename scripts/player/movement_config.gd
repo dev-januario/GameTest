@@ -116,6 +116,22 @@ class_name MovementConfig
 ## Custo de resistência para escalar obstáculo alto.
 @export var stamina_cost_climb_high: float = 14.0
 
+@export_group("Natação")
+## Velocidade de natação (m/s).
+@export var swim_speed: float = 2.2
+## Velocidade de natação ao correr (Shift) dentro da água (m/s).
+@export var swim_speed_fast: float = 3.6
+## Profundidade (m) a partir da qual o personagem passa a nadar.
+@export var swim_depth_threshold: float = 1.2
+## Velocidade vertical ao subir/descer nadando (m/s).
+@export var swim_vertical_speed: float = 2.0
+## Quanto o corpo flutua: o personagem sobe sozinho até a superfície.
+@export var swim_buoyancy: float = 2.2
+## Consumo de resistência por segundo nadando.
+@export var stamina_drain_swim: float = 4.2
+## Profundidade da água em que o personagem ainda fica de pé (vadear).
+@export var wade_max_depth: float = 0.65
+
 @export_group("Ruído")
 ## Intensidade do ruído da caminhada furtiva.
 @export var noise_stealth: int = 10

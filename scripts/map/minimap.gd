@@ -12,7 +12,10 @@ class_name Minimap
 ##  - atualização a ~20 Hz (não precisa ser por frame).
 
 const SIZE_PX := 220.0
-const WORLD_VIEW_M := 420.0
+## Níveis de zoom do minimapa (largura do mundo visível, em metros).
+## 0 = rua (detalhe), 1 = bairro, 2 = cidade (visão regional).
+const ZOOM_LEVELS: Array[float] = [420.0, 1100.0, 3000.0]
+const ZOOM_NAMES: Array[String] = ["Rua", "Bairro", "Cidade"]
 const UPDATE_HZ := 20.0
 const POI_COLOR := Color(0.62, 0.86, 1.0)
 const ROUTE_COLOR := Color(1.0, 0.55, 0.12)
@@ -28,6 +31,7 @@ var _camera: Camera3D
 var _surface: TextureRect
 var _overlay: Control
 
+var _zoom_index: int = 0
 var _accum: float = 0.0
 var _heading: float = 0.0
 var _player_pos: Vector3 = Vector3.ZERO
@@ -70,7 +74,7 @@ func _build_ui() -> void:
 	_camera = Camera3D.new()
 	_camera.name = "Camera3D"
 	_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	_camera.size = WORLD_VIEW_M
+	_camera.size = ZOOM_LEVELS[_zoom_index]
 	_camera.near = 1.0
 	_camera.far = 4000.0
 	_camera.current = true
@@ -141,7 +145,10 @@ func _update_camera() -> void:
 		return
 	# Câmera acima do jogador; o mapa gira conforme a direção do personagem.
 	_camera.global_position = _player_pos + Vector3(0.0, 900.0, 0.0)
-	_camera.rotation = Vector3(-PI * 0.5, 0.0, -_heading)
+	# A câmera precisa olhar na MESMA direção do personagem. Com -_heading ela
+	# olhava para trás, então o minimapa mostrava o que ficava atrás e a seta
+	# (que aponta para cima = frente) parecia invertida.
+	_camera.rotation = Vector3(-PI * 0.5, 0.0, _heading)
 
 
 func _update_overlay() -> void:
@@ -167,12 +174,26 @@ func _update_overlay() -> void:
 func _world_to_minimap(world_xz: Vector2) -> Vector2:
 	var center := Vector2(SIZE_PX, SIZE_PX) * 0.5
 	var rel := world_xz - Vector2(_player_pos.x, _player_pos.z)
-	var rot := rel.rotated(-_heading)
-	var scale_px := SIZE_PX / WORLD_VIEW_M
+	# +_heading: a frente do personagem cai para cima na tela, coerente com a
+	# câmera do SubViewport.
+	var rot := rel.rotated(_heading)
+	var scale_px := SIZE_PX / ZOOM_LEVELS[_zoom_index]
 	var screen := center + rot * scale_px
 	if screen.distance_to(center) > SIZE_PX * 0.5 - 3.0:
 		return Vector2.INF
 	return screen
+
+
+## Alterna o nível de zoom (tecla M). Visão regional mostra mais POIs.
+func cycle_zoom() -> void:
+	_zoom_index = (_zoom_index + 1) % ZOOM_LEVELS.size()
+	if _camera != null:
+		_camera.size = ZOOM_LEVELS[_zoom_index]
+	queue_redraw()
+
+
+func zoom_name() -> String:
+	return ZOOM_NAMES[_zoom_index]
 
 
 # ------------------------------------------------------------ Desenho ----
@@ -192,6 +213,17 @@ func _draw_overlay() -> void:
 		if screen != Vector2.INF:
 			_overlay.draw_circle(screen, 5.5, ROUTE_COLOR)
 			_overlay.draw_circle(screen, 3.0, Color(1, 1, 1, 0.95))
+	# Bússola: "N" na direção do norte do mundo, girando com o mapa.
+	var north_dir := Vector2(0, -1).rotated(_heading)
+	var north_pos := center + north_dir * (SIZE_PX * 0.5 - 14.0)
+	_overlay.draw_circle(north_pos, 8.0, Color(0.10, 0.12, 0.16, 0.85))
+	_overlay.draw_string(ThemeDB.fallback_font, north_pos + Vector2(-4.0, 4.0),
+		"N", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1, 1, 1, 0.95))
+	# Rótulo do nível de zoom.
+	_overlay.draw_string(ThemeDB.fallback_font, Vector2(6.0, SIZE_PX - 8.0),
+		ZOOM_NAMES[_zoom_index], HORIZONTAL_ALIGNMENT_LEFT, -1, 11,
+		Color(1, 1, 1, 0.8))
+
 	# Indicador do jogador (sempre no centro, apontando para cima).
 	var arrow := PackedVector2Array([
 		center + Vector2(0, -8), center + Vector2(5.5, 6),

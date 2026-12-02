@@ -231,7 +231,7 @@ Quatro suítes, todas executadas de fato (headless, física real):
 |---|---|---|
 | `validate_project.gd` — fundação, cidade, streaming, HUD, colisão | 25 | **PASSOU** |
 | `validate_movement.gd` — movimentação (sem regressão) | 67 | **PASSOU** |
-| `validate_city.gd` — dados: vias, água, regiões, POIs, rotas | 76 | **PASSOU** |
+| `validate_city.gd` — dados: vias, densidade, água, POIs, rotas | 82 | **PASSOU** |
 | `validate_city_runtime.gd` — streaming, minimapa, GPS | 34 | **PASSOU** |
 
 Saída esperada: `RESULTADO: TODOS OS TESTES PASSARAM` nas quatro.
@@ -343,6 +343,77 @@ rio e recuperação fora dos limites.
 | Subúrbio | 16,52 | 9 | 125 | 30.626 |
 
 Estável em ~60 FPS em todas as regiões.
+
+---
+
+## Revisão 3 — A cidade de verdade (correção do "mapa vazio")
+
+### O diagnóstico honesto
+
+A revisão anterior passou nos testes porque eles mediam **dados**, não a
+**imagem**. Ao abrir o jogo, o resultado era de fato ruim: quadras de
+**376 x 376 m** com predios apenas no perimetro, deixando **4,4% de cobertura
+construida**. O resto eram terrenos vazios, exatamente o que o jogador relatou.
+
+### Causa raiz
+
+| Item | Antes | Depois |
+|---|---|---|
+| Espacamento das ruas | 400 m | **120 m** |
+| Quadra mediana | 141.828 m2 | **10.056 m2 (100 x 100 m)** |
+| Lotes por quadra | 25 (so no anel) | **19 lotes preenchendo a quadra** |
+| **Cobertura construida** | **4,4%** | **44,0%** |
+| Cruzamentos | 476 | **4.760** |
+| Predios | 10.182 | **85.748** |
+| Spawn | na praia, longe de tudo | **no centro urbano** |
+
+### O que foi acrescentado
+
+- **Hierarquia viaria** com 4 niveis: rodovia, **via arterial (26 m)**,
+  avenida (18 m), rua de bairro (9,5 m), com mao unica nas ruas.
+- **8 estilos arquitetonicos** por regiao: `tower` (centro), `shopfront`
+  (comercio de rua com toldo), `apartment`, `house`, `terrace` (casas
+  geminadas), `warehouse` (galpoes), `pavilion` e `church`.
+- **Detalhes que distinguem os estilos** (renderizados por MultiMesh):
+  telhado ceramico nas casas, toldo nas lojas, caixa d'agua nos sobrados,
+  chamine no industrial e torre nas igrejas.
+- **Mobiliario urbano**: postes de luz com braco sobre a via, **semaforos**
+  nos cruzamentos sinalizados, placas e lixeiras.
+- **Relevo e vegetacao**: 12 morros (nas franjas e quadras de expansao) e
+  cerca de 1.000 arvores.
+- **Minimapa**: corrigida a **seta invertida** (a camera do SubViewport
+  olhava para tras) e adicionados **3 niveis de zoom** (Rua / Bairro /
+  Cidade) com bussola.
+
+### Desempenho (o ponto delicado)
+
+A cidade ficou 8x mais densa, entao foi preciso otimizar:
+
+| Metrica | Antes | Depois |
+|---|---|---|
+| Geracao total | 17.080 ms | **758 ms** (22x mais rapido) |
+| Frame (centro) | - | **16,5 ms (~60 FPS)** |
+| Draw calls | 117 | 282 |
+| Instancias de mobiliario | 48.662 (mapa inteiro) | **319 (por chunk)** |
+
+Os dois gargalos eram algoritmos O(n^2): o posicionador de POIs varria 85 mil
+predios por tentativa (8,3 s) e o grafo viario procurava vizinhos em todos os
+nos (6,0 s). Ambos passaram a usar indice pre-computado.
+
+### Bug do minimapa (relatado)
+
+A camera do SubViewport girava `-heading` enquanto o desenho 2D girava
+`-heading`: o mapa mostrava **o que ficava atras** do personagem, entao a seta
+(que aponta para cima = frente) parecia invertida. Corrigido para `+heading`
+nos dois, e verificado por teste: um ponto 100 m a frente projeta dy = -52
+(acima da seta).
+
+### Novos testes de regressao
+
+`validate_city.gd` passou de 76 para **82 verificacoes**, incluindo:
+cobertura construida > 25%, nenhuma quadra > 260 m, malha com > 1.500
+cruzamentos, quarteirao mediano entre 60 e 200 m, ao menos 6 estilos
+arquitetonicos e spawn cercado por cidade.
 
 ---
 

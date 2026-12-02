@@ -8,6 +8,8 @@ class_name CityWorld
 
 signal city_ready(data: CityMapData)
 
+signal generation_progress(value: float, status: String)
+
 @export var config: CityConfig
 @export var generate_on_ready: bool = true
 
@@ -15,6 +17,11 @@ var data: CityMapData
 var road_graph: RoadGraph
 var poi_registry: PoiRegistry
 var region_manager: RegionManager
+var traffic: TrafficSystem
+var pedestrians: PedestrianSystem
+var day_night: DayNightCycle
+var street_furniture: StreetFurniture
+var terrain: TerrainFeatures
 
 var _occluder: OccluderInstance3D
 
@@ -28,9 +35,42 @@ func generate() -> void:
 	if config == null:
 		config = CityConfig.default()
 
-	var result := CityGenerator.generate_with_graph(config)
-	data = result["data"]
-	road_graph = result["graph"]
+	# Progresso real por etapa (a tela de carregamento consome isto).
+	_report(0.05, "Gerando malha viária…")
+	await get_tree().process_frame
+
+	var data_local := CityMapData.new()
+	data_local.city_name = config.city_name
+	data_local.city_seed = config.seed_value
+	data_local.extent_x = config.extent_x
+	data_local.extent_z = config.extent_z
+	data_local.chunk_size = config.chunk_size
+
+	_report(0.15, "Esculpindo litoral e rio…")
+	await get_tree().process_frame
+	WaterBuilder.new().build(config, data_local)
+
+	_report(0.35, "Abrindo avenidas e ruas…")
+	await get_tree().process_frame
+	RoadNetworkBuilder.new().build(config, data_local)
+
+	_report(0.55, "Zoneando bairros…")
+	await get_tree().process_frame
+	DistrictPlanner.new().plan(config, data_local)
+
+	_report(0.72, "Erguendo construções…")
+	await get_tree().process_frame
+	BuildingGenerator.new().build(config, data_local)
+
+	_report(0.86, "Instalando estabelecimentos…")
+	await get_tree().process_frame
+	PoiPlacer.new().place(config, data_local)
+
+	_report(0.94, "Calculando rotas…")
+	await get_tree().process_frame
+	data = data_local
+	road_graph = RoadGraph.new()
+	road_graph.build(data)
 
 	poi_registry = PoiRegistry.new()
 	poi_registry.build(data)
@@ -42,8 +82,19 @@ func generate() -> void:
 
 	_build_ground()
 	_build_occluders()
+	_build_ambient_life()
 
+	# O jogador consulta a profundidade da água (natação).
+	var player := get_tree().get_first_node_in_group("player")
+	if player != null and player.has_method("set_water_source"):
+		player.call("set_water_source", data)
+
+	_report(1.0, "Pronto")
 	city_ready.emit(data)
+
+
+func _report(value: float, status: String) -> void:
+	generation_progress.emit(value, status)
 
 
 ## Chão de terra firme. A colisão cobre SOMENTE a terra: se cobrisse o mapa
@@ -196,6 +247,32 @@ func _add_box_triangles(points: PackedVector3Array, rect: Rect2, height: float) 
 		points.append(v[f[2]])
 
 
+## Tráfego, pedestres e ciclo dia/noite (ambientação viva).
+func _build_ambient_life() -> void:
+	traffic = TrafficSystem.new()
+	traffic.name = "Traffic"
+	add_child(traffic)
+	traffic.setup(data, region_manager.kit)
+
+	pedestrians = PedestrianSystem.new()
+	pedestrians.name = "Pedestrians"
+	add_child(pedestrians)
+	pedestrians.setup(data, region_manager.kit)
+
+	# Mobiliário urbano e relevo são gerados POR CHUNK (dentro do streaming),
+	# não de uma vez para os 10x8 km. Antes, 48 mil instâncias eram criadas na
+	# inicialização inteira; agora cada chunk carrega só o seu quarteirão.
+
+	day_night = DayNightCycle.new()
+	day_night.name = "DayNight"
+	add_child(day_night)
+	# O Sol e o WorldEnvironment são IRMÃOS do CityWorld: resolvemos pelo pai
+	# e injetamos as referências (mais robusto que NodePath relativo).
+	var sun := get_node_or_null("../Sun") as DirectionalLight3D
+	var we := get_node_or_null("../WorldEnvironment") as WorldEnvironment
+	day_night.bind(sun, we.environment if we != null else null)
+
+
 ## Recuperação de segurança: se o jogador cair abaixo do mundo (teleporte
 ## para o mar profundo, erro de física, geometria ausente), ele é devolvido
 ## ao spawn em vez de cair para sempre.
@@ -213,13 +290,8 @@ func _physics_process(delta: float) -> void:
 	if player.global_position.y < KILL_PLANE_Y:
 		_recover_player(player)
 		return
-	# Sem natação: se o jogador afundar em água funda (mar aberto), ele é
-	# resgatado para a praia em vez de ficar preso no leito profundo.
-	if player.global_position.y < -1.5:
-		var p2 := Vector2(player.global_position.x, player.global_position.z)
-		if data.is_water(p2):
-			_recover_player(player)
-			return
+	# Com natação implementada, água funda não é mais um caso de resgate:
+	# o jogador nada. A recuperação fica apenas para queda real no vazio.
 	# Recuperação por tempo: se ficar muito tempo fora da área jogável.
 	_recovery_timer += delta
 	if _recovery_timer > 2.0:
@@ -246,3 +318,18 @@ func spawn_point() -> Vector3:
 
 func active_chunk_count() -> int:
 	return region_manager.active_count() if region_manager != null else 0
+
+
+func vehicle_count() -> int:
+	return traffic.vehicle_count() if traffic != null else 0
+
+
+func pedestrian_count() -> int:
+	return pedestrians.pedestrian_count() if pedestrians != null else 0
+
+
+func time_of_day_label() -> String:
+	if day_night == null:
+		return ""
+	return "%02d:%02d · %s" % [int(day_night.current_hour()),
+		int(fmod(day_night.current_hour() * 60.0, 60.0)), day_night.phase_name()]

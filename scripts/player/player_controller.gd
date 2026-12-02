@@ -81,6 +81,13 @@ var _was_running: bool = false
 var _intended_horizontal: Vector3 = Vector3.ZERO
 var _force_crouch_latch: bool = false
 
+# --- Natação ---
+## Fonte de profundidade da água (CityMapData). Injetada pelo mundo.
+var water_source: Object = null
+var _swimming: bool = false
+var _water_depth: float = 0.0
+var _wade_depth: float = 0.0
+
 
 func _ready() -> void:
 	if config == null:
@@ -178,6 +185,14 @@ func _physics_process(delta: float) -> void:
 
 	_read_posture_input()
 	_update_posture(delta)
+	_update_water(delta)
+	if _swimming:
+		_update_swim(delta)
+		_update_stamina_and_conditioning(delta)
+		_update_noise(delta)
+		_update_state()
+		_update_animation(delta)
+		return
 	_update_vertical(delta)
 	_update_horizontal(delta)
 	_apply_step_up(delta)
@@ -187,6 +202,65 @@ func _physics_process(delta: float) -> void:
 	_update_traversal_hint()
 	_update_state()
 	_update_animation(delta)
+
+
+## Amostra a água e decide entre vadear e nadar.
+func _update_water(_delta: float) -> void:
+	_water_depth = water_depth()
+	# "superfície" da água = nível da rua (y=0). Profundidade relativa ao corpo.
+	var submersion := _water_depth
+	_wade_depth = clampf(submersion, 0.0, config.wade_max_depth)
+	_swimming = submersion >= config.swim_depth_threshold and not _traversal.active
+
+
+## Física de natação: flutuação, deslocamento horizontal e vertical.
+func _update_swim(delta: float) -> void:
+	var input_dir := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var direction := Vector3(input_dir.x, 0.0, input_dir.y).rotated(Vector3.UP, _spring_arm.rotation.y)
+	if direction.length_squared() > 1.0:
+		direction = direction.normalized()
+
+	var fast := _pressed("sprint") and _stamina.current > 0.0
+	var speed := config.swim_speed_fast if fast else config.swim_speed
+	if not fast and _stealth:
+		speed *= 0.6
+	_noise_kind = "swim"
+	_mode_name = "swim_fast" if fast else "swim"
+
+	# Alvo vertical: flutua até a superfície (cabeça fora d'água).
+	# y alvo = -(profundidade) + altura de flutuação.
+	var surface_y := -maxf(0.0, _water_depth - 1.45)
+	var vy := 0.0
+	if _water_depth > 0.0:
+		vy = clampf((surface_y - global_position.y) * config.swim_buoyancy,
+			-config.swim_vertical_speed, config.swim_vertical_speed)
+	# Ctrl afunda, Espaço sobe (mergulho).
+	if _pressed("crouch"):
+		vy = -config.swim_vertical_speed
+	elif Input.is_action_pressed("jump"):
+		vy = config.swim_vertical_speed
+
+	velocity.y = vy
+	var horizontal := Vector3(velocity.x, 0.0, velocity.z)
+	horizontal = horizontal.move_toward(direction * speed, config.acceleration * 0.6 * delta)
+	velocity.x = horizontal.x
+	velocity.z = horizontal.z
+	_intended_horizontal = horizontal
+	_current_speed = horizontal.length()
+
+	move_and_slide()
+
+	# Rotação do visual para a direção de natação.
+	if direction.length_squared() > 0.0001 and _current_speed > 0.05:
+		var target_yaw := atan2(-direction.x, -direction.z)
+		_visual.rotation.y = lerp_angle(_visual.rotation.y, target_yaw,
+			clampf(config.turn_speed * delta, 0.0, 1.0))
+
+	# Nadar cansa; correr na água cansa mais.
+	var drain := config.stamina_drain_swim * (1.6 if fast else 1.0)
+	_stamina.consume(drain * delta)
+	_conditioning.add_activity(delta, 0.8)
+	speed_changed.emit(_current_speed)
 
 
 func _read_posture_input() -> void:
@@ -450,7 +524,9 @@ func _update_state() -> void:
 	if _traversal.active:
 		return
 	var new_state := MovementStateMachine.State.IDLE
-	if not is_on_floor():
+	if _swimming:
+		new_state = MovementStateMachine.State.SWIM
+	elif not is_on_floor():
 		new_state = MovementStateMachine.State.FALL if velocity.y < 0.0 else MovementStateMachine.State.JUMP
 	elif _state.current == MovementStateMachine.State.LAND and _land_recovery > 0.0:
 		new_state = MovementStateMachine.State.LAND
@@ -542,6 +618,26 @@ func _on_traversal_cancelled(kind: String, reason: String) -> void:
 	traversal_finished.emit(kind)
 
 
+# ------------------------------------------------------------- Água --------
+
+## Liga a consulta de profundidade da água (chamado pelo CityWorld).
+func set_water_source(source: Object) -> void:
+	water_source = source
+
+
+## Profundidade da água na posição atual (0 = terra firme).
+func water_depth() -> float:
+	if water_source == null or not water_source.has_method("water_depth_at"):
+		return 0.0
+	var p := Vector2(global_position.x, global_position.z)
+	return float(water_source.call("water_depth_at", p))
+
+
+## True se está nadando (água funda).
+func is_swimming() -> bool:
+	return _swimming
+
+
 # ------------------------------------------------------------- API ---------
 
 ## Informações para a HUD de depuração.
@@ -566,6 +662,8 @@ func get_debug_info() -> Dictionary:
 		"traversing": _traversal.active,
 		"hanging": _traversal.is_hanging(),
 		"traversal_phase": _traversal.phase_name(),
+		"swimming": _swimming,
+		"water_depth": _water_depth,
 	}
 
 
@@ -611,6 +709,8 @@ func reset_movement_state() -> void:
 	_current_speed = 0.0
 	_intended_horizontal = Vector3.ZERO
 	_traversal_hint_kind = ""
+	_swimming = false
+	_water_depth = 0.0
 	_traversal.cancel()
 	_shape.height = config.stand_height
 	_collision.position.y = config.stand_height * 0.5

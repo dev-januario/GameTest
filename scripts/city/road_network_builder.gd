@@ -12,8 +12,14 @@ class_name RoadNetworkBuilder
 ##
 ## Toda a geometria nasce de CityConfig: nada de coordenadas mágicas.
 
-const STREET_STEP: float = 400.0
-const AVENUE_EVERY: int = 2  # 1 avenida a cada 2 ruas => 800 m
+## Espaçamento entre ruas (m). Cidade brasileira: quarteirões compactos de
+## ~120 m, que é o que dá a sensação de "cidade" (antes eram 400 m: quadras
+## gigantes com miolo vazio).
+const STREET_STEP: float = 120.0
+## A cada N ruas, uma avenida (a cada 4 => 480 m).
+const AVENUE_EVERY: int = 4
+## A cada N avenidas, uma via arterial (a cada 3 => ~1440 m).
+const ARTERIAL_EVERY: int = 3
 
 var _cfg: CityConfig
 var _rng: RandomNumberGenerator
@@ -167,12 +173,17 @@ func _inside_river_band(x: float, band: Dictionary) -> bool:
 
 
 func _classify_index(index: int) -> int:
-	# Perímetro = rodovia; a cada AVENUE_EVERY linhas = avenida; resto = rua.
+	# Perímetro = rodovia; arteriais e avenidas em intervalos regulares;
+	# o resto são ruas de bairro (mão única).
 	if index == 0:
 		return CityTypes.RoadClass.HIGHWAY
+	if index % (AVENUE_EVERY * ARTERIAL_EVERY) == 0:
+		return CityTypes.RoadClass.ARTERIAL
 	if index % AVENUE_EVERY == 0:
 		return CityTypes.RoadClass.AVENUE
-	return CityTypes.RoadClass.STREET
+	# Ruas internas alternam comercial/residencial para variar o tecido.
+	return CityTypes.RoadClass.COMMERCIAL if (index % 3) == 1 \
+		else CityTypes.RoadClass.RESIDENTIAL
 
 
 func _flow_sign(index: int) -> float:
@@ -424,7 +435,29 @@ func _build_viaduct_data() -> void:
 # -------------------------------------------------------------- Spawn -----
 
 func _build_spawn() -> void:
-	# Nasce na avenida marginal, com o mar à vista.
+	# Nasce no tecido urbano (avenida perto do centro), onde há cidade de fato.
+	# Antes nascia na praia, longe de tudo: a primeira impressão era de vazio.
+	var center := _land.get_center()
+	var best := Vector3(center.x, 0.2, center.y)
+	var best_score := -INF
+	for node in _data.intersections:
+		var pos: Vector2 = node["pos"]
+		if _data.is_water(pos):
+			continue
+		# Prefere cruzamentos de avenida/arterial próximos do centro.
+		var score := 0.0
+		if bool(node.get("signal", false)):
+			score += 100.0
+		score -= pos.distance_to(center) * 0.02
+		if score > best_score:
+			best_score = score
+			best = Vector3(pos.x + 14.0, 0.2, pos.y + 14.0)
+	_data.spawn_point = best
+	return
+
+
+func _build_spawn_beach() -> void:
+	# (mantido para uso futuro: nascer na orla)
 	if not _data.coast.is_empty():
 		var beach: Rect2 = _data.coast.get("beach_rect", Rect2())
 		var side := String(_data.coast.get("side", "east"))

@@ -48,6 +48,13 @@ func _initialize() -> void:
 	if city == null:
 		_finish()
 		return
+	# A geração agora é incremental (para a tela de carregamento mostrar
+	# progresso real), então esperamos o sinal em vez de assumir instantânea.
+	if city.data == null:
+		var guard := 0
+		while city.data == null and guard < 600:
+			await process_frame
+			guard += 1
 	_check(city.data != null, "Cidade foi gerada")
 	var node_count := city.road_graph.nodes.size() if city.road_graph != null else 0
 	_check(city.road_graph != null and node_count > 0,

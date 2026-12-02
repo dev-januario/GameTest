@@ -26,6 +26,7 @@ func _initialize() -> void:
 	await _test_graph_connectivity()
 	await _test_districts()
 	await _test_buildings()
+	await _test_urban_density()
 	await _test_establishments()
 	await _test_poi_affinity()
 	await _test_chunks()
@@ -106,7 +107,10 @@ func _test_road_dimensions() -> void:
 		or classes.has(CityTypes.RoadClass.STREET), "2f. Existem ruas de bairro")
 
 	var avenue_width := CityTypes.road_width(CityTypes.RoadClass.AVENUE)
-	_check(avenue_width >= 20.0, "2g. Avenidas largas (%.1f m)" % avenue_width)
+	var arterial_width := CityTypes.road_width(CityTypes.RoadClass.ARTERIAL)
+	_check(arterial_width >= 24.0,
+		"2g. Via arterial larga (%.1f m)" % arterial_width)
+	_check(avenue_width >= 16.0, "2g2. Avenidas dimensionadas (%.1f m)" % avenue_width)
 	var highway_width := CityTypes.road_width(CityTypes.RoadClass.HIGHWAY)
 	_check(highway_width >= 28.0, "2h. Rodovia dimensionada (%.1f m)" % highway_width)
 
@@ -235,6 +239,52 @@ func _test_buildings() -> void:
 
 
 # -------------------------------------------------- Estabelecimentos ------
+
+# ------------------------------------------------- Densidade urbana -------
+
+func _test_urban_density() -> void:
+	# O defeito real relatado: a cidade parecia "terreno vazio". Estes testes
+	# garantem que o tecido urbano é denso e que as quadras são do tamanho de
+	# uma cidade de verdade.
+	var built_area := 0.0
+	for b in _data.buildings:
+		built_area += (b["rect"] as Rect2).get_area()
+	var block_area := 0.0
+	for blk in _data.blocks:
+		block_area += (blk["rect"] as Rect2).get_area()
+	var coverage := built_area / maxf(1.0, block_area)
+	_check(coverage > 0.25,
+		"5g. Cobertura construída > 25%% (%.1f%%)" % (coverage * 100.0))
+
+	# Quadras compactas: nenhuma quadra gigante com miolo vazio.
+	var big := 0
+	for blk in _data.blocks:
+		var r: Rect2 = blk["rect"]
+		if r.size.x > 260.0 or r.size.y > 260.0:
+			big += 1
+	_check(big == 0, "5h. Nenhuma quadra gigante (>260 m): %d" % big)
+
+	# Malha densa: cada "via" atravessa o mapa inteiro, então o que mede
+	# densidade é o número de CRUZAMENTOS e o espaçamento das quadras.
+	_check(_data.intersections.size() > 1500,
+		"5i. Malha viária densa (%d cruzamentos)" % _data.intersections.size())
+	var median := 0.0
+	if not _data.blocks.is_empty():
+		var sizes: Array[float] = []
+		for blk in _data.blocks:
+			sizes.append((blk["rect"] as Rect2).size.x)
+		sizes.sort()
+		median = sizes[sizes.size() / 2]
+	_check(median > 60.0 and median < 200.0,
+		"5i2. Quarteirão mediano entre 60 e 200 m (%.0f m)" % median)
+
+	# Variedade de estilos (casas, lojas, torres, igrejas, galpões).
+	var styles := {}
+	for b in _data.buildings:
+		styles[String(b.get("style", "generic"))] = true
+	_check(styles.size() >= 6,
+		"5j. Estilos arquitetônicos variados (%d tipos)" % styles.size())
+
 
 func _test_establishments() -> void:
 	var fuel := _data.poi_count("fuel")
@@ -463,10 +513,15 @@ func _test_water_exclusion() -> void:
 	var spawn := Vector2(_data.spawn_point.x, _data.spawn_point.z)
 	_check(not _data.is_water(spawn) and not _data.is_beach(spawn),
 		"13c. Spawn em terra firme")
-	if not _data.coast.is_empty():
-		var beach: Rect2 = _data.coast.get("beach_rect", Rect2())
-		var d := absf(spawn.x - beach.position.x)
-		_check(d < 60.0, "13d. Spawn próximo da orla (%.0f m)" % d)
+	# O spawn agora é no centro urbano (decisão de design: a primeira
+	# impressão deve ser cidade, não areia). Garantimos que há tecido urbano
+	# carregado ao redor dele.
+	var near_buildings := 0
+	for b in _data.buildings:
+		if (b["rect"] as Rect2).get_center().distance_to(spawn) < 150.0:
+			near_buildings += 1
+	_check(near_buildings > 10,
+		"13d. Spawn cercado por cidade (%d prédios em 150 m)" % near_buildings)
 
 
 # ------------------------------------------------------------ Rotas -------

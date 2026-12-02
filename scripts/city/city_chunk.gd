@@ -59,6 +59,15 @@ func build(data: CityMapData, index: Vector2i, kit: CityKit, want_detail: bool) 
 		_build_markings()
 		_build_street_furniture()
 		_build_poi_markers()
+		# Mobiliário urbano (postes, semáforos, placas, lixeiras) do chunk.
+		var furn := StreetFurniture.new()
+		furn.name = "Furniture"
+		add_child(furn)
+		furn.build_for_rect(_data, _kit, _rect)
+		var terr := TerrainFeatures.new()
+		terr.name = "Terrain"
+		add_child(terr)
+		terr.build_for_rect(_data, _kit, _rect)
 
 	_collision_body = StaticBody3D.new()
 	_collision_body.name = "Collision"
@@ -372,7 +381,78 @@ func _build_buildings() -> void:
 	add_child(mm)
 
 	_build_roof_details(in_chunk)
+	_build_style_details(in_chunk)
 
+
+
+## Detalhes que distinguem os estilos: telhado inclinado nas casas, toldo nas
+## lojas, torre nas igrejas, caixa d'água nos sobrados e chaminés no
+## industrial. Tudo em MultiMesh, 1 draw call por tipo.
+func _build_style_details(buildings: Array[Dictionary]) -> void:
+	var pitched: Array[Transform3D] = []     # telhado de duas águas
+	var awnings: Array[Transform3D] = []     # toldo de loja
+	var spires: Array[Transform3D] = []      # torre de igreja
+	var tanks: Array[Transform3D] = []       # caixa d'água
+	var chimneys: Array[Transform3D] = []    # chaminé industrial
+
+	for b in buildings:
+		var r: Rect2 = b["rect"]
+		var h := float(b["height"])
+		var c := r.get_center()
+		var style := String(b.get("style", "generic"))
+		match style:
+			"house", "terrace":
+				# Telhado inclinado: caixa achatada girada 45° sobre a laje.
+				var roof_h := minf(3.0, h * 0.35)
+				pitched.append(Transform3D(
+					Basis.from_scale(Vector3(r.size.x * 0.78, roof_h, r.size.y * 0.78)),
+					Vector3(c.x, h + roof_h * 0.4, c.y)))
+			"shopfront", "mixed":
+				# Toldo sobre a fachada voltada para a rua.
+				var front: Vector2 = b["front"]
+				var off := front * (r.size.y * 0.5 - 0.6)
+				awnings.append(Transform3D(
+					Basis.from_scale(Vector3(r.size.x * 0.9, 0.22, 1.8)),
+					Vector3(c.x + off.x, 3.2, c.y + off.y)))
+			"apartment":
+				# Caixa d'água no topo.
+				tanks.append(Transform3D(
+					Basis.from_scale(Vector3(1.6, 1.4, 1.6)),
+					Vector3(c.x + r.size.x * 0.2, h + 0.7, c.y + r.size.y * 0.2)))
+			"warehouse":
+				# Chaminé alta.
+				chimneys.append(Transform3D(
+					Basis.from_scale(Vector3(1.1, 9.0, 1.1)),
+					Vector3(c.x, h + 4.5, c.y)))
+			"tower":
+				# Coroamento de cobertura (ar-condicionado).
+				tanks.append(Transform3D(
+					Basis.from_scale(Vector3(r.size.x * 0.5, 0.9, r.size.y * 0.5)),
+					Vector3(c.x, h + 0.45, c.y)))
+			"church":
+				# Torre sineira: corpo alto e esguio.
+				spires.append(Transform3D(
+					Basis.from_scale(Vector3(3.2, h * 1.5, 3.2)),
+					Vector3(c.x, h * 0.75, c.y)))
+	# Igrejas: uma a cada N quadras, em quadra com praça (marcador de bairro).
+	if not _data.blocks.is_empty():
+		pass
+
+	_mm_opt(pitched, _kit.roof_tile, "PitchedRoofs")
+	_mm_opt(awnings, _kit.awning, "Awnings")
+	_mm_opt(spires, _kit.concrete, "Spires")
+	_mm_opt(tanks, _kit.metal, "WaterTanks")
+	_mm_opt(chimneys, _kit.concrete, "Chimneys")
+
+
+func _mm_opt(transforms: Array[Transform3D], material: Material, node_name: String) -> void:
+	if transforms.is_empty():
+		return
+	var mm := _kit.make_multimesh(_kit.unit_box(), material, transforms.size())
+	mm.name = node_name
+	for i in transforms.size():
+		mm.multimesh.set_instance_transform(i, transforms[i])
+	add_child(mm)
 
 func _build_roof_details(buildings: Array[Dictionary]) -> void:
 	var mm := _kit.make_multimesh(_kit.unit_box(), _kit.concrete, buildings.size())

@@ -20,6 +20,7 @@ enum State {
 	VAULT,
 	CLIMB,
 	BLOCKED,
+	SWIM,
 }
 
 const NAMES := {
@@ -34,6 +35,7 @@ const NAMES := {
 	State.VAULT: "Vault",
 	State.CLIMB: "Climb",
 	State.BLOCKED: "Blocked",
+	State.SWIM: "Swim",
 }
 
 var current: int = State.IDLE

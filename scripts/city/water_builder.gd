@@ -66,8 +66,38 @@ func _build_coast(data: CityMapData) -> void:
 			wall_rect = Rect2(Vector2(b.end.x - 2.0, b.position.y),
 				Vector2(2.0, b.size.y))
 
+	# Faixa rasa junto à praia (onde se pode entrar na água a pé) e a
+	# barreira no seu limite. Ficam nos DADOS para que a profundidade da água
+	# seja consultável por qualquer sistema (jogador, minimapa, testes).
+	var wade_rect := Rect2()
+	var barrier_rect := Rect2()
+	var wade_w := minf(25.0, sea_w * 0.5)
+	var bt := 0.8
+	match side:
+		"west":
+			wade_rect = Rect2(sea_rect.position, Vector2(wade_w, sea_rect.size.y))
+			barrier_rect = Rect2(Vector2(sea_rect.position.x + wade_w, sea_rect.position.y),
+				Vector2(bt, sea_rect.size.y))
+		"north":
+			wade_rect = Rect2(sea_rect.position, Vector2(sea_rect.size.x, wade_w))
+			barrier_rect = Rect2(Vector2(sea_rect.position.x, sea_rect.position.y + wade_w),
+				Vector2(sea_rect.size.x, bt))
+		"south":
+			wade_rect = Rect2(Vector2(sea_rect.position.x, sea_rect.end.y - wade_w),
+				Vector2(sea_rect.size.x, wade_w))
+			barrier_rect = Rect2(Vector2(sea_rect.position.x, sea_rect.end.y - wade_w - bt),
+				Vector2(sea_rect.size.x, bt))
+		_:
+			wade_rect = Rect2(sea_rect.position, Vector2(wade_w, sea_rect.size.y))
+			barrier_rect = Rect2(Vector2(sea_rect.position.x + wade_w, sea_rect.position.y),
+				Vector2(bt, sea_rect.size.y))
+
 	data.coast = {
 		"side": side,
+		"wade_rect": wade_rect,
+		"barrier_rect": barrier_rect,
+		"wade_depth": 0.25,
+		"deep_depth": 3.4,
 		"strip_rect": beach_rect.merge(sea_rect),
 		"beach_rect": beach_rect,
 		"sea_rect": sea_rect,
@@ -142,7 +172,9 @@ func _build_river(data: CityMapData) -> void:
 		"enabled": true,
 		"centerline": points,
 		"width": width,
-		"depth": _cfg.river_depth,
+		# Profundidade EFETIVA do leito do rio: rasa, para atravessar a pé.
+		# (_cfg.river_depth é a profundidade visual/estrutural do canal.)
+		"depth": 0.30,
 		"water_rects": water_rects,
 		"bridges": [],
 	}

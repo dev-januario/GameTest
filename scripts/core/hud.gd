@@ -30,7 +30,7 @@ var _map_ready: bool = false
 func _ready() -> void:
 	_title.text = GameInfo.DISPLAY_NAME
 	_subtitle.text = "protótipo %s · %s" % [GameInfo.VERSION, GameInfo.STAGE]
-	_hint.text = "WASD mover · Shift correr · Ctrl agachar · Alt furtivo · Espaço pular/parkour · G destino GPS · F1 debug"
+	_hint.text = "WASD mover · Shift correr · Ctrl agachar/afundar · Alt furtivo · Espaço pular/nadar · G GPS · M mapa · N tempo · F1 debug"
 	_debug_panel.visible = _debug_visible
 	_gps_label.text = ""
 	_attach_world()
@@ -78,6 +78,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event.is_action_pressed("cycle_destination"):
 		_cycle_destination()
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("minimap_zoom"):
+		if _minimap != null:
+			_minimap.cycle_zoom()
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("toggle_time"):
+		if _world != null and _world.day_night != null:
+			_world.day_night.auto_advance = not _world.day_night.auto_advance
 		get_viewport().set_input_as_handled()
 
 
@@ -146,6 +156,12 @@ func _update_debug() -> void:
 		"No chão:      %s" % ("Sim" if bool(d.get("on_floor", false)) else "Não"),
 		"Ruído:        %d" % int(d.get("noise", 0)),
 		"Transposição: %s" % traversal,
+		"Nadando:      %s (água %.2f m)" % [
+			"Sim" if bool(d.get("swimming", false)) else "Não",
+			float(d.get("water_depth", 0.0))],
 		"Chunks ativos: %d" % chunks,
+		"Veículos: %d · Pedestres: %d" % [_world.vehicle_count() if _world else 0,
+			_world.pedestrian_count() if _world else 0],
+		"Horário: %s" % (_world.time_of_day_label() if _world else ""),
 	])
 	_debug_info.text = "\n".join(lines)

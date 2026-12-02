@@ -104,6 +104,28 @@ func is_beach(point: Vector2) -> bool:
 	return (coast.get("beach_rect", Rect2()) as Rect2).has_point(point)
 
 
+## Profundidade da água (m) em um ponto do plano. 0 = terra firme.
+##
+## Fonte única para: natação (jogador), exclusão de construções e testes.
+## - rio: raso (atravessável a pé);
+## - faixa rasa da praia: raso (molha os pés);
+## - mar aberto: fundo (obriga a nadar).
+func water_depth_at(point: Vector2) -> float:
+	if not river.is_empty() and bool(river.get("enabled", false)):
+		for rect in river.get("water_rects", []):
+			if (rect as Rect2).has_point(point):
+				return float(river.get("depth", 0.30))
+	if coast.is_empty():
+		return 0.0
+	var wade: Rect2 = coast.get("wade_rect", Rect2())
+	if wade.size != Vector2.ZERO and wade.has_point(point):
+		return float(coast.get("wade_depth", 0.25))
+	var sea: Rect2 = coast.get("sea_rect", Rect2())
+	if sea.has_point(point):
+		return float(coast.get("deep_depth", 3.4))
+	return 0.0
+
+
 func poi_count(category: String) -> int:
 	var total := 0
 	for poi in pois:

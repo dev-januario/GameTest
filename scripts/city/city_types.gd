@@ -8,6 +8,7 @@ class_name CityTypes
 
 enum RoadClass {
 	HIGHWAY,      # rodovia / anel viário
+	ARTERIAL,     # via arterial (eixo estrutural da cidade)
 	AVENUE,       # avenida larga de mão dupla
 	COMMERCIAL,   # via comercial com estacionamento
 	STREET,       # rua de bairro
@@ -31,7 +32,8 @@ enum DistrictKind {
 ## residenciais, garantindo duas faixas + espaço de manobra.
 const ROAD_WIDTH := {
 	RoadClass.HIGHWAY: 30.0,
-	RoadClass.AVENUE: 22.0,
+	RoadClass.ARTERIAL: 26.0,
+	RoadClass.AVENUE: 18.0,
 	RoadClass.COMMERCIAL: 16.0,
 	RoadClass.STREET: 12.0,
 	RoadClass.RESIDENTIAL: 9.5,
@@ -41,6 +43,7 @@ const ROAD_WIDTH := {
 ## Número de faixas por sentido (usado pelo futuro sistema de tráfego).
 const ROAD_LANES_PER_DIRECTION := {
 	RoadClass.HIGHWAY: 2,
+	RoadClass.ARTERIAL: 2,
 	RoadClass.AVENUE: 2,
 	RoadClass.COMMERCIAL: 1,
 	RoadClass.STREET: 1,
@@ -52,7 +55,8 @@ const ROAD_LANES_PER_DIRECTION := {
 ## avenidas e rodovias, não apenas o caminho mais curto.
 const ROAD_SPEED := {
 	RoadClass.HIGHWAY: 27.0,
-	RoadClass.AVENUE: 18.0,
+	RoadClass.ARTERIAL: 21.0,
+	RoadClass.AVENUE: 15.0,
 	RoadClass.COMMERCIAL: 12.0,
 	RoadClass.STREET: 10.0,
 	RoadClass.RESIDENTIAL: 8.0,
@@ -78,6 +82,7 @@ const DISTRICT_LABEL := {
 
 const ROAD_LABEL := {
 	RoadClass.HIGHWAY: "Rodovia",
+	RoadClass.ARTERIAL: "Via Arterial",
 	RoadClass.AVENUE: "Avenida",
 	RoadClass.COMMERCIAL: "Via Comercial",
 	RoadClass.STREET: "Rua",

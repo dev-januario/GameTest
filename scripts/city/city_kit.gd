@@ -26,6 +26,8 @@ var foliage_dark: StandardMaterial3D
 var trunk: StandardMaterial3D
 var poi_glow: StandardMaterial3D
 var parking: StandardMaterial3D
+var roof_tile: StandardMaterial3D
+var awning: StandardMaterial3D
 var sand: StandardMaterial3D
 var foam: StandardMaterial3D
 var seabed: StandardMaterial3D
@@ -59,6 +61,9 @@ func ensure_built() -> void:
 	parking = _mat(Color(0.19, 0.19, 0.20), 0.95)
 	# Areia: albedo baixo de propósito. O sol + ambiente somam ~1,3 e, em LDR
 	# (Compatibility), um albedo alto estoura para branco puro.
+	# Telha cerâmica e toldo de loja (dão a "cara" de cidade brasileira).
+	roof_tile = _mat(Color(0.44, 0.22, 0.17), 0.92)
+	awning = _mat(Color(0.72, 0.30, 0.26), 0.88)
 	sand = _mat(Color(0.46, 0.42, 0.32), 0.98)
 	foam = _mat(Color(0.82, 0.85, 0.87), 0.88)
 	seabed = _mat(Color(0.14, 0.26, 0.30), 0.98)
@@ -102,10 +107,11 @@ func unit_cylinder(top_radius: float = 0.5, height: float = 1.0) -> CylinderMesh
 
 ## Cria um MultiMeshInstance3D configurado para transformações por instância.
 func make_multimesh(mesh: Mesh, material: Material, count: int,
-		instance_custom: bool = false) -> MultiMeshInstance3D:
+		instance_custom: bool = false, instance_colors: bool = false) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_custom_data = instance_custom
+	mm.use_colors = instance_colors
 	mm.mesh = mesh
 	mm.instance_count = count
 	var node := MultiMeshInstance3D.new()
