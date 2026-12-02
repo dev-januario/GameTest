@@ -1,0 +1,612 @@
+extends CharacterBody3D
+class_name PlayerController
+## Controlador principal do jogador (terceira pessoa).
+##
+## Responsabilidades:
+##  - ler input e traduzir em intenção de movimentação;
+##  - aplicar aceleração/desaceleração e rotação gradual;
+##  - gerenciar postura (em pé/agachado) e colisão;
+##  - pulo com coyote time e buffer, sem pulo infinito;
+##  - delegar resistência, condicionamento, ruído, detecção de obstáculos
+##    e transposição aos componentes especializados;
+##  - delegar representação visual ao PlayerAnimationController.
+##
+## A lógica de animação NÃO mora aqui. Nenhuma velocidade fica hardcoded:
+## tudo vem de `config` (MovementConfig).
+
+signal movement_state_changed(state_name: String)
+signal speed_changed(speed: float)
+signal stamina_changed(current: float, maximum: float)
+signal conditioning_changed(value: float)
+signal exhaustion_changed(exhausted: bool)
+signal noise_emitted(intensity: int, position: Vector3, kind: String)
+signal traversal_available(available: bool, kind: String)
+signal traversal_started(kind: String)
+signal traversal_finished(kind: String)
+signal traversal_blocked(reason: String)
+signal landed(impact_speed: float, hard: bool)
+
+@export_group("Configuração")
+## Configuração central. Se vazio, cria uma com os valores padrão.
+@export var config: MovementConfig
+
+@export_group("Câmera")
+@export var mouse_sensitivity_deg: float = 0.16
+@export var pitch_min: float = -70.0
+@export var pitch_max: float = 55.0
+
+@export_group("Depuração")
+## Mostra aviso de transposição disponível (usado pela HUD).
+@export var enable_debug: bool = true
+
+@onready var _collision: CollisionShape3D = $CollisionShape3D
+@onready var _spring_arm: SpringArm3D = $SpringArm
+@onready var _camera: Camera3D = $SpringArm/Camera3D
+@onready var _visual: Node3D = $Visual
+
+@onready var _state: MovementStateMachine = $MovementStateMachine
+@onready var _stamina: StaminaComponent = $StaminaComponent
+@onready var _conditioning: ConditioningComponent = $ConditioningComponent
+@onready var _detector: ObstacleDetector = $ObstacleDetector
+@onready var _traversal: TraversalController = $TraversalController
+@onready var _noise: MovementNoise = $MovementNoise
+@onready var _anim: PlayerAnimationController = $AnimationController
+
+var _shape: CapsuleShape3D
+var _pitch_deg: float = -12.0
+var _mouse_captured: bool = true
+
+var _crouch_blend: float = 0.0
+var _crouch_wanted: bool = false
+var _stealth: bool = false
+var _run_intensity: int = 1  # 0=leve, 1=normal, 2=intensa
+var _mode_name: String = "walk_normal"
+var _noise_kind: String = "walk"
+
+var _coyote: float = 0.0
+var _jump_buffer: float = 0.0
+var _land_recovery: float = 0.0
+var _prev_vertical: float = 0.0
+var _was_on_floor: bool = true
+
+var _current_speed: float = 0.0
+var _exhausted: bool = false
+var _traversal_hint_kind: String = ""
+var _step_distance: float = 0.0
+var _hint_timer: float = 0.0
+var _was_running: bool = false
+var _intended_horizontal: Vector3 = Vector3.ZERO
+
+
+func _ready() -> void:
+	if config == null:
+		config = MovementConfig.default()
+
+	_shape = _collision.shape.duplicate() as CapsuleShape3D
+	_collision.shape = _shape
+	_shape.height = config.stand_height
+	_collision.position.y = config.stand_height * 0.5
+
+	floor_max_angle = deg_to_rad(config.floor_max_angle_deg)
+	floor_snap_length = 0.35
+	floor_constant_speed = true
+
+	_detector.setup(self, _collision, config)
+	_traversal.setup(self, config)
+	_noise.setup(config)
+
+	_stamina.set_max(config.base_stamina + _conditioning.stamina_max_bonus())
+	_stamina.stamina_changed.connect(_on_stamina_changed)
+	_stamina.exhausted.connect(_on_exhausted)
+	_stamina.recovered.connect(_on_recovered)
+	_conditioning.conditioning_changed.connect(_on_conditioning_changed)
+	_traversal.traversal_finished.connect(_on_traversal_finished)
+	_traversal.traversal_cancelled.connect(_on_traversal_cancelled)
+
+	_pitch_deg = clampf(_pitch_deg, pitch_min, pitch_max)
+	_spring_arm.rotation.x = deg_to_rad(_pitch_deg)
+	_spring_arm.position.y = config.camera_height_stand
+	_capture_mouse(true)
+	_state.change(MovementStateMachine.State.IDLE)
+
+
+# ---------------------------------------------------------------- Input ----
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel"):
+		_capture_mouse(not _mouse_captured)
+		get_viewport().set_input_as_handled()
+		return
+
+	if not _mouse_captured:
+		if event is InputEventMouseButton and event.pressed:
+			_capture_mouse(true)
+			get_viewport().set_input_as_handled()
+		return
+
+	if event is InputEventMouseMotion:
+		var motion := event as InputEventMouseMotion
+		_spring_arm.rotation.y -= deg_to_rad(motion.relative.x * mouse_sensitivity_deg)
+		_pitch_deg = clampf(_pitch_deg - motion.relative.y * mouse_sensitivity_deg, pitch_min, pitch_max)
+		_spring_arm.rotation.x = deg_to_rad(_pitch_deg)
+		return
+
+	if event.is_action_pressed("stealth"):
+		# Alt alterna o modo furtivo (independente da postura).
+		_stealth = not _stealth
+		get_viewport().set_input_as_handled()
+		return
+
+	if event.is_action_pressed("jump"):
+		# Espaço é contextual: transpor se houver obstáculo válido; senão pular.
+		_parkour_or_jump()
+		get_viewport().set_input_as_handled()
+		return
+
+
+# ------------------------------------------------------------- Física ------
+
+func _physics_process(delta: float) -> void:
+	if _traversal.active:
+		_traversal.tick(delta)
+		_update_animation(delta)
+		return
+
+	_read_posture_input()
+	_update_posture(delta)
+	_update_vertical(delta)
+	_update_horizontal(delta)
+	_apply_step_up(delta)
+	_update_landing()
+	_update_stamina_and_conditioning(delta)
+	_update_noise(delta)
+	_update_traversal_hint()
+	_update_state()
+	_update_animation(delta)
+
+
+func _read_posture_input() -> void:
+	# Ctrl segurado = agachado. Soltar tenta levantar (respeitando teto).
+	_crouch_wanted = _pressed("crouch")
+	# Furtividade é um estado alternado por Alt (não depende da postura).
+
+
+func _update_posture(delta: float) -> void:
+	var target := 1.0 if _crouch_wanted else 0.0
+	if target < _crouch_blend:
+		# Tentando levantar: bloqueia se houver teto.
+		if _ceiling_blocks_standing():
+			target = 1.0
+	_crouch_blend = move_toward(_crouch_blend, target, config.crouch_transition_speed * delta)
+
+	var h := lerpf(config.stand_height, config.crouch_height, _crouch_blend)
+	if not is_equal_approx(_shape.height, h):
+		_shape.height = h
+		_collision.position.y = h * 0.5
+	var cam_y := lerpf(config.camera_height_stand, config.camera_height_crouch, _crouch_blend)
+	_spring_arm.position.y = lerpf(_spring_arm.position.y, cam_y, clampf(14.0 * delta, 0.0, 1.0))
+
+
+func _update_vertical(delta: float) -> void:
+	var on_floor := is_on_floor()
+	if on_floor:
+		_coyote = config.coyote_time
+		if velocity.y < 0.0:
+			velocity.y = 0.0
+	else:
+		_coyote = maxf(0.0, _coyote - delta)
+		velocity.y -= config.gravity * delta
+
+	_jump_buffer = maxf(0.0, _jump_buffer - delta)
+	if _jump_buffer > 0.0 and _coyote > 0.0 and _land_recovery <= 0.0:
+		_do_jump()
+
+
+func _do_jump() -> void:
+	var jump_velocity := sqrt(2.0 * config.gravity * config.jump_height)
+	velocity.y = jump_velocity
+	_jump_buffer = 0.0
+	_coyote = 0.0
+	_stamina.consume(config.stamina_cost_jump)
+	_conditioning.add_activity(0.15, 0.6)
+	_state.change(MovementStateMachine.State.JUMP)
+
+
+func _update_horizontal(delta: float) -> void:
+	var input_dir := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var direction := Vector3(input_dir.x, 0.0, input_dir.y).rotated(Vector3.UP, _spring_arm.rotation.y)
+	if direction.length_squared() > 1.0:
+		direction = direction.normalized()
+
+	var target_speed := _select_speed()
+	var has_input := direction.length_squared() > 0.0001
+	var target_velocity := direction * target_speed
+
+	var horizontal := Vector3(velocity.x, 0.0, velocity.z)
+	var accel := config.acceleration if has_input else config.deceleration
+	if not is_on_floor():
+		accel *= config.air_control
+	if _land_recovery > 0.0:
+		accel *= 0.5
+		_land_recovery = maxf(0.0, _land_recovery - delta)
+
+	horizontal = horizontal.move_toward(target_velocity, accel * delta)
+	velocity.x = horizontal.x
+	velocity.z = horizontal.z
+	_intended_horizontal = horizontal
+
+	var before := global_position
+	move_and_slide()
+	var actual := Vector2(global_position.x - before.x, global_position.z - before.z)
+	_current_speed = horizontal.length()
+	_step_distance = actual.length()
+
+	# Rotação gradual do visual para a direção do deslocamento.
+	if has_input and _current_speed > 0.05:
+		var target_yaw := atan2(-direction.x, -direction.z)
+		_visual.rotation.y = lerp_angle(_visual.rotation.y, target_yaw, clampf(config.turn_speed * delta, 0.0, 1.0))
+
+	speed_changed.emit(_current_speed)
+
+
+## Escolhe a velocidade-alvo conforme postura, furtividade e corrida.
+func _select_speed() -> float:
+	var c := config
+	var crouched := _crouch_blend > 0.5
+
+	# Corrida (Shift) só em pé e fora do modo furtivo.
+	if _pressed("sprint") and not crouched and not _stealth and _can_run():
+		_noise_kind = "run"
+		_mode_name = "run"
+		return c.speed_run_normal * _conditioning.run_speed_multiplier()
+
+	if crouched:
+		# Agachado: furtivo é mais lento que o deslocamento agachado normal.
+		if _stealth:
+			_noise_kind = "stealth"
+			_mode_name = "stealth_crouch"
+			return c.speed_stealth_crouch
+		_noise_kind = "crouch"
+		_mode_name = "crouch"
+		return c.speed_crouch
+
+	if _stealth:
+		_noise_kind = "stealth"
+		_mode_name = "stealth"
+		return c.speed_stealth
+
+	_noise_kind = "walk"
+	_mode_name = "walk_normal"
+	return c.speed_walk_normal
+
+
+func _can_run() -> bool:
+	# Sem resistência nunca corre. Uma vez correndo, continua até esgotar
+	# (permite exaustão real e corrida com duração limitada, nunca infinita).
+	if _stamina.current <= 0.0 or _stamina.is_exhausted():
+		return false
+	return true
+
+
+## Sobe degraus baixos quando o movimento horizontal é bloqueado.
+func _apply_step_up(delta: float) -> void:
+	if not is_on_floor():
+		return
+	# move_and_slide zera a componente bloqueada; usamos a intenção original.
+	var horiz := _intended_horizontal
+	if horiz.length() < 0.1:
+		return
+	var desired := horiz.length() * delta
+	# Só age quando o movimento real foi bloqueado.
+	if _step_distance > desired * 0.5 + 0.002:
+		return
+
+	var dir := horiz.normalized()
+	var radius: float = _shape.radius if _shape != null else 0.35
+	var space := get_world_3d().direct_space_state
+	# Sonda a superfície logo à frente da cápsula (onde o pé pisaria).
+	var probe := global_position + dir * (radius + 0.12)
+	var from := probe + Vector3.UP * (config.step_height + 0.1)
+	var to := probe + Vector3.DOWN * 0.25
+	var params := PhysicsRayQueryParameters3D.create(from, to)
+	params.collision_mask = 1
+	params.exclude = [get_rid()]
+	var hit := space.intersect_ray(params)
+	if hit.is_empty():
+		return
+	if hit.normal.y < config.min_surface_normal_y:
+		return
+	var step_delta: float = hit.position.y - global_position.y
+	if step_delta <= 0.02 or step_delta > config.step_height + 0.02:
+		return
+	# Confirma que a cápsula elevada não colide ao avançar.
+	var t_up := global_transform.translated(Vector3.UP * (step_delta + 0.02))
+	if test_move(t_up, dir * (desired + 0.02)):
+		return
+	var target: Vector3 = hit.position + Vector3.UP * 0.02
+	global_position = target
+	velocity.y = 0.0
+
+
+func _update_landing() -> void:
+	var on_floor := is_on_floor()
+	if on_floor and not _was_on_floor:
+		var impact := -_prev_vertical
+		var hard := impact >= config.hard_landing_speed
+		landed.emit(impact, hard)
+		if hard:
+			_land_recovery = config.landing_recovery_time
+			_noise.emit_burst(config.noise_hard_landing, global_position, "land")
+			_state.change(MovementStateMachine.State.LAND)
+	_was_on_floor = on_floor
+	_prev_vertical = velocity.y
+
+
+func _update_stamina_and_conditioning(delta: float) -> void:
+	var moving := _current_speed > 0.1
+	var running := _noise_kind == "run" and moving
+	var climbing := _traversal.active
+	_was_running = running
+
+	if climbing:
+		_stamina.notify_activity()
+	elif running:
+		var drain := config.stamina_drain_normal
+		# Custo extra em subida (normal do chão inclinada).
+		if is_on_floor() and get_floor_normal().y < 0.98:
+			drain += config.stamina_drain_uphill
+		_stamina.consume(drain * delta)
+		_conditioning.add_activity(delta, 1.0)
+	elif moving and is_on_floor():
+		# Caminhada longa também treina, com peso menor.
+		_conditioning.add_activity(delta, config.conditioning_walk_weight)
+		_stamina.regen(delta, true, _conditioning.regen_multiplier())
+	elif is_on_floor():
+		_stamina.regen(delta, false, _conditioning.regen_multiplier())
+	else:
+		_stamina.regen(delta, false, _conditioning.regen_multiplier())
+
+
+func _update_noise(delta: float) -> void:
+	_noise.update_steps(delta, _current_speed, _noise_kind, global_position)
+
+
+func _update_traversal_hint() -> void:
+	# Raycasts de detecção são caros: rodamos no máximo ~8x por segundo.
+	_hint_timer -= get_physics_process_delta_time()
+	if _hint_timer > 0.0:
+		return
+	_hint_timer = 0.12
+	if not enable_debug:
+		return
+	var kind := ""
+	if is_on_floor() and not _traversal.active:
+		var info := _detector.detect(_facing_forward())
+		if info.get("can_traverse", false):
+			kind = str(info.get("kind", ""))
+	if kind != _traversal_hint_kind:
+		_traversal_hint_kind = kind
+		traversal_available.emit(kind != "", kind)
+
+
+func _try_traversal() -> void:
+	if _traversal.active or not is_on_floor():
+		return
+	var info := _detector.detect(_facing_forward())
+	if not info.get("can_traverse", false):
+		_state.change(MovementStateMachine.State.BLOCKED)
+		traversal_blocked.emit(str(info.get("reason", "invalido")))
+		return
+	var kind := str(info.get("kind", "low"))
+	var cost := config.traversal_cost(kind, _conditioning.climb_cost_discount())
+	if not _stamina.can_afford(cost):
+		_state.change(MovementStateMachine.State.BLOCKED)
+		traversal_blocked.emit("resistencia_insuficiente")
+		return
+	if _traversal.start(info):
+		_stamina.consume(cost)
+		_conditioning.add_activity(0.4 if kind == "high" else 0.2, 0.8)
+		_state.change(MovementStateMachine.State.CLIMB if kind == "high" else MovementStateMachine.State.VAULT)
+		traversal_started.emit(kind)
+
+
+func _update_state() -> void:
+	if _traversal.active:
+		return
+	var new_state := MovementStateMachine.State.IDLE
+	if not is_on_floor():
+		new_state = MovementStateMachine.State.FALL if velocity.y < 0.0 else MovementStateMachine.State.JUMP
+	elif _state.current == MovementStateMachine.State.LAND and _land_recovery > 0.0:
+		new_state = MovementStateMachine.State.LAND
+	elif _crouch_blend > 0.5:
+		new_state = MovementStateMachine.State.CROUCH_WALK if _current_speed > 0.1 else MovementStateMachine.State.CROUCH
+	elif _current_speed > 0.1:
+		new_state = MovementStateMachine.State.RUN if _noise_kind == "run" else MovementStateMachine.State.WALK
+	else:
+		new_state = MovementStateMachine.State.IDLE
+	_state.change(new_state)
+
+
+func _update_animation(delta: float) -> void:
+	var traversal_kind := _traversal.kind if _traversal.active else ""
+	var move_dir := Vector3(velocity.x, 0.0, velocity.z)
+	_anim.update_animation(
+		delta,
+		_current_speed,
+		_state.current_name(),
+		_crouch_blend,
+		is_on_floor(),
+		velocity.y,
+		_exhausted,
+		traversal_kind,
+		_traversal.progress,
+		move_dir
+	)
+
+
+# ------------------------------------------------------------ Helpers ------
+
+func _ceiling_blocks_standing() -> bool:
+	var space := get_world_3d().direct_space_state
+	var from := global_position + Vector3.UP * config.crouch_height
+	var to := global_position + Vector3.UP * (config.stand_height + 0.05)
+	var params := PhysicsRayQueryParameters3D.create(from, to)
+	params.collision_mask = 1
+	params.exclude = [get_rid()]
+	return not space.intersect_ray(params).is_empty()
+
+
+## Direção horizontal para onde o personagem olha (visual).
+func _facing_forward() -> Vector3:
+	var fwd := -_visual.global_transform.basis.z
+	fwd.y = 0.0
+	if fwd.length_squared() < 0.0001:
+		return Vector3(0, 0, -1)
+	return fwd.normalized()
+
+
+func _pressed(action: String) -> bool:
+	return InputMap.has_action(action) and Input.is_action_pressed(action)
+
+
+func _capture_mouse(enabled: bool) -> void:
+	_mouse_captured = enabled
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if enabled else Input.MOUSE_MODE_VISIBLE
+
+
+func _on_stamina_changed(current: float, maximum: float) -> void:
+	stamina_changed.emit(current, maximum)
+
+
+func _on_exhausted() -> void:
+	_exhausted = true
+	exhaustion_changed.emit(true)
+
+
+func _on_recovered() -> void:
+	_exhausted = false
+	exhaustion_changed.emit(false)
+
+
+func _on_conditioning_changed(value: float) -> void:
+	_stamina.set_max(config.base_stamina + _conditioning.stamina_max_bonus())
+	conditioning_changed.emit(value)
+
+
+func _on_traversal_finished(kind: String) -> void:
+	velocity = Vector3.ZERO
+	_land_recovery = 0.05
+	_state.change(MovementStateMachine.State.IDLE)
+	traversal_finished.emit(kind)
+
+
+func _on_traversal_cancelled(kind: String, reason: String) -> void:
+	traversal_blocked.emit(reason)
+	traversal_finished.emit(kind)
+
+
+# ------------------------------------------------------------- API ---------
+
+## Informações para a HUD de depuração.
+func get_debug_info() -> Dictionary:
+	return {
+		"speed": _current_speed,
+		"mode": _mode_name,
+		"state": _state.current_name(),
+		"stamina": _stamina.current,
+		"stamina_max": _stamina.max_stamina,
+		"stamina_ratio": _stamina.ratio(),
+		"conditioning": _conditioning.conditioning,
+		"crouch": _crouch_blend,
+		"stealth": _stealth,
+		"running": _noise_kind == "run" and _current_speed > 0.1,
+		"run_intensity": _run_intensity,
+		"exhausted": _exhausted,
+		"on_floor": is_on_floor(),
+		"noise": _noise.level,
+		"traversal_available": _traversal_hint_kind != "",
+		"traversal_kind": _traversal_hint_kind,
+		"traversing": _traversal.active,
+	}
+
+
+## Define a intensidade de corrida (0=leve, 1=normal, 2=intensa). Útil em testes.
+func set_run_intensity(level: int) -> void:
+	_run_intensity = clampi(level, 0, 2)
+
+
+## Estado atual legível.
+func current_state_name() -> String:
+	return _state.current_name()
+
+
+## Velocidade horizontal atual.
+func current_speed() -> float:
+	return _current_speed
+
+
+## Força o agachamento (usado em testes e futuras cutscenes).
+func force_crouch(enabled: bool) -> void:
+	_crouch_wanted = enabled
+	if enabled:
+		_crouch_blend = 1.0
+		_shape.height = config.crouch_height
+		_collision.position.y = config.crouch_height * 0.5
+
+
+## Restaura o estado de movimentação (usado entre testes).
+func reset_movement_state() -> void:
+	velocity = Vector3.ZERO
+	_crouch_blend = 0.0
+	_crouch_wanted = false
+	_stealth = false
+	_run_intensity = 1
+	_jump_buffer = 0.0
+	_coyote = 0.0
+	_land_recovery = 0.0
+	_exhausted = false
+	_was_running = false
+	_prev_vertical = 0.0
+	_was_on_floor = true
+	_current_speed = 0.0
+	_intended_horizontal = Vector3.ZERO
+	_traversal_hint_kind = ""
+	_traversal.cancel()
+	_shape.height = config.stand_height
+	_collision.position.y = config.stand_height * 0.5
+	_spring_arm.position.y = config.camera_height_stand
+	_state.change(MovementStateMachine.State.IDLE)
+
+
+## True se houver um teto impedindo ficar em pé na posição atual.
+func is_standing_blocked() -> bool:
+	return _ceiling_blocks_standing()
+
+
+## Altura atual da cápsula de colisão (m).
+func capsule_height() -> float:
+	return _shape.height if _shape != null else 0.0
+
+
+## Pede um pulo (equivale a apertar o botão; ignora se no ar).
+func request_jump() -> void:
+	_jump_buffer = config.jump_buffer_time
+
+
+## Pede uma transposição (equivale a apertar E).
+func request_traversal() -> void:
+	_try_traversal()
+
+
+## True se uma transposição está em andamento.
+func is_traversing() -> bool:
+	return _traversal.active
+
+
+## Olha numa direção horizontal (usado em testes/teleporte de debug).
+func face_direction(dir: Vector3) -> void:
+	var d := dir
+	d.y = 0.0
+	if d.length_squared() < 0.0001:
+		return
+	_visual.rotation.y = atan2(-d.x, -d.z)

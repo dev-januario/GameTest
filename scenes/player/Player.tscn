@@ -1,0 +1,63 @@
+[gd_scene load_steps=15 format=3]
+
+[ext_resource type="Script" path="res://scripts/player/player_controller.gd" id="1_player"]
+[ext_resource type="Script" path="res://scripts/player/movement_state_machine.gd" id="2_state"]
+[ext_resource type="Script" path="res://scripts/player/stamina_component.gd" id="3_stamina"]
+[ext_resource type="Script" path="res://scripts/player/conditioning_component.gd" id="4_conditioning"]
+[ext_resource type="Script" path="res://scripts/player/obstacle_detector.gd" id="5_detector"]
+[ext_resource type="Script" path="res://scripts/player/traversal_controller.gd" id="6_traversal"]
+[ext_resource type="Script" path="res://scripts/player/movement_noise.gd" id="7_noise"]
+[ext_resource type="Script" path="res://scripts/player/player_animation_controller.gd" id="8_anim"]
+[ext_resource type="Script" path="res://scripts/player/humanoid_rig.gd" id="9_rig"]
+[ext_resource type="Resource" path="res://resources/movement_config.tres" id="10_config"]
+
+[sub_resource type="CapsuleShape3D" id="Shape_body"]
+radius = 0.30
+height = 1.8
+
+[node name="Player" type="CharacterBody3D" groups=["player"]]
+collision_layer = 2
+collision_mask = 1
+script = ExtResource("1_player")
+config = ExtResource("10_config")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("Shape_body")
+
+[node name="Visual" type="Node3D" parent="."]
+
+[node name="Rig" type="Node3D" parent="Visual"]
+script = ExtResource("9_rig")
+
+[node name="SpringArm" type="SpringArm3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.62, 0)
+spring_length = 3.2
+margin = 0.25
+
+[node name="Camera3D" type="Camera3D" parent="SpringArm"]
+fov = 70.0
+near = 0.05
+far = 300.0
+current = true
+
+[node name="MovementStateMachine" type="Node" parent="."]
+script = ExtResource("2_state")
+
+[node name="StaminaComponent" type="Node" parent="."]
+script = ExtResource("3_stamina")
+
+[node name="ConditioningComponent" type="Node" parent="."]
+script = ExtResource("4_conditioning")
+
+[node name="ObstacleDetector" type="Node" parent="."]
+script = ExtResource("5_detector")
+
+[node name="TraversalController" type="Node" parent="."]
+script = ExtResource("6_traversal")
+
+[node name="MovementNoise" type="Node" parent="."]
+script = ExtResource("7_noise")
+
+[node name="AnimationController" type="Node" parent="."]
+script = ExtResource("8_anim")

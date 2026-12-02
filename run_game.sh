@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Roda o jogo MyGameMyLife (Godot 4.x, renderer Compatibility).
+#
+# Uso:
+#   ./run_game.sh          -> abre o jogo
+#   ./run_game.sh -e       -> abre o editor Godot
+#   ./run_game.sh --shot   -> gera um screenshot em /tmp/mygame_shot.png
+
+set -euo pipefail
+cd "$(dirname "$0")"
+
+# Localiza o Godot: variável GODOT, PATH, ou o binário baixado nesta máquina.
+find_godot() {
+	if [[ -n "${GODOT:-}" ]]; then echo "$GODOT"; return; fi
+	if command -v godot >/dev/null 2>&1; then command -v godot; return; fi
+	if command -v godot4 >/dev/null 2>&1; then command -v godot4; return; fi
+	local local_bin="$HOME/.local/share/godot-bin/Godot_v4.7.2-stable_linux.x86_64"
+	if [[ -x "$local_bin" ]]; then echo "$local_bin"; return; fi
+	echo "ERRO: Godot 4.x não encontrado. Defina GODOT=/caminho/do/godot" >&2
+	exit 1
+}
+
+GODOT_BIN="$(find_godot)"
+echo "Godot: $GODOT_BIN"
+
+case "${1:-}" in
+	-e|--editor)
+		exec "$GODOT_BIN" --path . -e
+		;;
+	--shot)
+		OUT="${2:-/tmp/mygame_shot.png}"
+		exec "$GODOT_BIN" --path . --script tools/capture_screenshot.gd -- --out="$OUT"
+		;;
+	*)
+		exec "$GODOT_BIN" --path .
+		;;
+esac

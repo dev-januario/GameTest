@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Roda toda a validação automatizada do projeto (headless, sem abrir janela).
+#
+# Uso:
+#   ./run_tests.sh
+#
+# Executa dois conjuntos:
+#   1. tools/validate_project.gd  — fundação (cena, física, colisão, HUD)
+#   2. tools/validate_movement.gd — módulo de movimentação (20 testes)
+#
+# Código de saída: 0 = tudo passou, 1 = alguma falha.
+set -uo pipefail
+cd "$(dirname "$0")"
+
+find_godot() {
+	if [[ -n "${GODOT:-}" ]]; then echo "$GODOT"; return; fi
+	if command -v godot >/dev/null 2>&1; then command -v godot; return; fi
+	if command -v godot4 >/dev/null 2>&1; then command -v godot4; return; fi
+	local local_bin="$HOME/.local/share/godot-bin/Godot_v4.7.2-stable_linux.x86_64"
+	if [[ -x "$local_bin" ]]; then echo "$local_bin"; return; fi
+	echo "ERRO: Godot 4.x não encontrado. Defina GODOT=/caminho/do/godot" >&2
+	exit 1
+}
+
+GODOT_BIN="$(find_godot)"
+FILTER='Unicode parsing|F-8 leading|continuation byte'
+
+run_suite() {
+	local script="$1"
+	local label="$2"
+	local log
+	log="$(mktemp)"
+	echo ""
+	echo "### $label ($script)"
+	"$GODOT_BIN" --headless --path . --script "$script" >"$log" 2>&1
+	local status=$?
+	grep -vE "$FILTER" "$log" | grep -vE "^\s*$"
+	rm -f "$log"
+	return $status
+}
+
+STATUS=0
+run_suite tools/validate_project.gd "Validação da fundação" || STATUS=1
+run_suite tools/validate_movement.gd "Validação da movimentação" || STATUS=1
+
+echo ""
+if [[ $STATUS -eq 0 ]]; then
+	echo ">>> SUCESSO: todos os testes passaram."
+else
+	echo ">>> FALHA: veja os itens [FAIL] acima."
+fi
+exit $STATUS

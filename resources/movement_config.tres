@@ -1,0 +1,63 @@
+[gd_resource type="Resource" script_class="MovementConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/player/movement_config.gd" id="1_config"]
+
+[resource]
+script = ExtResource("1_config")
+speed_walk_slow = 1.5
+speed_walk_normal = 2.5
+speed_walk_fast = 3.2
+speed_stealth = 1.0
+speed_crouch = 1.8
+speed_crouch_fast = 2.2
+speed_stealth_crouch = 0.7
+speed_run_light = 4.2
+speed_run_normal = 5.5
+speed_run_intense = 6.5
+acceleration = 16.0
+deceleration = 22.0
+air_control = 0.35
+turn_speed = 12.0
+jump_height = 1.05
+coyote_time = 0.1
+jump_buffer_time = 0.12
+hard_landing_speed = 6.0
+landing_recovery_time = 0.22
+stand_height = 1.8
+crouch_height = 1.15
+crouch_transition_speed = 9.0
+camera_height_stand = 1.62
+camera_height_crouch = 0.98
+gravity = 9.8
+step_height = 0.32
+floor_max_angle_deg = 46.0
+base_stamina = 100.0
+stamina_drain_light = 2.4
+stamina_drain_normal = 3.3
+stamina_drain_intense = 4.6
+stamina_drain_uphill = 1.5
+stamina_cost_jump = 5.0
+min_stamina_ratio_run_normal = 0.05
+min_stamina_ratio_run_intense = 0.25
+probe_distance = 0.95
+obstacle_low_max = 0.65
+obstacle_medium_max = 1.2
+obstacle_high_max = 1.8
+obstacle_min_height = 0.12
+min_surface_normal_y = 0.7
+stamina_cost_vault_low = 4.0
+stamina_cost_vault_medium = 8.0
+stamina_cost_climb_high = 14.0
+noise_stealth = 10
+noise_walk = 25
+noise_fast = 40
+noise_crouch = 15
+noise_run = 80
+noise_hard_landing = 90
+stride_length = 0.85
+conditioning_gain_rate = 1.1
+conditioning_walk_weight = 0.35
+conditioning_stamina_bonus = 50.0
+conditioning_regen_bonus = 0.5
+conditioning_run_speed_bonus = 0.12
+conditioning_climb_discount = 0.3
