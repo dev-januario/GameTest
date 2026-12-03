@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="TimeConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/city/time_config.gd" id="1_time"]
+
+[resource]
+script = ExtResource("1_time")
+real_seconds_per_game_minute = 2.0
+day_hours = 24.0
+start_hour = 9.0
+auto_advance = true
+max_frame_step_seconds = 1.0

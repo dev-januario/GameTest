@@ -1,7 +1,8 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=7 format=3]
 
 [ext_resource type="Script" path="res://scripts/city/city_world.gd" id="1_city"]
 [ext_resource type="Resource" path="res://resources/city/city_config.tres" id="2_config"]
+[ext_resource type="Resource" path="res://resources/time_config.tres" id="3_time"]
 
 [sub_resource type="ProceduralSkyMaterial" id="SkyMat_main"]
 sky_top_color = Color(0.24, 0.42, 0.68, 1)
@@ -43,3 +44,4 @@ directional_shadow_mode = 1
 [node name="CityWorld" type="Node3D" parent="." groups=["city_world"]]
 script = ExtResource("1_city")
 config = ExtResource("2_config")
+time_config = ExtResource("3_time")

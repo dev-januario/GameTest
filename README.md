@@ -38,6 +38,7 @@ godot --headless --path . --script tools/validate_project.gd       # fundação
 godot --headless --path . --script tools/validate_movement.gd      # movimentação
 godot --headless --path . --script tools/validate_city.gd          # dados da cidade
 godot --headless --path . --script tools/validate_city_runtime.gd  # streaming/minimapa/GPS
+godot --headless --path . --script tools/validate_time.gd          # escala de tempo
 godot --path .                                                     # roda o jogo
 ```
 
@@ -173,6 +174,7 @@ MyGameMyLife/
 ├── project.godot
 ├── resources/
 │   ├── movement_config.tres
+│   ├── time_config.tres                        # escala de tempo (2 s reais = 1 min)
 │   └── city/
 │       ├── city_config.gd / city_config.tres   # parâmetros da cidade
 │       ├── district_profile.gd                 # perfis das 9 regiões
@@ -232,6 +234,38 @@ MyGameMyLife/
 
 ---
 
+## Ciclo dia/noite e escala de tempo
+
+O tempo do jogo é regido por **um único relógio** (`scripts/city/day_night_cycle.gd`)
+e por **uma única configuração** (`resources/time_config.tres`, classe
+`TimeConfig`). Nenhum outro módulo guarda relógio próprio — todos leem a mesma
+fonte.
+
+| Tempo real | Tempo de jogo |
+|---|---|
+| 2 s | 1 minuto |
+| 12 s | 6 minutos |
+| 2 min | 1 hora |
+| 48 min | 24 h (dia completo) |
+
+- A velocidade vem de `TimeConfig.real_seconds_per_game_minute` (2 s por
+  minuto). Mudar esse número (ou a duração do dia) altera tudo de uma vez.
+- O avanço usa o `delta` real de `_process`: **independe de FPS** e não usa
+  `Engine.time_scale`. Um limite por frame (`max_frame_step_seconds`) evita
+  saltos de horário após travadas ou ao recuperar o foco da janela.
+- **Pausa**: o nó herda o modo de processo padrão; quando a árvore está
+  pausada o relógio congela. A tecla `N` liga/desliga o avanço automático.
+- O ciclo controla posição e cor do sol, energia/intensidade das sombras,
+  céu (topo/horizonte, com alaranjado no crepúsculo), ambiente, nevoeiro e a
+  emissão das janelas (iluminação artificial à noite). As transições são
+  suavizadas por `smoothstep` — sem saltos.
+- **HUD**: relógio no topo (`HH:MM · Fase`) e linha "Horário" no painel de
+  debug (F1).
+- **Persistência**: `DayNightCycle.to_dict()` / `from_dict()` já serializam
+  hora e dia de jogo para um futuro sistema de save.
+
+---
+
 ## Validação
 
 ```bash
@@ -246,6 +280,7 @@ Quatro suítes, todas executadas de fato (headless, física real):
 | `validate_movement.gd` — movimentação (sem regressão) | 67 | **PASSOU** |
 | `validate_city.gd` — dados: vias, densidade, água, POIs, rotas | 82 | **PASSOU** |
 | `validate_city_runtime.gd` — streaming, minimapa, GPS | 34 | **PASSOU** |
+| `validate_time.gd` — escala de tempo e ciclo dia/noite | 22 | **PASSOU** |
 
 Saída esperada: `RESULTADO: TODOS OS TESTES PASSARAM` nas quatro.
 
@@ -498,8 +533,9 @@ limiares que eram absolutos de metrópole passaram a ser derivados da
 - **Occlusion culling**: o `OccluderInstance3D` estático é criado, mas o
   Compatibility não exibe o buffer de oclusão; o ganho real vem de streaming
   + HLOD. Em cenas abertas o ganho de oclusão é pequeno por natureza.
-- **Ciclo dia/noite e iluminação noturna** completa: hoje há emissão nas
-  janelas, sem alternância de horário.
+- **Save/carregamento** completo do jogo: o relógio já expõe
+  `DayNightCycle.to_dict()` / `from_dict()` para ser persistido quando o
+  sistema de save existir.
 - **Rampas do viaduto**: a colisão é aproximada por degraus (funcional, não
   geometricamente exata).
 - **Rio e mar**: sem natação. Hoje a água é rasa e transitável a pé; quem

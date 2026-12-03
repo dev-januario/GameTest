@@ -118,6 +118,24 @@ grow_vertical = 0
 mouse_filter = 2
 script = ExtResource("2_minimap")
 
+[node name="Clock" type="Label" parent="Root"]
+layout_mode = 0
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -160.0
+offset_top = 16.0
+offset_right = 160.0
+offset_bottom = 52.0
+grow_horizontal = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.96, 0.93, 0.85, 1)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.75)
+theme_override_constants/shadow_offset_x = 1
+theme_override_constants/shadow_offset_y = 1
+theme_override_font_sizes/font_size = 22
+text = ""
+horizontal_alignment = 2
+
 [node name="GpsInfo" type="Label" parent="Root"]
 layout_mode = 0
 anchor_top = 1.0

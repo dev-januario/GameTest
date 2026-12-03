@@ -426,13 +426,18 @@ func _test_day_night() -> void:
 	_check(dn.phase_name() == "Noite", "9d. Fase noturna identificada (%s)" % dn.phase_name())
 	dn.set_hour(12.0)
 	_check(dn.phase_name() == "Dia", "9e. Fase diurna identificada (%s)" % dn.phase_name())
-	# A hora avança com o tempo.
+	# A hora avança com o tempo, na escala central (2 s reais = 1 min).
 	dn.auto_advance = true
 	var h0 := dn.current_hour()
 	for i in 30:
 		await process_frame
 	_check(dn.current_hour() != h0, "9f. Hora avança automaticamente")
 	dn.auto_advance = false
+	# 120 s reais => 1 h de jogo (escala central).
+	var h_before := dn.current_hour()
+	dn.advance_real_seconds(120.0)
+	_check(absf(fposmod(dn.current_hour() - h_before, 24.0) - 1.0) < 0.001,
+		"9g. Escala de tempo: 2 min reais = 1 h de jogo")
 
 
 # ---------------------------------------------------- Zoom do minimapa ----

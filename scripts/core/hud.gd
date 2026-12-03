@@ -15,6 +15,7 @@ const GameInfo := preload("res://scripts/core/game_info.gd")
 @onready var _debug_info: Label = $Root/Debug/VBox/Info
 @onready var _minimap: Minimap = $Root/Minimap
 @onready var _gps_label: Label = $Root/GpsInfo
+@onready var _clock_label: Label = $Root/Clock
 
 var _player: Node = null
 var _world: CityWorld = null
@@ -58,6 +59,7 @@ func _attach_world() -> void:
 
 
 func _process(delta: float) -> void:
+	_update_clock()
 	if _player == null or not is_instance_valid(_player):
 		_player = get_tree().get_first_node_in_group("player")
 		if _player == null:
@@ -89,6 +91,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _world != null and _world.day_night != null:
 			_world.day_night.auto_advance = not _world.day_night.auto_advance
 		get_viewport().set_input_as_handled()
+
+
+## Relógio no topo: mesma fonte de tempo do resto do jogo (DayNightCycle).
+func _update_clock() -> void:
+	if _clock_label == null:
+		return
+	if _world != null and _world.day_night != null:
+		_clock_label.text = _world.time_of_day_label()
 
 
 ## G cicla entre os POIs mais próximos e define o destino do GPS.

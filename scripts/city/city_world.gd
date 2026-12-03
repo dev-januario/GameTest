@@ -11,6 +11,9 @@ signal city_ready(data: CityMapData)
 signal generation_progress(value: float, status: String)
 
 @export var config: CityConfig
+## Escala de tempo central (2 s reais = 1 min de jogo). Se vazio, usa o
+## recurso padrão ou `TimeConfig.default()`.
+@export var time_config: TimeConfig
 @export var generate_on_ready: bool = true
 
 var data: CityMapData
@@ -269,6 +272,10 @@ func _build_ambient_life() -> void:
 
 	day_night = DayNightCycle.new()
 	day_night.name = "DayNight"
+	if time_config == null:
+		time_config = load("res://resources/time_config.tres") as TimeConfig
+	if time_config != null:
+		day_night.config = time_config
 	add_child(day_night)
 	# O Sol e o WorldEnvironment são IRMÃOS do CityWorld: resolvemos pelo pai
 	# e injetamos as referências (mais robusto que NodePath relativo).
@@ -335,5 +342,4 @@ func pedestrian_count() -> int:
 func time_of_day_label() -> String:
 	if day_night == null:
 		return ""
-	return "%02d:%02d · %s" % [int(day_night.current_hour()),
-		int(fmod(day_night.current_hour() * 60.0, 60.0)), day_night.phase_name()]
+	return "%s · %s" % [day_night.clock_text(), day_night.phase_name()]
