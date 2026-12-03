@@ -41,6 +41,7 @@ func _initialize() -> void:
 	await _test_streaming_load()
 	await _test_streaming_teleport()
 	await _test_chunk_collision()
+	await _test_sidewalk_step_up()
 	await _test_minimap()
 	await _test_water()
 	await _test_out_of_bounds()
@@ -129,6 +130,70 @@ func _test_chunk_collision() -> void:
 	_check(_player.is_on_floor(), "3. Jogador fica apoiado no chão do chunk")
 	_check(_player.global_position.y > -2.0,
 		"3b. Jogador não cai no vazio (y=%.2f)" % _player.global_position.y)
+
+
+## Subida automática de calçada na CIDADE gerada (não só na arena de testes):
+## posiciona o jogador no asfalto junto a uma calçada real (CURB_HEIGHT) e
+## caminha até ela sem pulo. Deve terminar sobre a calçada.
+func _test_sidewalk_step_up() -> void:
+	if not (_player is PlayerController):
+		_check(false, "3c. Player é PlayerController")
+		return
+	var pc := _player as PlayerController
+	var data := _city.data
+	var curb_h := CityTypes.CURB_HEIGHT
+	var tested := false
+	var ok := false
+	# Procura uma via reta e usa o offset da calçada (mesma fórmula do chunk).
+	for road in data.roads:
+		if bool(road.get("elevated", false)) or bool(road.get("bridge", false)):
+			continue
+		var a: Vector2 = road["a"]
+		var b: Vector2 = road["b"]
+		var vertical := absf(b.x - a.x) < 0.01
+		var half_w := float(road["width"]) * 0.5
+		var sw := CityTypes.SIDEWALK_WIDTH
+		var mid: Vector2 = (a + b) * 0.5
+		if data.is_water(mid):
+			continue
+		# Ponto no asfalto, encostado na guia, e direção para dentro da calçada.
+		var asphalt: Vector2
+		var face_dir: Vector3
+		if vertical:
+			asphalt = Vector2(a.x + half_w + 0.4, mid.y)
+			face_dir = Vector3(1, 0, 0)
+		else:
+			asphalt = Vector2(mid.x, a.y + half_w + 0.4)
+			face_dir = Vector3(0, 0, 1)
+		# Garante que o ponto está em terra firme e perto de chunk carregado.
+		if data.is_water(asphalt):
+			continue
+		_player.global_position = Vector3(asphalt.x, 0.05, asphalt.y)
+		var arm := pc.get_node_or_null("SpringArm") as SpringArm3D
+		if arm != null:
+			arm.rotation.y = atan2(-face_dir.x, -face_dir.z)
+		pc.face_direction(face_dir)
+		for i in 40:
+			await physics_frame
+		var start_y := _player.global_position.y
+		Input.action_press("move_forward")
+		var max_y := start_y
+		for i in 90:
+			await physics_frame
+			max_y = maxf(max_y, _player.global_position.y)
+			if _player.global_position.y >= curb_h - 0.03:
+				break
+		Input.action_release("move_forward")
+		for i in 10:
+			await physics_frame
+		tested = true
+		ok = _player.global_position.y >= curb_h - 0.05
+		if not ok:
+			print("     (debug: início y=%.2f, pico=%.2f, fim y=%.2f, alvo=%.2f)"
+				% [start_y, max_y, _player.global_position.y, curb_h])
+		break
+	_check(tested, "3c. Encontrou uma calçada real na cidade para testar")
+	_check(ok, "3d. Subiu a calçada real da cidade sem pular (CURB_HEIGHT=%.2f)" % curb_h)
 
 
 # --------------------------------------------------------- Minimapa ------

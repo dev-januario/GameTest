@@ -28,6 +28,7 @@ const ANIM_VAULT_MEDIUM := "vault_medium_one_arm"
 const ANIM_CLIMB_HIGH := "climb_high_two_hands"
 const ANIM_HANG := "hang"
 const ANIM_EXHAUSTED := "exhausted"
+const ANIM_STEP_UP := "step_up"
 
 @export var animation_player_path: NodePath
 @export var animation_tree_path: NodePath
@@ -55,6 +56,10 @@ var _bob: float = 0.0
 var _cur: Dictionary = {}
 var _tgt: Dictionary = {}
 
+## True quando a perna ESQUERDA está à frente no ciclo de caminhada/corrida.
+## Usado pelo StepClimber como semente da alternância de pernas.
+var _left_leg_forward: bool = true
+
 
 func _ready() -> void:
 	if animation_player_path != NodePath():
@@ -76,7 +81,8 @@ func _ready() -> void:
 
 ## Parâmetros: delta, speed, state_name, crouch_ratio, on_floor,
 ## vertical_velocity, exhausted, traversal_kind, traversal_progress,
-## move_dir, traversal_phase ("approach"/"hang"/"climb"/"").
+## move_dir, traversal_phase ("approach"/"hang"/"climb"/""),
+## step_progress (0..1, 0 quando não há subida) e step_foot (0=esq, 1=dir).
 func update_animation(
 	delta: float,
 	speed: float,
@@ -88,17 +94,21 @@ func update_animation(
 	traversal_kind: String,
 	traversal_progress: float,
 	move_dir: Vector3,
-	traversal_phase: String = ""
+	traversal_phase: String = "",
+	step_progress: float = 0.0,
+	step_foot: int = 0
 ) -> void:
 	_crouch_blend = lerpf(_crouch_blend, clampf(crouch_ratio, 0.0, 1.0), clampf(12.0 * delta, 0.0, 1.0))
 	_air_blend = lerpf(_air_blend, 0.0 if on_floor else 1.0, clampf(10.0 * delta, 0.0, 1.0))
 	_exhausted_blend = lerpf(_exhausted_blend, 1.0 if exhausted else 0.0, clampf(6.0 * delta, 0.0, 1.0))
 
 	var anim := _pick_animation(speed, state_name, crouch_ratio, on_floor, vertical_velocity, exhausted, traversal_kind, traversal_phase)
+	if traversal_kind == "" and step_progress > 0.0:
+		anim = ANIM_STEP_UP
 	if _has_assets:
 		_play_asset_animation(anim)
 	else:
-		_pose(delta, speed, state_name, crouch_ratio, on_floor, vertical_velocity, traversal_kind, traversal_progress, traversal_phase)
+		_pose(delta, speed, state_name, crouch_ratio, on_floor, vertical_velocity, traversal_kind, traversal_progress, traversal_phase, step_progress, step_foot)
 
 
 func _pick_animation(speed: float, state_name: String, crouch_ratio: float, on_floor: bool, vertical_velocity: float, exhausted: bool, traversal_kind: String, traversal_phase: String) -> String:
@@ -151,7 +161,9 @@ func _pose(
 	vertical_velocity: float,
 	traversal_kind: String,
 	traversal_progress: float,
-	traversal_phase: String
+	traversal_phase: String,
+	step_progress: float = 0.0,
+	step_foot: int = 0
 ) -> void:
 	if _rig == null:
 		return
@@ -171,6 +183,9 @@ func _pose(
 	var intensity := clampf(speed / 6.0, 0.0, 1.0)
 	var stride := sin(_phase)
 	var stride_off := sin(_phase + PI)
+	# Semente da alternância de pernas: qual perna está à frente no ciclo.
+	if speed > 0.05:
+		_left_leg_forward = stride > 0.0
 
 	_tgt = {
 		"spine": Vector3.ZERO, "neck": Vector3.ZERO, "head": Vector3.ZERO,
@@ -254,6 +269,10 @@ func _pose(
 	# ---- Transposição ----
 	if traversal_kind != "":
 		_pose_traversal(traversal_kind, traversal_progress, traversal_phase)
+
+	# ---- Subida automática de degrau (calçada/escada) ----
+	if traversal_kind == "" and step_progress > 0.0:
+		_apply_step_up(step_progress, step_foot)
 
 	# ---- Cansaço ----
 	if _exhausted_blend > 0.01:
@@ -504,6 +523,62 @@ func _pose_high_vault(t: float) -> void:
 	_tgt.hip_r = Vector3(lerpf(0.12, 1.0, sweep) - 0.5 * recover, 0.0, -0.75 * sweep)
 	_tgt.knee_r = Vector3(lerpf(-0.35, -1.15, sweep) + 0.6 * recover, 0.0, 0.0)
 	_tgt.ankle_r = Vector3(0.2 * sweep, 0.0, 0.0)
+
+
+## Subida automática de degrau: a perna que lidera (step_foot) sobe e apoia no
+## degrau, o corpo transfere o peso e a perna de trás empurra. O tronco
+## inclina levemente para frente e os braços acompanham o equilíbrio.
+## `t` percorre 0..1 durante a subida.
+func _apply_step_up(t: float, step_foot: int) -> void:
+	# Fase da perna que sobe: sobe (0-0.5), apoia (0.5-0.8), recupera (0.8-1).
+	var lift := smoothstep(0.0, 0.45, t)
+	var plant := smoothstep(0.35, 0.75, t)
+	var recover := smoothstep(0.75, 1.0, t)
+	var lift_amt := (lift - recover)  # 0 → 1 → 0
+
+	# Pernas: esquerda = step_foot 0, direita = step_foot 1.
+	var lead_hip := 1.15 * lift_amt
+	var lead_knee := -1.55 * lift_amt
+	var lead_ankle := 0.45 * lift_amt
+	# Perna de apoio: empurra o corpo (estende), depois volta ao neutro.
+	var trail_hip := -0.35 * plant * (1.0 - recover)
+	var trail_knee := -0.55 * plant * (1.0 - recover)
+	var trail_ankle := 0.25 * plant * (1.0 - recover)
+
+	if step_foot == 0:
+		_tgt.hip_l = Vector3(lead_hip, 0.0, 0.05 * lift_amt)
+		_tgt.knee_l = Vector3(lead_knee, 0.0, 0.0)
+		_tgt.ankle_l = Vector3(lead_ankle, 0.0, 0.0)
+		_tgt.hip_r = Vector3(trail_hip, 0.0, -0.05 * plant)
+		_tgt.knee_r = Vector3(trail_knee, 0.0, 0.0)
+		_tgt.ankle_r = Vector3(trail_ankle, 0.0, 0.0)
+	else:
+		_tgt.hip_r = Vector3(lead_hip, 0.0, -0.05 * lift_amt)
+		_tgt.knee_r = Vector3(lead_knee, 0.0, 0.0)
+		_tgt.ankle_r = Vector3(lead_ankle, 0.0, 0.0)
+		_tgt.hip_l = Vector3(trail_hip, 0.0, 0.05 * plant)
+		_tgt.knee_l = Vector3(trail_knee, 0.0, 0.0)
+		_tgt.ankle_l = Vector3(trail_ankle, 0.0, 0.0)
+
+	# Tronco inclina à frente ao subir e volta ao neutro ao concluir.
+	_tgt.spine = Vector3(deg_to_rad(-14.0) * lift_amt, 0.0, 0.0)
+	_tgt.head = Vector3(deg_to_rad(8.0) * lift_amt, 0.0, 0.0)
+	# Braços: leve contrabalanço (o braço oposto à perna que sobe avança).
+	var arm_swing := 0.35 * lift_amt
+	if step_foot == 0:
+		_tgt.shoulder_r = Vector3(-arm_swing, 0.0, deg_to_rad(-8.0))
+		_tgt.shoulder_l = Vector3(arm_swing * 0.4, 0.0, deg_to_rad(8.0))
+	else:
+		_tgt.shoulder_l = Vector3(-arm_swing, 0.0, deg_to_rad(8.0))
+		_tgt.shoulder_r = Vector3(arm_swing * 0.4, 0.0, deg_to_rad(-8.0))
+	_tgt.elbow_l = Vector3(0.45, 0.0, 0.0)
+	_tgt.elbow_r = Vector3(0.45, 0.0, 0.0)
+	_bob = -0.02 * lift_amt
+
+
+## True quando a perna ESQUERDA está à frente no ciclo de locomoção atual.
+func left_leg_forward() -> bool:
+	return _left_leg_forward
 
 
 func reset_animation() -> void:

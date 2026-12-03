@@ -84,9 +84,39 @@ class_name MovementConfig
 ## Gravidade aplicada ao personagem (m/s²).
 @export var gravity: float = 9.8
 ## Altura máxima de degrau que o personagem sobe automaticamente (m).
+## Também define o limite acima do qual um obstáculo deixa de ser "degrau"
+## e passa a exigir parkour/transposição.
 @export var step_height: float = 0.32
 ## Inclinação máxima de piso caminhável (graus).
 @export var floor_max_angle_deg: float = 46.0
+
+@export_group("Subida Automática de Degraus")
+## Altura mínima de desnível para acionar a subida automática (m). Abaixo
+## disso o relevo é tratado como irregularidade e ignorado.
+@export var step_min_height: float = 0.06
+## Distância extra sondada à frente da cápsula para localizar o degrau (m).
+@export var step_probe_extra: float = 0.28
+## Folga horizontal além da face do degrau ao concluir a subida (m). Mantida
+## pequena para a cápsula não avançar sobre o degrau seguinte em escadas.
+@export var step_land_margin: float = 0.02
+## Duração mínima e máxima de uma subida (s). A duração real é proporcional ao
+## avanço horizontal dividido pela velocidade, para preservar o ritmo.
+@export var step_min_duration: float = 0.09
+@export var step_max_duration: float = 0.34
+## Fração da subida em que a altura é resolvida ANTES do avanço horizontal.
+## Valores altos (≈0,6) garantem que o pé "apoia" antes de o corpo avançar.
+@export var step_vertical_lead: float = 0.60
+## Intervalo mínimo entre subidas consecutivas (s). Pequeno para encadear
+## degraus de escada sem parar.
+@export var step_cooldown: float = 0.0
+## Inclinação máxima (normal.y) da face frontal para tratá-la como degrau.
+## Faces mais verticais (normal.y baixo) são degraus; rampas são descartadas.
+@export var step_face_max_normal_y: float = 0.62
+## Tempo sem subir após o qual a alternância de pernas é reiniciada pelo ciclo
+## da animação (s).
+@export var step_leg_reset_time: float = 0.9
+## Consumo extra de resistência por segundo ao subir degraus correndo.
+@export var stamina_drain_step: float = 1.0
 
 @export_group("Resistência")
 ## Resistência máxima base (antes do bônus de condicionamento).

@@ -21,6 +21,7 @@ enum State {
 	CLIMB,
 	BLOCKED,
 	SWIM,
+	STEP_UP,
 }
 
 const NAMES := {
@@ -36,6 +37,7 @@ const NAMES := {
 	State.CLIMB: "Climb",
 	State.BLOCKED: "Blocked",
 	State.SWIM: "Swim",
+	State.STEP_UP: "StepUp",
 }
 
 var current: int = State.IDLE
@@ -64,7 +66,7 @@ func name_of(state: int) -> String:
 
 ## True para estados em que o personagem está no chão e andando.
 func is_grounded_movement() -> bool:
-	return current in [State.WALK, State.RUN, State.CROUCH_WALK, State.IDLE, State.CROUCH]
+	return current in [State.WALK, State.RUN, State.CROUCH_WALK, State.IDLE, State.CROUCH, State.STEP_UP]
 
 
 ## True para estados de transposição de obstáculo.

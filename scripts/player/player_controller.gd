@@ -52,6 +52,7 @@ signal landed(impact_speed: float, hard: bool)
 @onready var _conditioning: ConditioningComponent = $ConditioningComponent
 @onready var _detector: ObstacleDetector = $ObstacleDetector
 @onready var _traversal: TraversalController = $TraversalController
+@onready var _step_climber: StepClimber = $StepClimber
 @onready var _noise: MovementNoise = $MovementNoise
 @onready var _anim: PlayerAnimationController = $AnimationController
 @onready var _camera_director: CameraDirector = $CameraDirector
@@ -107,6 +108,7 @@ func _ready() -> void:
 
 	_detector.setup(self, _collision, config)
 	_traversal.setup(self, config)
+	_step_climber.setup(self, _collision, config)
 	_noise.setup(config)
 
 	_stamina.set_max(config.base_stamina + _conditioning.stamina_max_bonus())
@@ -181,6 +183,7 @@ func _unhandled_input(event: InputEvent) -> void:
 # ------------------------------------------------------------- Física ------
 
 func _physics_process(delta: float) -> void:
+	_step_climber.update_timers(delta)
 	if _traversal.active:
 		if _traversal.is_hanging():
 			# Pendurado: "Ctrl"/"S" solta (o parkour é disparado por "Espaço").
@@ -189,6 +192,21 @@ func _physics_process(delta: float) -> void:
 				_update_animation(delta)
 				return
 		_traversal.tick(delta)
+		_update_camera_framing(delta)
+		_update_animation(delta)
+		return
+
+	# Subida automática de degrau em andamento: ela conduz o corpo. Não roda
+	# gravidade nem move_and_slide (evita atravessar a geometria e preserva a
+	# velocidade horizontal).
+	if _step_climber.is_active():
+		_step_climber.tick(delta)
+		_was_on_floor = true
+		_prev_vertical = 0.0
+		_current_speed = Vector2(velocity.x, velocity.z).length()
+		_update_stamina_and_conditioning(delta)
+		_update_noise(delta)
+		_update_state()
 		_update_camera_framing(delta)
 		_update_animation(delta)
 		return
@@ -206,7 +224,7 @@ func _physics_process(delta: float) -> void:
 		return
 	_update_vertical(delta)
 	_update_horizontal(delta)
-	_apply_step_up(delta)
+	_try_step_up()
 	_update_landing()
 	_update_stamina_and_conditioning(delta)
 	_update_noise(delta)
@@ -396,44 +414,39 @@ func _can_run() -> bool:
 	return true
 
 
-## Sobe degraus baixos quando o movimento horizontal é bloqueado.
-func _apply_step_up(delta: float) -> void:
-	if not is_on_floor():
+## Tenta subir automaticamente um degrau baixo quando o avanço é bloqueado.
+## A validação geométrica e a execução suave ficam no StepClimber; aqui só se
+## decide QUANDO consultar (barato: só quando há colisão com uma face vertical).
+func _try_step_up() -> void:
+	if not is_on_floor() or _step_climber.is_active():
 		return
-	# move_and_slide zera a componente bloqueada; usamos a intenção original.
+	if _crouch_blend > 0.5:
+		return
 	var horiz := _intended_horizontal
-	if horiz.length() < 0.1:
+	if horiz.length() < 0.15:
 		return
-	var desired := horiz.length() * delta
-	# Só age quando o movimento real foi bloqueado.
-	if _step_distance > desired * 0.5 + 0.002:
+	if not _blocked_by_step_face(horiz):
 		return
+	if _step_climber.try_start(horiz.normalized(), horiz.length(), _left_leg_forward()):
+		_state.change(MovementStateMachine.State.STEP_UP)
 
+
+## True se houve colisão com uma face quase vertical contrária ao movimento
+## (uma calçada/guia/degrau) — condição para tentar a subida automática.
+func _blocked_by_step_face(horiz: Vector3) -> bool:
 	var dir := horiz.normalized()
-	var radius: float = _shape.radius if _shape != null else 0.35
-	var space := get_world_3d().direct_space_state
-	# Sonda a superfície logo à frente da cápsula (onde o pé pisaria).
-	var probe := global_position + dir * (radius + 0.12)
-	var from := probe + Vector3.UP * (config.step_height + 0.1)
-	var to := probe + Vector3.DOWN * 0.25
-	var params := PhysicsRayQueryParameters3D.create(from, to)
-	params.collision_mask = 1
-	params.exclude = [get_rid()]
-	var hit := space.intersect_ray(params)
-	if hit.is_empty():
-		return
-	if hit.normal.y < config.min_surface_normal_y:
-		return
-	var step_delta: float = hit.position.y - global_position.y
-	if step_delta <= 0.02 or step_delta > config.step_height + 0.02:
-		return
-	# Confirma que a cápsula elevada não colide ao avançar.
-	var t_up := global_transform.translated(Vector3.UP * (step_delta + 0.02))
-	if test_move(t_up, dir * (desired + 0.02)):
-		return
-	var target: Vector3 = hit.position + Vector3.UP * 0.02
-	global_position = target
-	velocity.y = 0.0
+	for i in get_slide_collision_count():
+		var normal := get_slide_collision(i).get_normal()
+		if normal.y > config.step_face_max_normal_y:
+			continue  # chão ou rampa: o deslizamento normal resolve
+		if normal.dot(dir) < -0.15:
+			return true
+	return false
+
+
+## Perna à frente no ciclo atual da animação (semente da alternância de pernas).
+func _left_leg_forward() -> bool:
+	return _anim.left_leg_forward()
 
 
 func _update_landing() -> void:
@@ -453,11 +466,13 @@ func _update_landing() -> void:
 func _update_stamina_and_conditioning(delta: float) -> void:
 	var moving := _current_speed > 0.1
 	var running := _noise_kind == "run" and moving
-	var climbing := _traversal.active
+	var climbing := _traversal.active or _step_climber.is_active()
 	_was_running = running
 
 	if climbing:
 		_stamina.notify_activity()
+		if _step_climber.is_active() and running:
+			_stamina.consume(config.stamina_drain_step * delta)
 	elif running:
 		var drain := config.stamina_drain_normal
 		# Custo extra em subida (normal do chão inclinada).
@@ -533,6 +548,9 @@ func _try_traversal() -> void:
 func _update_state() -> void:
 	if _traversal.active:
 		return
+	if _step_climber.is_active():
+		_state.change(MovementStateMachine.State.STEP_UP)
+		return
 	var new_state := MovementStateMachine.State.IDLE
 	if _swimming:
 		new_state = MovementStateMachine.State.SWIM
@@ -589,7 +607,9 @@ func _update_animation(delta: float) -> void:
 		traversal_kind,
 		_traversal.progress,
 		move_dir,
-		_traversal.phase_name()
+		_traversal.phase_name(),
+		_step_climber.progress if _step_climber.is_active() else 0.0,
+		_step_climber.current_foot
 	)
 
 
@@ -710,6 +730,10 @@ func get_debug_info() -> Dictionary:
 		"traversal_phase": _traversal.phase_name(),
 		"swimming": _swimming,
 		"water_depth": _water_depth,
+		"stepping_up": _step_climber.is_active(),
+		"step_foot": _step_climber.current_foot,
+		"step_height_last": _step_climber.last_step_height,
+		"steps_completed": _step_climber.steps_completed,
 	}
 
 
@@ -758,6 +782,7 @@ func reset_movement_state() -> void:
 	_swimming = false
 	_water_depth = 0.0
 	_traversal.cancel()
+	_step_climber.reset()
 	_shape.height = config.stand_height
 	_collision.position.y = config.stand_height * 0.5
 	_camera_director.snap_to(CameraDirector.Activity.WALK)
@@ -812,6 +837,17 @@ func request_jump() -> void:
 ## Pede uma transposição (equivale a Espaço diante de um obstáculo).
 func request_traversal() -> void:
 	_try_traversal()
+
+
+## Consulta o detector de obstáculos na direção em que o personagem olha.
+## Útil para HUD/testes; não altera estado.
+func detect_obstacle() -> Dictionary:
+	return _detector.detect(_facing_forward())
+
+
+## Nó responsável pela subida automática de degraus (para testes/HUD).
+func step_climber() -> StepClimber:
+	return _step_climber
 
 
 ## True se uma transposição está em andamento.

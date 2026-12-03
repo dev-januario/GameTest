@@ -104,6 +104,75 @@ for integrado, ele deve chamar `set_camera_vehicle_mode(true)` ao entrar e
 
 ---
 
+## Subida automática de degraus (calçadas e escadas)
+
+O personagem sobe calçadas, guias e escadas **andando ou correndo, sem pulo**,
+de forma contínua e sem teletransporte. A implementação vive no componente
+`StepClimber` (`scripts/player/step_climber.gd`), chamado pelo
+`PlayerController` apenas quando o avanço é bloqueado por uma face vertical.
+
+### Como decide
+
+1. **Só consulta quando há bloqueio** por uma face quase vertical contrária ao
+   movimento (`_blocked_by_step_face`) — nada de raycast por frame em terreno
+   livre.
+2. **Raio horizontal** localiza a face do degrau e mede a distância até ela.
+   Faces inclinadas (rampas) são descartadas e seguem pelo deslizamento normal.
+3. **Raio descendente** encontra a superfície superior (onde o pé apoia).
+4. O desnível precisa estar em `[step_min_height, step_height]` (padrão
+   **6 cm a 32 cm**) e a superfície precisa ser caminhável.
+5. **`test_move`** confirma que a cápsula elevada avança sem colidir e um raio
+   vertical confirma espaço livre acima do destino.
+
+### Como executa (sem flutuar)
+
+A subida é interpolada em `duration` (proporcional ao avanço ÷ velocidade):
+primeiro o corpo **sobe** (`step_vertical_lead`, ~60%), depois **avança** na
+direção original. A velocidade horizontal é preservada, então o ritmo de
+caminhada/corrida continua. O avanço horizontal para logo após a face do
+degrau (não até o centro), o que permite **encadear degraus de escada** um a um
+sem pular para o topo.
+
+### Escadas: um degrau por vez
+
+Como cada subida resolve exatamente um degrau e aterrissa no patamar seguinte,
+o próximo degrau é detectado no frame seguinte. O resultado é uma progressão
+degrau a degrau (ver `26`–`28` na suíte), tanto andando quanto correndo, com
+descida natural por gravidade.
+
+### Alternância de pernas
+
+A perna que inicia a subida é a que está **à frente no ciclo da animação**
+(`PlayerAnimationController.left_leg_forward()`), evitando alternância
+aleatória; a partir daí alterna **estritamente** esquerda/direita a cada
+degrau (`29`). A animação (`_apply_step_up`) levanta a perna que lidera, apoia
+o pé, transfere o peso e inclina o tronco — sincronizada ao deslocamento real.
+
+### Limites e compatibilidade
+
+- A calçada continua sendo **obstáculo físico real**: só é transposta dentro
+  do limite de `step_height`. Acima disso (ex.: 0,50 m) o `ObstacleDetector`
+  deixa de classificar como "degrau" e o **parkour** existente assume (`32`).
+- A subida de calçada **não dispara** estados/animações de pulo, parkour ou
+  escalada (`24`).
+- Preserva caminhada, corrida, sprint, pulo, parkour, escalada de muros,
+  furtividade, stamina e detecção de chão. Correr ao subir consome um pouco
+  mais de resistência (`stamina_drain_step`).
+- Parâmetros centralizados em `MovementConfig` (grupo *Subida Automática de
+  Degraus*), nunca hardcoded.
+
+> **Limitação de animação (transparência):** o rig atual (`HumanoidRig`) é um
+> rig provisório articulado por pivôs (equivalente a `Skeleton3D`), sem malhas
+> de pele nem clipes de captura. A alternância de pernas é feita por **pose
+> procedural** das articulações reais de quadril/joelho/tornozelo (não é um
+> deslocamento falso do corpo). Para animação definitiva de "levantar a perna e
+> apoiar o pé", falta: (a) um `Skeleton3D` com skin weights no lugar dos pivôs,
+> e (b) clipes de animação de subida por perna (esquerda/direita) disparados
+> pelo sinal `StepClimber.step_started`. A API já expõe `step_started(height,
+> foot)` para essa integração futura.
+
+---
+
 ## Módulo 02 — Ambiente Urbano
 
 ### Escala e identidade
@@ -363,12 +432,18 @@ Quatro suítes, todas executadas de fato (headless, física real):
 | Suíte | Verificações | Resultado |
 |---|---|---|
 | `validate_project.gd` — fundação, cidade, streaming, HUD, colisão | 25 | **PASSOU** |
-| `validate_movement.gd` — movimentação (sem regressão) | 67 | **PASSOU** |
-| `validate_city.gd` — dados: vias, densidade, água, POIs, rotas | 82 | **PASSOU** |
-| `validate_city_runtime.gd` — streaming, minimapa, GPS | 34 | **PASSOU** |
+| `validate_movement.gd` — movimentação + subida de calçadas/escadas | 177 | **PASSOU** |
+| `validate_city.gd` — dados: vias, densidade, água, POIs, rotas | 88 | **PASSOU** |
+| `validate_city_runtime.gd` — streaming, minimapa, GPS | 74 | **PASSOU** |
 | `validate_time.gd` — escala de tempo e ciclo dia/noite | 22 | **PASSOU** |
 
 Saída esperada: `RESULTADO: TODOS OS TESTES PASSARAM` nas quatro.
+
+A suíte de movimentação cobre os critérios de aceitação da subida automática
+(itens `22`–`32`): subir/descer calçadas de alturas diferentes andando e
+correndo, subir/descer escadas (devagar e rápido), alternância esquerda/direita
+a cada degrau, escadas com mudança de direção, quinas, e a fronteira entre
+"degrau automático" (≤ 32 cm) e "parkour" (> 32 cm).
 
 Destaques verificados: mapa 10.000×8.000 m; praia 800.000 m² e mar
 7.200.000 m² (9:1); limite do mar com 40 m; rio de 110 m com pontes em todas

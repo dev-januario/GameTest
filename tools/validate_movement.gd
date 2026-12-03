@@ -67,6 +67,17 @@ func _initialize() -> void:
 	await _test_camera_profiles()
 	await _test_camera_profile_direction_independence()
 	await _test_camera_acceptance()
+	await _test_step_up_curb()
+	await _test_step_up_running()
+	await _test_step_up_no_jump_animation()
+	await _test_step_down()
+	await _test_stairs_ascend()
+	await _test_stairs_descend()
+	await _test_stairs_fast()
+	await _test_leg_alternation()
+	await _test_stairs_direction_change()
+	await _test_step_up_corner()
+	await _test_medium_ledge_requires_parkour()
 	await _test_debug_interface()
 
 	print("")
@@ -125,6 +136,13 @@ func _place(pos: Vector3, face: Vector3 = Vector3(0, 0, -1), refill: bool = true
 	_player.global_position = pos
 	_player.velocity = Vector3.ZERO
 	_player.face_direction(face)
+	# A movimentação é relativa à câmera: alinhar o SpringArm com a direção
+	# pedida para que "move_forward" aponte para onde o teste espera.
+	var arm := _player.get_node("SpringArm") as SpringArm3D
+	var d := face
+	d.y = 0.0
+	if d.length_squared() > 0.0001:
+		arm.rotation.y = atan2(-d.x, -d.z)
 	await _settle(30)
 
 
@@ -910,6 +928,260 @@ func _test_camera_acceptance() -> void:
 	Input.action_release("move_forward")
 	await _settle(60)
 	_check(run_spin_ok, "21g. Girar com a corrida ativa mantém 5% à esquerda")
+
+
+# ------------------------------------------- Subida automática (calçadas) ----
+
+## Sobe uma calçada andando (sem pulo), preservando o avanço.
+func _test_step_up_curb() -> void:
+	var arena := _arena.get_node("Arena")
+	for entry in [["curb_low_front", "curb_low", 0.15], ["curb_high_front", "curb_high", 0.28]]:
+		var front: Vector3 = arena.get_landmark(entry[0])
+		var top: Vector3 = arena.get_landmark(entry[1])
+		var target_h: float = entry[2]
+		await _place(front, Vector3(0, 0, -1))
+		var start_y := _player.global_position.y
+		Input.action_press("move_forward")
+		var stepped := false
+		var max_y := start_y
+		for i in 120:
+			await physics_frame
+			if bool(_player.get_debug_info().get("stepping_up", false)):
+				stepped = true
+			max_y = maxf(max_y, _player.global_position.y)
+			if _player.global_position.y >= top.y - 0.05 and i > 5:
+				break
+		Input.action_release("move_forward")
+		await _settle(30)
+		_check(stepped, "22. Subiu a calçada andando (%.2f m) sem pular" % target_h)
+		_check(_player.global_position.y >= top.y - 0.06,
+			"22b. Ficou SOBRE a calçada de %.2f m (y=%.2f)" % [target_h, _player.global_position.y])
+		_check(_player.is_on_floor(), "22c. Permanece apoiado após a subida")
+		# Não pode ter flutuado: o pico de altura não ultrapassa o topo + folga.
+		_check(max_y <= top.y + 0.12, "22d. Não flutua acima do degrau (pico=%.2f)" % max_y)
+
+
+## Sobe a calçada correndo.
+func _test_step_up_running() -> void:
+	var arena := _arena.get_node("Arena")
+	var front: Vector3 = arena.get_landmark("curb_high_front")
+	var top: Vector3 = arena.get_landmark("curb_high")
+	await _place(front, Vector3(0, 0, -1))
+	Input.action_press("move_forward")
+	Input.action_press("sprint")
+	var stepped := false
+	for i in 140:
+		await physics_frame
+		if bool(_player.get_debug_info().get("stepping_up", false)):
+			stepped = true
+		if _player.global_position.y >= top.y - 0.05 and i > 8:
+			break
+	Input.action_release("sprint")
+	Input.action_release("move_forward")
+	await _settle(25)
+	_check(stepped, "23. Subiu a calçada correndo (sem pulo)")
+	_check(_player.global_position.y >= top.y - 0.06, "23b. Terminou sobre a calçada correndo")
+
+
+## A subida de calçada NÃO pode disparar parkour/escalada.
+func _test_step_up_no_jump_animation() -> void:
+	var arena := _arena.get_node("Arena")
+	var front: Vector3 = arena.get_landmark("curb_high_front")
+	await _place(front, Vector3(0, 0, -1))
+	# Confirma que o detector NÃO classifica a calçada como obstáculo de parkour.
+	var info := _player.detect_obstacle()
+	_check(not bool(info.get("can_traverse", true)),
+		"24. Calçada não é obstáculo de parkour (motivo=%s)" % str(info.get("reason", "")))
+	Input.action_press("move_forward")
+	var traversed := false
+	var jumped := false
+	for i in 120:
+		await physics_frame
+		if _player.is_traversing():
+			traversed = true
+		var st := str(_player.get_debug_info().get("state", ""))
+		if st == "Jump" or st == "Vault" or st == "Climb":
+			jumped = true
+		if _player.global_position.y >= arena.get_landmark("curb_high").y - 0.05 and i > 5:
+			break
+	Input.action_release("move_forward")
+	await _settle(20)
+	_check(not traversed, "24b. Subida de calçada não inicia parkour")
+	_check(not jumped, "24c. Subida de calçada não usa estado de pulo/vault/climb")
+
+
+## Descer a calçada (caminhando para fora) — deve cair/descer naturalmente.
+func _test_step_down() -> void:
+	var arena := _arena.get_node("Arena")
+	var top: Vector3 = arena.get_landmark("curb_high")
+	# Começa EM CIMA da calçada, olhando para +Z (para fora).
+	await _place(Vector3(top.x, top.y + 0.05, top.z), Vector3(0, 0, 1))
+	Input.action_press("move_forward")
+	for i in 120:
+		await physics_frame
+		if _player.global_position.y <= 0.1 and i > 8:
+			break
+	Input.action_release("move_forward")
+	await _settle(30)
+	_check(_player.global_position.y <= 0.12,
+		"25. Desceu da calçada ao chão (y=%.2f)" % _player.global_position.y)
+	_check(_player.is_on_floor(), "25b. Aterrissou no chão após descer")
+
+
+# --------------------------------------------------------------- Escadas ----
+
+## Sobe a escada inteira (6 degraus) andando e confirma progressão degrau a degrau.
+func _test_stairs_ascend() -> void:
+	var arena := _arena.get_node("Arena")
+	var base: Vector3 = arena.get_landmark("stairs_base")
+	var top: Vector3 = arena.get_landmark("stairs_top")
+	await _place(base, Vector3(0, 0, -1))
+	Input.action_press("move_forward")
+	var max_steps := 0
+	var max_y := _player.global_position.y
+	for i in 260:
+		await physics_frame
+		var info := _player.get_debug_info()
+		max_steps = maxi(max_steps, int(info.get("steps_completed", 0)))
+		max_y = maxf(max_y, _player.global_position.y)
+		if _player.global_position.y >= top.y - 0.25 and i > 20:
+			break
+	Input.action_release("move_forward")
+	await _settle(30)
+	_check(max_steps >= 5, "26. Subiu a escada degrau por degrau (degraus=%d)" % max_steps)
+	_check(_player.global_position.y >= top.y - 0.35,
+		"26b. Alcançou o topo da escada (y=%.2f alvo~%.2f)" % [_player.global_position.y, top.y])
+	_check(_player.is_on_floor(), "26c. Termina apoiado no patamar")
+
+
+## Desce a escada a partir do patamar superior.
+func _test_stairs_descend() -> void:
+	var arena := _arena.get_node("Arena")
+	var top: Vector3 = arena.get_landmark("stairs_top")
+	await _place(Vector3(top.x, top.y + 0.05, top.z + 0.6), Vector3(0, 0, 1))
+	Input.action_press("move_forward")
+	for i in 220:
+		await physics_frame
+		if _player.global_position.y <= 0.15 and i > 10:
+			break
+	Input.action_release("move_forward")
+	await _settle(30)
+	_check(_player.global_position.y <= 0.2,
+		"27. Desceu a escada até o chão (y=%.2f)" % _player.global_position.y)
+	_check(_player.is_on_floor(), "27b. Aterrissou após descer a escada")
+
+
+## Sobe a escada correndo.
+func _test_stairs_fast() -> void:
+	var arena := _arena.get_node("Arena")
+	var base: Vector3 = arena.get_landmark("stairs_base")
+	var top: Vector3 = arena.get_landmark("stairs_top")
+	await _place(base, Vector3(0, 0, -1))
+	Input.action_press("move_forward")
+	Input.action_press("sprint")
+	var max_steps := 0
+	for i in 240:
+		await physics_frame
+		max_steps = maxi(max_steps, int(_player.get_debug_info().get("steps_completed", 0)))
+		if _player.global_position.y >= top.y - 0.25 and i > 15:
+			break
+	Input.action_release("sprint")
+	Input.action_release("move_forward")
+	await _settle(30)
+	_check(max_steps >= 5, "28. Subiu a escada correndo (degraus=%d)" % max_steps)
+	_check(_player.global_position.y >= top.y - 0.35, "28b. Alcançou o topo correndo")
+
+
+## Alternância estrita esquerda/direita a cada degrau.
+func _test_leg_alternation() -> void:
+	var arena := _arena.get_node("Arena")
+	var base: Vector3 = arena.get_landmark("stairs_base")
+	await _place(base, Vector3(0, 0, -1))
+	# Escuta as subidas via debug: registra a perna a cada degrau concluído.
+	Input.action_press("move_forward")
+	var feet: Array[int] = []
+	var last_completed := 0
+	for i in 260:
+		await physics_frame
+		var info := _player.get_debug_info()
+		var completed := int(info.get("steps_completed", 0))
+		if completed > last_completed:
+			feet.append(int(info.get("step_foot", -1)))
+			last_completed = completed
+		if completed >= 5:
+			break
+	Input.action_release("move_forward")
+	await _settle(20)
+	var alternating := feet.size() >= 4
+	for k in range(1, feet.size()):
+		if feet[k] == feet[k - 1]:
+			alternating = false
+	_check(alternating, "29. Pernas alternam a cada degrau (%s)" % str(feet))
+
+
+## Sobe a escada mudando levemente de direção (não trava nem perde o passo).
+func _test_stairs_direction_change() -> void:
+	var arena := _arena.get_node("Arena")
+	var base: Vector3 = arena.get_landmark("stairs_base")
+	await _place(base, Vector3(0, 0, -1))
+	Input.action_press("move_forward")
+	var max_steps := 0
+	for i in 260:
+		await physics_frame
+		# Alterna um leve strafe para simular correção de direção na escada.
+		if i % 40 < 20:
+			Input.action_press("move_left")
+		else:
+			Input.action_release("move_left")
+		max_steps = maxi(max_steps, int(_player.get_debug_info().get("steps_completed", 0)))
+		if max_steps >= 4:
+			break
+	Input.action_release("move_left")
+	Input.action_release("move_forward")
+	await _settle(30)
+	_check(max_steps >= 3, "30. Subiu degraus mesmo mudando de direção (degraus=%d)" % max_steps)
+
+
+## Não fica preso numa quina (aproximação diagonal a uma calçada).
+func _test_step_up_corner() -> void:
+	var arena := _arena.get_node("Arena")
+	var top: Vector3 = arena.get_landmark("curb_high")
+	# Aproxima na diagonal, na direção da quina frontal da calçada.
+	var approach := Vector3(top.x - 1.2, 0.1, top.z + 2.2)
+	await _place(approach, Vector3(0.5, 0, -1).normalized())
+	Input.action_press("move_forward")
+	var stuck := true
+	var start := _player.global_position
+	for i in 160:
+		await physics_frame
+		if _player.global_position.y >= top.y - 0.06:
+			stuck = false
+			break
+	Input.action_release("move_forward")
+	await _settle(20)
+	_check(not stuck, "31. Transpõe a quina da calçada sem ficar preso")
+
+
+## Obstáculo de 0,50 m (> step_height) NÃO deve ser subido andando.
+func _test_medium_ledge_requires_parkour() -> void:
+	var arena := _arena.get_node("Arena")
+	var front: Vector3 = arena.get_landmark("ledge_medium_front")
+	var top: Vector3 = arena.get_landmark("ledge_medium")
+	await _place(front, Vector3(0, 0, -1))
+	Input.action_press("move_forward")
+	var climbed := false
+	for i in 120:
+		await physics_frame
+		if _player.global_position.y >= top.y - 0.05:
+			climbed = true
+			break
+	Input.action_release("move_forward")
+	await _settle(20)
+	_check(not climbed, "32. Obstáculo de 0,50 m NÃO sobe andando (exige parkour)")
+	# Mas o detector deve reconhecê-lo como obstáculo transponível.
+	var info := _player.detect_obstacle()
+	_check(bool(info.get("can_traverse", false)),
+		"32b. Obstáculo de 0,50 m é reconhecido pelo parkour (kind=%s)" % str(info.get("kind", "")))
 
 
 func _test_debug_interface() -> void:

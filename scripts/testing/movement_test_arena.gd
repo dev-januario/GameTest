@@ -37,6 +37,11 @@ func build() -> void:
 	_build_ground()
 	_build_ramp(Vector3(-8, 0, 6), 30.0)
 	_build_stairs(Vector3(4, 0, 8), 6, 0.22, 0.34)
+	# Calçadas/guia de alturas diferentes (desníveis baixos, subida automática).
+	_build_curb("CurbLow", "curb_low", Vector3(-11.5, 0, 10), 0.15, 2.0, 2.0)
+	_build_curb("CurbHigh", "curb_high", Vector3(-11.5, 0, 2), 0.28, 2.0, 2.0)
+	# Obstáculo de 0,50 m: acima do step_height, exige parkour (não sobe andando).
+	_build_curb("LedgeMedium", "ledge_medium", Vector3(10, 0, 6), 0.50, 2.0, 2.0)
 	# Dimensões dimensionadas para um personagem de 1,80 m:
 	# baixo ~0,55 m · médio ~1,00 m · alto ~2,40 m (alto o bastante para
 	# pendurar na borda com os pés fora do chão).
@@ -114,23 +119,59 @@ func _build_stairs(pos: Vector3, steps: int, rise: float, run: float) -> void:
 		body.name = "Step%d" % i
 		body.collision_layer = 1
 		body.collision_mask = 0
-		body.position = Vector3(0, rise * (i + 0.5), -run * i)
+		# Cada degrau é um bloco sólido cujo TOPO está em rise*(i+1) e que
+		# ocupa apenas a sua própria profundidade (run). Assim o desnível entre
+		# degraus é exatamente `rise` (dentro do step_height), e a face frontal
+		# de cada degrau é vertical — condição da subida automática.
+		var height := rise * (i + 1)
+		body.position = Vector3(0, height * 0.5, -run * i)
 		parent.add_child(body)
 
 		var box := BoxShape3D.new()
-		box.size = Vector3(3, rise * (i + 1), run)
+		box.size = Vector3(3, height, run)
 		var shape := CollisionShape3D.new()
 		shape.shape = box
 		body.add_child(shape)
 
 		var mesh := MeshInstance3D.new()
 		var boxmesh := BoxMesh.new()
-		boxmesh.size = Vector3(3, rise * (i + 1), run)
+		boxmesh.size = Vector3(3, height, run)
 		boxmesh.material = _world_material
 		mesh.mesh = boxmesh
 		body.add_child(mesh)
+
+	# Patamar no topo: superfície plana na altura do último degrau para o
+	# personagem terminar a subida apoiado (e poder descer de volta).
+	var top_y := rise * steps
+	var landing_depth := 3.0
+	var landing := StaticBody3D.new()
+	landing.name = "StairsLanding"
+	landing.collision_layer = 1
+	landing.collision_mask = 0
+	landing.position = Vector3(0, top_y * 0.5, -run * (steps - 1) - landing_depth * 0.5)
+	parent.add_child(landing)
+	var lbox := BoxShape3D.new()
+	lbox.size = Vector3(3, top_y, landing_depth)
+	var lshape := CollisionShape3D.new()
+	lshape.shape = lbox
+	landing.add_child(lshape)
+	var lmesh := MeshInstance3D.new()
+	var lboxmesh := BoxMesh.new()
+	lboxmesh.size = Vector3(3, top_y, landing_depth)
+	lboxmesh.material = _world_material
+	lmesh.mesh = lboxmesh
+	landing.add_child(lmesh)
+
 	landmarks["stairs_base"] = pos + Vector3(0, 0.1, 1.8)
-	landmarks["stairs_top"] = pos + Vector3(0, rise * steps + 0.6, -run * steps - 1.0)
+	landmarks["stairs_top"] = pos + Vector3(0, top_y + 0.1, -run * steps - 1.0)
+
+
+## Calçada/guia elevada: um bloco com face vertical e topo caminhável.
+func _build_curb(node_name: String, key: String, pos: Vector3, height: float, width: float, depth: float) -> void:
+	_box_body(node_name, pos + Vector3(0, height * 0.5, 0), Vector3(width, height, depth), _world_material)
+	landmarks[key] = pos + Vector3(0, height, 0)
+	# Ponto de aproximação no chão, de frente para a face (+Z).
+	landmarks[key + "_front"] = pos + Vector3(0, 0.1, depth * 0.5 + 1.2)
 
 
 func _build_low_obstacle(pos: Vector3, height: float) -> void:

@@ -91,6 +91,15 @@ func detect(forward_override: Vector3 = Vector3.ZERO) -> Dictionary:
 		last_result.reason = "muito_baixo"
 		return last_result
 
+	# Desnível dentro do limite de subida automática: NÃO é obstáculo de
+	# parkour. O StepClimber resolve esse degrau andando; o "Espaço" aqui não
+	# deve disparar nenhuma animação de transposição.
+	if height <= _config.step_height + 0.001:
+		last_result.found = false
+		last_result.kind = "step"
+		last_result.reason = "degrau_automatico"
+		return last_result
+
 	# 3) Classificar.
 	var kind := "unscalable"
 	if height <= _config.obstacle_low_max:

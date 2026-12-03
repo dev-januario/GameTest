@@ -6,6 +6,7 @@
 [ext_resource type="Script" path="res://scripts/player/conditioning_component.gd" id="4_conditioning"]
 [ext_resource type="Script" path="res://scripts/player/obstacle_detector.gd" id="5_detector"]
 [ext_resource type="Script" path="res://scripts/player/traversal_controller.gd" id="6_traversal"]
+[ext_resource type="Script" path="res://scripts/player/step_climber.gd" id="13_step_climber"]
 [ext_resource type="Script" path="res://scripts/player/movement_noise.gd" id="7_noise"]
 [ext_resource type="Script" path="res://scripts/player/player_animation_controller.gd" id="8_anim"]
 [ext_resource type="Script" path="res://scripts/player/humanoid_rig.gd" id="9_rig"]
@@ -58,6 +59,9 @@ script = ExtResource("5_detector")
 
 [node name="TraversalController" type="Node" parent="."]
 script = ExtResource("6_traversal")
+
+[node name="StepClimber" type="Node" parent="."]
+script = ExtResource("13_step_climber")
 
 [node name="MovementNoise" type="Node" parent="."]
 script = ExtResource("7_noise")
