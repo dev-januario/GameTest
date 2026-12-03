@@ -12,15 +12,12 @@ class_name RoadNetworkBuilder
 ##
 ## Toda a geometria nasce de CityConfig: nada de coordenadas mágicas.
 
-## Espaçamento entre ruas (m). Cidade brasileira: quarteirões compactos de
-## ~120 m, que é o que dá a sensação de "cidade" (antes eram 400 m: quadras
-## gigantes com miolo vazio).
-## Espaçamento da malha viária (m). Numa cidade de 300 m, 120 m daria só
-## 2 quadras; 60 m gera uma malha de bairro legível com quadras habitáveis.
-const STREET_STEP: float = 36.0
-## A cada N ruas, uma avenida (a cada 4 => 480 m).
+## Espaçamento da malha viária (m). Vem de CityConfig.street_spacing; numa
+## metrópole de 5 km, 250 m produz quadras reais de cidade. É lido em tempo de
+## execução (não é const) para acompanhar a escala configurada.
+## A cada N ruas, uma avenida (a cada 4 => ~1.000 m).
 const AVENUE_EVERY: int = 4
-## A cada N avenidas, uma via arterial (a cada 3 => ~1440 m).
+## A cada N avenidas, uma via arterial (a cada 3 => ~3.000 m).
 const ARTERIAL_EVERY: int = 3
 
 var _cfg: CityConfig
@@ -81,6 +78,7 @@ func _build_lines() -> void:
 	_oneway_z.clear()
 
 	var river_band := _river_band_x()
+	var step: float = maxf(40.0, _cfg.street_spacing)
 	var ix := 0
 	var x := _land.position.x
 	while x <= _land.end.x + 0.01:
@@ -89,7 +87,7 @@ func _build_lines() -> void:
 			_lines_x.append(x)
 			_class_x[x] = _classify_index(ix)
 			_oneway_x[x] = _class_x[x] == CityTypes.RoadClass.STREET
-		x += STREET_STEP
+		x += step
 		ix += 1
 
 	var iz := 0
@@ -98,7 +96,7 @@ func _build_lines() -> void:
 		_lines_z.append(z)
 		_class_z[z] = _classify_index(iz)
 		_oneway_z[z] = _class_z[z] == CityTypes.RoadClass.STREET
-		z += STREET_STEP
+		z += step
 		iz += 1
 
 	# Fecha o anel viário: garante uma via exatamente na borda da terra, mesmo
@@ -478,9 +476,14 @@ func _build_viaduct_data() -> void:
 	# Viaduto sobre o eixo central. As rampas precisam caber INTEIRAS em terra:
 	# antes iam até x = 106 e a rampa invadia a praia e o mar, criando colisão
 	# em cima da faixa rasa (o jogador não conseguia molhar os pés).
-	var ramp := 24.0
-	var deck_end := _land.end.x - ramp - 6.0
-	var deck_start := maxf(_land.position.x + ramp + 6.0, -deck_end)
+	#
+	# Numa metrópole de 5 km, o viaduto NÃO atravessa o mapa: é um elevado
+	# local de ~400 m sobre o eixo central, perto do miolo urbano.
+	var ramp := 40.0
+	var span := 400.0
+	var center_x := 0.0
+	var deck_start := center_x - span * 0.5
+	var deck_end := center_x + span * 0.5
 	_data.viaducts.append({
 		"start": Vector2(deck_start, 0.0),
 		"end": Vector2(deck_end, 0.0),

@@ -1,158 +1,306 @@
 extends RefCounted
 class_name EstablishmentDefs
-## Catálogo dos estabelecimentos comerciais e regras de afinidade.
+## Catálogo dos pontos de interesse da cidade (marcadores, não comércio).
 ##
-## Cada categoria declara a meta de distribuição e em quais regiões ela faz
-## sentido. O posicionador usa essa afinidade para distribuir as lojas de
-## forma coerente com o bairro, em vez de espalhá-las aleatoriamente.
+## Cada categoria declara: rótulo, meta de distribuição, em quais regiões faz
+## sentido (afinidade) e se é "fixa" (praia, aeroporto, marina...) — ou seja,
+## posicionada por regra geográfica em vez de sobre um prédio.
+##
+## Nesta etapa os estabelecimentos são APENAS pontos identificáveis no mapa e
+## selecionáveis no GPS. Não há compra, venda, estoque, NPC ou interior.
 
 ## Ordem estável (usada em índices e no save futuro).
 const CATEGORIES: Array[String] = [
-	"fuel", "restaurant", "gym", "clothing", "convenience", "supermarket",
-	"grocery", "bar", "gun_shop", "accessories", "barber", "mall",
+	# Comércio e vestuário
+	"clothing_casual", "clothing_sports", "luxury", "thrift", "beachwear",
+	"pawnshop", "accessories",
+	# Segurança e serviços
+	"gun_shop", "gun_shop_premium", "hunting", "barber", "salon", "tattoo",
+	"pharmacy",
+	# Alimentação e conveniência
+	"restaurant", "snack", "drive_thru", "bar", "pub", "liquor",
+	"convenience", "supermarket", "grocery", "fuel",
+	# Serviços automotivos
+	"dealership", "mechanic",
+	# Entretenimento e atividades
+	"gym", "fight_center", "nightclub", "adult_club", "amusement_park",
+	"cinema",
+	# Infraestrutura urbana
+	"airport", "heliport", "marina", "dock", "subway", "train_station",
+	"bus_stop", "bank", "jewelry", "hospital", "police",
+	# Áreas naturais
+	"beach", "waterfront_leisure", "swim_test_area", "park",
 ]
 
 const LABEL := {
-	"fuel": "Posto de Gasolina",
+	"clothing_casual": "Roupas Casuais",
+	"clothing_sports": "Roupas Esportivas",
+	"luxury": "Loja de Luxo",
+	"thrift": "Brechó",
+	"beachwear": "Moda Praia",
+	"pawnshop": "Casa de Penhores",
+	"accessories": "Acessórios",
+	"gun_shop": "Loja de Armas",
+	"gun_shop_premium": "Armas Premium",
+	"hunting": "Loja de Caça",
+	"barber": "Barbearia",
+	"salon": "Salão de Beleza",
+	"tattoo": "Estúdio de Tatuagem",
+	"pharmacy": "Farmácia",
 	"restaurant": "Restaurante",
-	"gym": "Academia",
-	"clothing": "Loja de Roupas",
-	"convenience": "Loja de Conveniência",
+	"snack": "Lanchonete",
+	"drive_thru": "Drive-thru",
+	"bar": "Bar",
+	"pub": "Pub",
+	"liquor": "Loja de Bebidas",
+	"convenience": "Conveniência",
 	"supermarket": "Supermercado",
 	"grocery": "Mercearia",
-	"bar": "Bar",
-	"gun_shop": "Loja de Armas",
-	"accessories": "Loja de Acessórios",
-	"barber": "Cabeleireiro",
-	"mall": "Shopping",
+	"fuel": "Posto de Gasolina",
+	"dealership": "Concessionária",
+	"mechanic": "Oficina Mecânica",
+	"gym": "Academia",
+	"fight_center": "Centro de Luta",
+	"nightclub": "Boate",
+	"adult_club": "Clube Adulto",
+	"amusement_park": "Parque de Diversões",
+	"cinema": "Cinema",
+	"airport": "Aeroporto",
+	"heliport": "Heliporto",
+	"marina": "Marina",
+	"dock": "Doca",
+	"subway": "Estação de Metrô",
+	"train_station": "Estação de Trem",
+	"bus_stop": "Ponto de Ônibus",
+	"bank": "Banco",
+	"jewelry": "Joalheria",
+	"hospital": "Hospital",
+	"police": "Delegacia",
+	"beach": "Praia",
+	"waterfront_leisure": "Lazer à Beira-mar",
+	"swim_test_area": "Área de Natação",
+	"park": "Parque",
 }
 
-## Cor do ícone no minimapa (todos os POIs são azul-claro por padrão; a cor
-## só diferencia o marcador quando o jogador chega perto).
-const ICON_COLOR := {
-	"fuel": Color(0.62, 0.86, 1.00),
-	"restaurant": Color(0.62, 0.86, 1.00),
-	"gym": Color(0.62, 0.86, 1.00),
-	"clothing": Color(0.62, 0.86, 1.00),
-	"convenience": Color(0.62, 0.86, 1.00),
-	"supermarket": Color(0.62, 0.86, 1.00),
-	"grocery": Color(0.62, 0.86, 1.00),
-	"bar": Color(0.62, 0.86, 1.00),
-	"gun_shop": Color(0.62, 0.86, 1.00),
-	"accessories": Color(0.62, 0.86, 1.00),
-	"barber": Color(0.62, 0.86, 1.00),
-	"mall": Color(0.62, 0.86, 1.00),
+## Categorias "fixas": posicionadas por regra geográfica, não sobre um prédio.
+const FIXED_CATEGORIES: Array[String] = [
+	"airport", "marina", "dock", "bus_stop", "beach",
+	"waterfront_leisure", "swim_test_area", "park", "subway", "train_station",
+]
+
+## Meta das categorias fixas (quantas unidades criar).
+const FIXED_TARGET := {
+	"airport": 1, "marina": 2, "dock": 2, "bus_stop": 14,
+	"beach": 2, "waterfront_leisure": 3, "swim_test_area": 1, "park": 6,
+	"subway": 5, "train_station": 4,
 }
+
+## Ícones do mapa são todos azul-claro (identidade visual do módulo). A
+## diferenciação entre categorias é feita pela FORMA do ícone (ver PoiIcons).
+const ICON_COLOR := Color(0.62, 0.86, 1.00)
 
 ## Afinidade categoria -> regiões preferidas (peso maior = mais provável).
+## Só categorias baseadas em prédio aparecem aqui.
 const AFFINITY := {
-	"fuel": {
-		CityTypes.DistrictKind.SUBURBAN: 5,
-		CityTypes.DistrictKind.EXPANSION: 5,
-		CityTypes.DistrictKind.INDUSTRIAL: 4,
-		CityTypes.DistrictKind.COMMERCIAL: 3,
-		CityTypes.DistrictKind.RESIDENTIAL_MID: 1,
-		CityTypes.DistrictKind.RESIDENTIAL_LOW: 2,
-	},
-	"restaurant": {
-		CityTypes.DistrictKind.CBD: 4,
-		CityTypes.DistrictKind.COMMERCIAL: 5,
-		CityTypes.DistrictKind.LEISURE: 5,
-		CityTypes.DistrictKind.RESIDENTIAL_HIGH: 3,
+	"clothing_casual": {
+		CityTypes.DistrictKind.COMMERCIAL: 5, CityTypes.DistrictKind.CBD: 4,
 		CityTypes.DistrictKind.RESIDENTIAL_MID: 2,
 	},
-	"gym": {
-		CityTypes.DistrictKind.COMMERCIAL: 5,
-		CityTypes.DistrictKind.RESIDENTIAL_MID: 4,
-		CityTypes.DistrictKind.RESIDENTIAL_HIGH: 3,
-		CityTypes.DistrictKind.CBD: 2,
+	"clothing_sports": {
+		CityTypes.DistrictKind.COMMERCIAL: 5, CityTypes.DistrictKind.LEISURE: 3,
+		CityTypes.DistrictKind.CBD: 3,
 	},
-	"clothing": {
-		CityTypes.DistrictKind.CBD: 5,
-		CityTypes.DistrictKind.COMMERCIAL: 5,
-		CityTypes.DistrictKind.RESIDENTIAL_HIGH: 2,
+	"luxury": {
+		CityTypes.DistrictKind.CBD: 5, CityTypes.DistrictKind.RESIDENTIAL_HIGH: 4,
+		CityTypes.DistrictKind.LEISURE: 3,
+	},
+	"thrift": {
+		CityTypes.DistrictKind.RESIDENTIAL_LOW: 5, CityTypes.DistrictKind.SUBURBAN: 4,
+		CityTypes.DistrictKind.COMMERCIAL: 2,
+	},
+	"beachwear": {
+		CityTypes.DistrictKind.LEISURE: 5, CityTypes.DistrictKind.RESIDENTIAL_HIGH: 3,
+		CityTypes.DistrictKind.COMMERCIAL: 3,
+	},
+	"pawnshop": {
+		CityTypes.DistrictKind.RESIDENTIAL_LOW: 5, CityTypes.DistrictKind.INDUSTRIAL: 3,
+		CityTypes.DistrictKind.COMMERCIAL: 3,
+	},
+	"accessories": {
+		CityTypes.DistrictKind.COMMERCIAL: 5, CityTypes.DistrictKind.CBD: 4,
+		CityTypes.DistrictKind.LEISURE: 3,
+	},
+	"gun_shop": {
+		CityTypes.DistrictKind.INDUSTRIAL: 5, CityTypes.DistrictKind.COMMERCIAL: 3,
+		CityTypes.DistrictKind.RESIDENTIAL_LOW: 3,
+	},
+	"gun_shop_premium": {
+		CityTypes.DistrictKind.CBD: 4, CityTypes.DistrictKind.COMMERCIAL: 4,
+		CityTypes.DistrictKind.RESIDENTIAL_HIGH: 3,
+	},
+	"hunting": {
+		CityTypes.DistrictKind.EXPANSION: 5, CityTypes.DistrictKind.SUBURBAN: 4,
+		CityTypes.DistrictKind.INDUSTRIAL: 3,
+	},
+	"barber": {
+		CityTypes.DistrictKind.RESIDENTIAL_LOW: 5, CityTypes.DistrictKind.RESIDENTIAL_MID: 4,
+		CityTypes.DistrictKind.COMMERCIAL: 3, CityTypes.DistrictKind.SUBURBAN: 2,
+	},
+	"salon": {
+		CityTypes.DistrictKind.RESIDENTIAL_MID: 5, CityTypes.DistrictKind.RESIDENTIAL_HIGH: 4,
+		CityTypes.DistrictKind.COMMERCIAL: 3,
+	},
+	"tattoo": {
+		CityTypes.DistrictKind.LEISURE: 5, CityTypes.DistrictKind.COMMERCIAL: 4,
+		CityTypes.DistrictKind.RESIDENTIAL_LOW: 3,
+	},
+	"pharmacy": {
+		CityTypes.DistrictKind.RESIDENTIAL_MID: 5, CityTypes.DistrictKind.COMMERCIAL: 4,
+		CityTypes.DistrictKind.RESIDENTIAL_LOW: 4, CityTypes.DistrictKind.CBD: 3,
+	},
+	"restaurant": {
+		CityTypes.DistrictKind.CBD: 4, CityTypes.DistrictKind.COMMERCIAL: 5,
+		CityTypes.DistrictKind.LEISURE: 5, CityTypes.DistrictKind.RESIDENTIAL_HIGH: 3,
+		CityTypes.DistrictKind.RESIDENTIAL_MID: 2,
+	},
+	"snack": {
+		CityTypes.DistrictKind.COMMERCIAL: 5, CityTypes.DistrictKind.RESIDENTIAL_MID: 4,
+		CityTypes.DistrictKind.RESIDENTIAL_LOW: 3,
+	},
+	"drive_thru": {
+		CityTypes.DistrictKind.SUBURBAN: 5, CityTypes.DistrictKind.EXPANSION: 4,
+		CityTypes.DistrictKind.COMMERCIAL: 3,
+	},
+	"bar": {
+		CityTypes.DistrictKind.COMMERCIAL: 4, CityTypes.DistrictKind.LEISURE: 5,
+		CityTypes.DistrictKind.RESIDENTIAL_MID: 4, CityTypes.DistrictKind.RESIDENTIAL_LOW: 3,
+	},
+	"pub": {
+		CityTypes.DistrictKind.LEISURE: 5, CityTypes.DistrictKind.RESIDENTIAL_HIGH: 3,
+		CityTypes.DistrictKind.COMMERCIAL: 4,
+	},
+	"liquor": {
+		CityTypes.DistrictKind.RESIDENTIAL_LOW: 5, CityTypes.DistrictKind.SUBURBAN: 4,
+		CityTypes.DistrictKind.COMMERCIAL: 3,
 	},
 	"convenience": {
-		CityTypes.DistrictKind.CBD: 3,
-		CityTypes.DistrictKind.COMMERCIAL: 4,
-		CityTypes.DistrictKind.RESIDENTIAL_MID: 4,
-		CityTypes.DistrictKind.RESIDENTIAL_LOW: 4,
-		CityTypes.DistrictKind.SUBURBAN: 3,
-		CityTypes.DistrictKind.EXPANSION: 3,
+		CityTypes.DistrictKind.CBD: 3, CityTypes.DistrictKind.COMMERCIAL: 4,
+		CityTypes.DistrictKind.RESIDENTIAL_MID: 4, CityTypes.DistrictKind.RESIDENTIAL_LOW: 4,
+		CityTypes.DistrictKind.SUBURBAN: 3, CityTypes.DistrictKind.EXPANSION: 3,
 		CityTypes.DistrictKind.INDUSTRIAL: 2,
 	},
 	"supermarket": {
-		CityTypes.DistrictKind.RESIDENTIAL_MID: 5,
-		CityTypes.DistrictKind.RESIDENTIAL_LOW: 5,
-		CityTypes.DistrictKind.SUBURBAN: 4,
-		CityTypes.DistrictKind.COMMERCIAL: 3,
+		CityTypes.DistrictKind.RESIDENTIAL_MID: 5, CityTypes.DistrictKind.RESIDENTIAL_LOW: 5,
+		CityTypes.DistrictKind.SUBURBAN: 4, CityTypes.DistrictKind.COMMERCIAL: 3,
 	},
 	"grocery": {
-		CityTypes.DistrictKind.RESIDENTIAL_LOW: 5,
-		CityTypes.DistrictKind.SUBURBAN: 5,
-		CityTypes.DistrictKind.EXPANSION: 4,
-		CityTypes.DistrictKind.RESIDENTIAL_MID: 3,
+		CityTypes.DistrictKind.RESIDENTIAL_LOW: 5, CityTypes.DistrictKind.SUBURBAN: 5,
+		CityTypes.DistrictKind.EXPANSION: 4, CityTypes.DistrictKind.RESIDENTIAL_MID: 3,
 	},
-	"bar": {
-		CityTypes.DistrictKind.COMMERCIAL: 4,
-		CityTypes.DistrictKind.LEISURE: 5,
-		CityTypes.DistrictKind.RESIDENTIAL_MID: 4,
-		CityTypes.DistrictKind.RESIDENTIAL_LOW: 3,
-		CityTypes.DistrictKind.CBD: 2,
+	"fuel": {
+		CityTypes.DistrictKind.SUBURBAN: 5, CityTypes.DistrictKind.EXPANSION: 5,
+		CityTypes.DistrictKind.INDUSTRIAL: 4, CityTypes.DistrictKind.COMMERCIAL: 3,
+		CityTypes.DistrictKind.RESIDENTIAL_MID: 1, CityTypes.DistrictKind.RESIDENTIAL_LOW: 2,
 	},
-	"gun_shop": {
-		CityTypes.DistrictKind.INDUSTRIAL: 5,
+	"dealership": {
+		CityTypes.DistrictKind.INDUSTRIAL: 4, CityTypes.DistrictKind.COMMERCIAL: 5,
+		CityTypes.DistrictKind.EXPANSION: 4, CityTypes.DistrictKind.SUBURBAN: 3,
+	},
+	"mechanic": {
+		CityTypes.DistrictKind.INDUSTRIAL: 5, CityTypes.DistrictKind.RESIDENTIAL_LOW: 4,
+		CityTypes.DistrictKind.SUBURBAN: 3, CityTypes.DistrictKind.EXPANSION: 3,
+	},
+	"gym": {
+		CityTypes.DistrictKind.COMMERCIAL: 5, CityTypes.DistrictKind.RESIDENTIAL_MID: 4,
+		CityTypes.DistrictKind.RESIDENTIAL_HIGH: 3, CityTypes.DistrictKind.CBD: 2,
+	},
+	"fight_center": {
+		CityTypes.DistrictKind.INDUSTRIAL: 4, CityTypes.DistrictKind.RESIDENTIAL_LOW: 5,
 		CityTypes.DistrictKind.COMMERCIAL: 3,
+	},
+	"nightclub": {
+		CityTypes.DistrictKind.LEISURE: 5, CityTypes.DistrictKind.COMMERCIAL: 4,
+		CityTypes.DistrictKind.CBD: 3,
+	},
+	"adult_club": {
+		CityTypes.DistrictKind.INDUSTRIAL: 4, CityTypes.DistrictKind.LEISURE: 4,
 		CityTypes.DistrictKind.RESIDENTIAL_LOW: 3,
-		CityTypes.DistrictKind.EXPANSION: 2,
 	},
-	"accessories": {
-		CityTypes.DistrictKind.CBD: 4,
-		CityTypes.DistrictKind.COMMERCIAL: 5,
-		CityTypes.DistrictKind.LEISURE: 3,
+	"amusement_park": {
+		CityTypes.DistrictKind.LEISURE: 5, CityTypes.DistrictKind.EXPANSION: 4,
+		CityTypes.DistrictKind.SUBURBAN: 3,
 	},
-	"barber": {
-		CityTypes.DistrictKind.RESIDENTIAL_LOW: 5,
-		CityTypes.DistrictKind.RESIDENTIAL_MID: 4,
+	"cinema": {
+		CityTypes.DistrictKind.CBD: 5, CityTypes.DistrictKind.COMMERCIAL: 5,
+		CityTypes.DistrictKind.LEISURE: 4,
+	},
+	"heliport": {
+		CityTypes.DistrictKind.CBD: 5, CityTypes.DistrictKind.RESIDENTIAL_HIGH: 3,
 		CityTypes.DistrictKind.COMMERCIAL: 3,
-		CityTypes.DistrictKind.SUBURBAN: 2,
 	},
-	"mall": {
-		CityTypes.DistrictKind.CBD: 5,
-		CityTypes.DistrictKind.COMMERCIAL: 5,
+	"subway": {
+		CityTypes.DistrictKind.CBD: 5, CityTypes.DistrictKind.COMMERCIAL: 5,
+		CityTypes.DistrictKind.RESIDENTIAL_MID: 4, CityTypes.DistrictKind.RESIDENTIAL_HIGH: 3,
+	},
+	"train_station": {
+		CityTypes.DistrictKind.CBD: 4, CityTypes.DistrictKind.COMMERCIAL: 4,
+		CityTypes.DistrictKind.SUBURBAN: 4, CityTypes.DistrictKind.EXPANSION: 3,
+	},
+	"bank": {
+		CityTypes.DistrictKind.CBD: 5, CityTypes.DistrictKind.COMMERCIAL: 5,
+		CityTypes.DistrictKind.RESIDENTIAL_HIGH: 3, CityTypes.DistrictKind.RESIDENTIAL_MID: 3,
+	},
+	"jewelry": {
+		CityTypes.DistrictKind.CBD: 5, CityTypes.DistrictKind.COMMERCIAL: 4,
 		CityTypes.DistrictKind.RESIDENTIAL_HIGH: 3,
+	},
+	"hospital": {
+		CityTypes.DistrictKind.RESIDENTIAL_MID: 5, CityTypes.DistrictKind.COMMERCIAL: 4,
+		CityTypes.DistrictKind.CBD: 4, CityTypes.DistrictKind.RESIDENTIAL_HIGH: 3,
+	},
+	"police": {
+		CityTypes.DistrictKind.CBD: 4, CityTypes.DistrictKind.COMMERCIAL: 4,
+		CityTypes.DistrictKind.RESIDENTIAL_MID: 4, CityTypes.DistrictKind.INDUSTRIAL: 3,
 	},
 }
 
-## Nomes fictícios (originais) por categoria, usados no GPS/minimapa.
+## Nomes fictícios (originais) por categoria. Onde não há pool, o nome é
+## derivado do rótulo + numeral (ver display_name), garantindo unicidade.
 const NAME_POOL := {
 	"fuel": ["Posto Avenida", "Posto Central", "Posto Bandeirante", "Posto Rodovia",
-		"Posto Horizonte", "Posto Ipê", "Posto Norte", "Posto Sul",
-		"Posto Vale", "Posto Serra", "Posto Litoral", "Posto Planalto",
-		"Posto Alvorada", "Posto Primavera", "Posto Aurora", "Posto Cruzeiro"],
+		"Posto Horizonte", "Posto Ipê", "Posto Norte", "Posto Sul", "Posto Vale",
+		"Posto Serra", "Posto Litoral", "Posto Planalto", "Posto Alvorada",
+		"Posto Primavera", "Posto Aurora", "Posto Cruzeiro"],
 	"restaurant": ["Cantina do Bairro", "Churrascaria Brasa", "Restaurante Sabor",
-		"Bistrô da Praça", "Cozinha Mineira", "Peixaria do Porto",
-		"Trattoria Bella", "Tempero Caseiro", "Lanchonete Estrela"],
-	"gym": ["Academia Corpo Ativo", "Academia Ferro Forte", "Studio Movimento",
-		"Academia Central", "Fit Zone", "Academia Energia", "Box Treino"],
-	"clothing": ["Moda Urbana", "Boutique Elegance", "Loja Estilo",
-		"Vestir Bem", "Casa da Moda", "Trend Store", "Alfaiataria Real"],
-	"convenience": ["Conveniência 24h", "Loja da Esquina", "Mercadinho Rápido",
-		"Prático Store", "Conveniência Central", "Mini Market", "Express 24"],
-	"supermarket": ["Supermercado Bom Preço", "Hiper Central", "Mercado Grande",
-		"Super Vale", "Compre Bem", "Super Família", "Atacadão Popular"],
-	"grocery": ["Mercearia da Vila", "Empório do Bairro", "Armazém São José",
-		"Mercearia Dois Irmãos", "Casa de Secos e Molhados", "Quitanda Verde"],
+		"Bistrô da Praça", "Cozinha Mineira", "Peixaria do Porto", "Trattoria Bella"],
 	"bar": ["Bar do Zé", "Boteco da Praça", "Bar Relíquia", "Cervejaria do Bairro",
-		"Bar Estação", "Pé de Cana", "Bar do Porto", "Boteco Central"],
-	"gun_shop": ["Armeria Central", "Casa do Tiro", "Loja do Caçador",
-		"Arsenal Esportivo", "Armeria Norte", "Tiro Certo"],
-	"accessories": ["Acessórios Prime", "Loja do Som", "Tech Store",
-		"Relojoaria Central", "Ótica Visão", "Gadget House"],
-	"barber": ["Barbearia Clássica", "Salão Beleza", "Corte Nobre",
-		"Barbearia do Zé", "Studio Cabelo", "Navalha de Ouro"],
-	"mall": ["Shopping Central Plaza", "Shopping Norte", "Shopping Sul",
-		"Galeria Comercial", "Shopping das Palmeiras", "Center Mall"],
+		"Bar Estação", "Pé de Cana", "Bar do Porto"],
+	"supermarket": ["Supermercado Bom Preço", "Hiper Central", "Mercado Grande",
+		"Super Vale", "Compre Bem", "Atacadão Popular"],
+	"grocery": ["Mercearia da Vila", "Empório do Bairro", "Armazém São José",
+		"Mercearia Dois Irmãos", "Quitanda Verde"],
+	"pharmacy": ["Farmácia Popular", "Drogaria Central", "Farmácia Vida",
+		"Farma Bem", "Drogaria Saúde"],
+	"gym": ["Academia Corpo Ativo", "Academia Ferro Forte", "Studio Movimento",
+		"Fit Zone", "Academia Energia"],
+	"cinema": ["Cine Plaza", "Cine Estrela", "Cine Arte", "Multiplex Central"],
+	"bank": ["Banco do Povo", "Banco Central Plaza", "Banco Horizonte",
+		"Caixa Popular", "Banco União"],
+	"hospital": ["Hospital Central", "Hospital São Lucas", "Pronto-Socorro Norte",
+		"Hospital Vida Plena"],
+	"police": ["Delegacia Central", "Delegacia Norte", "Delegacia Sul",
+		"Posto Policial Leste"],
+	"luxury": ["Maison Elegance", "Boutique Real", "Casa de Luxo"],
+	"jewelry": ["Joalheria Ouro Fino", "Relojoaria Prime", "Gemas & Cia"],
+	"nightclub": ["Boate Neon", "Club Vibe", "Disco Aurora"],
+	"marina": ["Marina Azul", "Marina do Porto"],
+	"dock": ["Doca Central", "Doca Sul"],
+	"park": ["Parque das Palmeiras", "Parque Central", "Parque do Lago",
+		"Parque Verde", "Parque das Acácias", "Parque Municipal"],
+	"beach": ["Praia do Sol", "Praia das Conchas"],
+	"waterfront_leisure": ["Orla do Porto", "Calçadão Beira-Mar", "Mirante da Praia"],
+	"airport": ["Aeroporto Internacional"],
+	"swim_test_area": ["Área de Testes Aquáticos"],
 }
 
 
@@ -160,8 +308,12 @@ static func label(category: String) -> String:
 	return String(LABEL.get(category, category))
 
 
-static func icon_color(category: String) -> Color:
-	return ICON_COLOR.get(category, Color(0.62, 0.86, 1.0))
+static func icon_color(_category: String) -> Color:
+	return ICON_COLOR
+
+
+static func is_fixed(category: String) -> bool:
+	return FIXED_CATEGORIES.has(category)
 
 
 static func affinity(category: String, district: int) -> int:
@@ -172,18 +324,20 @@ static func affinity(category: String, district: int) -> int:
 static func display_name(category: String, index: int) -> String:
 	var pool: Array = NAME_POOL.get(category, [])
 	if pool.is_empty():
-		return label(category)
-	var base := String(pool[index % pool.size()])
-	# Quando há mais unidades que nomes, diferencia com sufixo numérico para
-	# nunca repetir o nome de um estabelecimento.
+		var base := label(category)
+		if index == 0:
+			return base
+		return "%s %s" % [base, _roman(index + 1)]
+	var name := String(pool[index % pool.size()])
 	var cycle := int(index / pool.size())
 	if cycle == 0:
-		return base
-	return "%s %s" % [base, _roman(cycle + 1)]
+		return name
+	return "%s %s" % [name, _roman(cycle + 1)]
 
 
 static func _roman(value: int) -> String:
-	const NUMERALS: Array[String] = ["", "II", "III", "IV", "V", "VI", "VII", "VIII"]
+	const NUMERALS: Array[String] = ["", "II", "III", "IV", "V", "VI", "VII",
+		"VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV", "XVI"]
 	if value < NUMERALS.size():
 		return NUMERALS[value]
 	return str(value)
@@ -191,6 +345,8 @@ static func _roman(value: int) -> String:
 
 ## Meta de distribuição por categoria.
 static func target(category: String, config: CityConfig) -> int:
+	if is_fixed(category):
+		return int(FIXED_TARGET.get(category, 1))
 	if category == "fuel":
 		return config.target_fuel_stations
 	return config.target_per_other_category

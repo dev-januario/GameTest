@@ -138,7 +138,10 @@ func _ready() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
-		_capture_mouse(not _mouse_captured)
+		# Enquanto o mapa está aberto, o ui_cancel fecha o mapa (tratado na HUD).
+		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+			return
+		_capture_mouse(false)
 		get_viewport().set_input_as_handled()
 		return
 
@@ -149,6 +152,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if event is InputEventMouseMotion:
+		# Cursor liberado (mapa completo, menu): não gira a câmera.
+		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+			return
 		var motion := event as InputEventMouseMotion
 		_spring_arm.rotation.y -= deg_to_rad(motion.relative.x * mouse_sensitivity_deg)
 		_pitch_deg = clampf(_pitch_deg - motion.relative.y * mouse_sensitivity_deg, pitch_min, pitch_max)
@@ -743,6 +749,16 @@ func water_depth() -> float:
 ## True se está nadando (água funda).
 func is_swimming() -> bool:
 	return _swimming
+
+
+## Congela/descongela a simulação do jogador (usado pelo mapa completo).
+## Enquanto congelado, nenhum input de movimento/câmera é processado.
+func set_gameplay_frozen(frozen: bool) -> void:
+	set_physics_process(not frozen)
+	set_process(not frozen)
+	if frozen:
+		velocity = Vector3.ZERO
+		_current_speed = 0.0
 
 
 # ------------------------------------------------------------- API ---------

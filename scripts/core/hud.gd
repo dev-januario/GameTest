@@ -5,8 +5,10 @@ extends CanvasLayer
 ##  1. Cabeçalho com nome/versão (sempre visível).
 ##  2. Minimapa circular no canto inferior esquerdo, com GPS.
 ##  3. Painel de depuração (F1), alternável.
+##  4. Mapa completo (tecla M), popup interativo com seleção de destino GPS.
 
 const GameInfo := preload("res://scripts/core/game_info.gd")
+const FullMapScript := preload("res://scripts/map/full_map.gd")
 
 @onready var _title: Label = $Root/TopLeft/VBox/Title
 @onready var _subtitle: Label = $Root/TopLeft/VBox/Subtitle
@@ -23,21 +25,30 @@ var _gps: GpsRouter = null
 var _registry: PoiRegistry = null
 var _debug_visible: bool = true
 var _refresh_accum: float = 0.0
-var _destination_index: int = -1
-var _nearby: Array[Dictionary] = []
 var _map_ready: bool = false
+var _full_map: FullMap = null
 
 
 func _ready() -> void:
 	_title.text = GameInfo.DISPLAY_NAME
 	_subtitle.text = "protótipo %s · %s" % [GameInfo.VERSION, GameInfo.STAGE]
-	_hint.text = "WASD mover · Shift correr · Ctrl agachar/afundar · Alt furtivo · Espaço pular/nadar · G GPS · M mapa · N tempo · F1 debug"
+	_hint.text = "WASD mover · Shift correr · Ctrl agachar/afundar · Alt furtivo · Espaço pular/nadar · M mapa/GPS · F1 debug"
 	_debug_panel.visible = _debug_visible
 	_gps_label.text = ""
+	_build_full_map()
 	_attach_world()
 
 
-## Conecta o minimapa ao mundo assim que a cidade estiver pronta.
+## Cria o mapa completo como camada própria, oculta até a tecla M.
+func _build_full_map() -> void:
+	_full_map = FullMapScript.new()
+	_full_map.name = "FullMap"
+	add_child(_full_map)
+	_full_map.destination_requested.connect(_on_map_destination)
+	_full_map.route_cleared.connect(_on_map_clear_route)
+
+
+## Conecta o minimapa e o mapa completo ao mundo assim que a cidade estiver pronta.
 func _attach_world() -> void:
 	_world = get_tree().get_first_node_in_group("city_world") as CityWorld
 	if _world == null:
@@ -55,6 +66,8 @@ func _attach_world() -> void:
 		await get_tree().process_frame
 		player = get_tree().get_first_node_in_group("player") as Node3D
 	_minimap.setup(_world.data, _registry, _gps, player)
+	if _full_map != null:
+		_full_map.setup(_world.data, _registry, _gps, player)
 	_map_ready = true
 
 
@@ -73,24 +86,30 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	# Mapa completo tem prioridade: enquanto aberto, ele captura o mouse.
+	if _full_map != null and _full_map.is_open():
+		if event.is_action_pressed("map_toggle") or event.is_action_pressed("ui_cancel"):
+			_full_map.close()
+			get_viewport().set_input_as_handled()
+			return
 	if event.is_action_pressed("toggle_debug"):
 		_debug_visible = not _debug_visible
 		_debug_panel.visible = _debug_visible
 		get_viewport().set_input_as_handled()
 		return
-	if event.is_action_pressed("cycle_destination"):
-		_cycle_destination()
+	if event.is_action_pressed("map_toggle"):
+		if _full_map != null:
+			_full_map.toggle()
+			_set_player_frozen(_full_map.is_open())
 		get_viewport().set_input_as_handled()
 		return
-	if event.is_action_pressed("minimap_zoom"):
-		if _minimap != null:
-			_minimap.cycle_zoom()
-		get_viewport().set_input_as_handled()
-		return
-	if event.is_action_pressed("toggle_time"):
-		if _world != null and _world.day_night != null:
-			_world.day_night.auto_advance = not _world.day_night.auto_advance
-		get_viewport().set_input_as_handled()
+
+
+## Congela a simulação do jogador enquanto o mapa está aberto.
+func _set_player_frozen(frozen: bool) -> void:
+	var player := get_tree().get_first_node_in_group("player")
+	if player != null and player.has_method("set_gameplay_frozen"):
+		player.call("set_gameplay_frozen", frozen)
 
 
 ## Relógio no topo: mesma fonte de tempo do resto do jogo (DayNightCycle).
@@ -101,30 +120,23 @@ func _update_clock() -> void:
 		_clock_label.text = _world.time_of_day_label()
 
 
-## G cicla entre os POIs mais próximos e define o destino do GPS.
-func _cycle_destination() -> void:
-	if not _map_ready or _registry == null or _player == null:
+## Define a rota até o POI escolhido no mapa completo.
+func _on_map_destination(poi: Dictionary) -> void:
+	if not _map_ready or _gps == null or _player == null:
 		return
-	_nearby = _registry.sorted_by_distance(_player.global_position, 12)
-	if _nearby.is_empty():
-		return
-	if _gps.is_active():
-		_destination_index += 1
-		if _destination_index >= _nearby.size():
-			_destination_index = -1
-			_gps.clear()
-			_gps_label.text = ""
-			return
-	else:
-		_destination_index = 0
-	_gps.set_destination(_player.global_position, _nearby[_destination_index])
+	_gps.set_destination(_player.global_position, poi)
+
+
+func _on_map_clear_route() -> void:
+	if _gps != null:
+		_gps.clear()
 
 
 func _update_gps_label() -> void:
 	if not _map_ready or _gps == null:
 		return
 	if not _gps.is_active():
-		_gps_label.text = "G — definir destino"
+		_gps_label.text = "M — abrir mapa e definir destino"
 		return
 	var remaining := _gps.remaining_distance(_player.global_position)
 	var instruction := _gps.next_instruction(_player.global_position)

@@ -78,12 +78,17 @@ func generate() -> void:
 	poi_registry = PoiRegistry.new()
 	poi_registry.build(data)
 
+	# Índices espaciais: com 25 km² e centenas de chunks, cada chunk precisa
+	# consultar só os prédios/quadras/POIs da sua célula, não a cidade inteira.
+	data.build_spatial_index()
+
 	region_manager = RegionManager.new()
 	region_manager.name = "RegionManager"
 	add_child(region_manager)
 	region_manager.setup(data, config)
 
 	_build_ground()
+	_build_boundaries()
 	_build_occluders()
 	_build_ambient_life()
 
@@ -196,6 +201,45 @@ func _add_ground_box(ground: StaticBody3D, rect: Rect2) -> void:
 	shape.shape = box
 	shape.position = Vector3(rect.get_center().x, -0.5, rect.get_center().y)
 	ground.add_child(shape)
+
+
+## Barreiras físicas invisíveis nas QUATRO bordas do mapa.
+##
+## A cidade tem 5 km de lado; sem contenção o jogador atravessaria a borda e
+## cairia no vazio. Cada lado recebe um muro alto e espesso, alinhado com o
+## limite jogável (a borda da área de terra, não o fim do mar — o mar já tem
+## sua própria parede). Não têm geometria visível: a contenção é física, e o
+## cenário (serra, orla, terreno) continua sendo o limite visual.
+func _build_boundaries() -> void:
+	var bounds := data.bounds()
+	var h: float = maxf(40.0, config.boundary_height if config != null else 120.0)
+	var t := 4.0
+	var body := StaticBody3D.new()
+	body.name = "WorldBoundaries"
+	body.collision_layer = 1
+	body.collision_mask = 0
+	add_child(body)
+	var w := bounds.size.x
+	var d := bounds.size.y
+	# Norte (-Z) e Sul (+Z).
+	_add_boundary_box(body, Vector3(bounds.get_center().x, h * 0.5, bounds.position.y - t * 0.5),
+		Vector3(w + t * 2.0, h, t))
+	_add_boundary_box(body, Vector3(bounds.get_center().x, h * 0.5, bounds.end.y + t * 0.5),
+		Vector3(w + t * 2.0, h, t))
+	# Oeste (-X) e Leste (+X).
+	_add_boundary_box(body, Vector3(bounds.position.x - t * 0.5, h * 0.5, bounds.get_center().y),
+		Vector3(t, h, d + t * 2.0))
+	_add_boundary_box(body, Vector3(bounds.end.x + t * 0.5, h * 0.5, bounds.get_center().y),
+		Vector3(t, h, d + t * 2.0))
+
+
+func _add_boundary_box(body: StaticBody3D, center: Vector3, size: Vector3) -> void:
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = size
+	shape.shape = box
+	shape.position = center
+	body.add_child(shape)
 
 
 ## Occluders estáticos do miolo urbano, criados UMA vez e nunca movidos.

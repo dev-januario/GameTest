@@ -46,7 +46,9 @@ func _initialize() -> void:
 	await _test_out_of_bounds()
 	await _test_ambient_life()
 	await _test_day_night()
-	await _test_minimap_zoom()
+	await _test_boundaries()
+	await _test_poi_distribution()
+	await _test_full_map()
 	await _test_gps()
 
 	_finish()
@@ -185,6 +187,59 @@ func _test_minimap() -> void:
 		"4i. Minimapa acompanha a posição do jogador")
 
 
+# ------------------------------------------------------- Limites ----------
+
+func _test_boundaries() -> void:
+	var body := _city.get_node_or_null("WorldBoundaries") as StaticBody3D
+	_check(body != null, "11. Barreiras de limite do mundo existem")
+	if body == null:
+		return
+	_check(body.get_child_count() >= 4, "11b. Limites nos quatro lados (%d)" % body.get_child_count())
+	# Teste físico: empurrar o jogador contra uma borda de TERRA (oeste) não
+	# o deixa sair. (A borda leste é mar, com parede própria.)
+	var b := _city.data.bounds()
+	var probe := Vector2(b.position.x + 30.0, b.get_center().y)
+	if not _city.data.is_water(probe):
+		_player.global_position = Vector3(probe.x, 1.5, probe.y)
+		_player.velocity = Vector3.ZERO
+		for i in 60:
+			await physics_frame
+		_aim(Vector3(-1, 0, 0))
+		Input.action_press("move_forward")
+		for i in 300:
+			await physics_frame
+		Input.action_release("move_forward")
+		_check(_player.global_position.x > b.position.x - 2.0,
+			"11c. Jogador não atravessa a borda oeste (x=%.1f ≥ %.1f)" %
+			[_player.global_position.x, b.position.x])
+		_check(_player.global_position.y > -5.0, "11d. Jogador não cai no vazio (y=%.2f)" % _player.global_position.y)
+
+
+# -------------------------------------------------------- POI dispersão ----
+
+func _test_poi_distribution() -> void:
+	var registry := _city.poi_registry
+	_check(registry != null and registry.count() >= 90,
+		"12. POIs suficientes na cidade (%d)" % (registry.count() if registry else 0))
+	# Os POIs cobrem os quatro quadrantes do mapa (não concentrados).
+	var b := _city.data.bounds()
+	var center := b.get_center()
+	var quads := {}
+	for poi in registry.all():
+		var p: Vector3 = poi["pos"]
+		var qx := 1 if p.x >= center.x else 0
+		var qz := 1 if p.z >= center.y else 0
+		quads["%d%d" % [qx, qz]] = true
+	_check(quads.size() == 4, "12b. POIs nos quatro quadrantes (%d/4)" % quads.size())
+	# Cada POI tem posição de mapa normalizada 0..1 coerente.
+	var bad := 0
+	for poi in registry.all():
+		var mp: Vector2 = poi.get("map_pos", Vector2(-1, -1))
+		if mp.x < 0.0 or mp.x > 1.0 or mp.y < 0.0 or mp.y > 1.0:
+			bad += 1
+	_check(bad == 0, "12c. POIs com posição de mapa válida (%d inválidos)" % bad)
+
+
 # -------------------------------------------------------------- GPS ------
 
 func _test_gps() -> void:
@@ -195,11 +250,16 @@ func _test_gps() -> void:
 	var registry := _city.poi_registry
 	_check(registry != null and registry.count() > 0, "5. Registro de POIs disponível")
 
-	# Caminho REAL do jogador: a tecla G cicla destinos na HUD.
+	# Caminho REAL do jogador: o mapa completo (tecla M) define o destino.
 	var gps: GpsRouter = _hud._gps
 	_check(gps != null, "5b. GPS ligado à HUD")
-	_hud._cycle_destination()
-	_check(gps != null and gps.is_active(), "5c. Tecla G define destino")
+	var map: FullMap = _hud._full_map
+	_check(map != null, "5b2. Mapa completo instanciado na HUD")
+	var near_poi := registry.nearest(_player.global_position)
+	_check(not near_poi.is_empty(), "5b3. POI próximo encontrado")
+	if map != null and not near_poi.is_empty():
+		_hud._on_map_destination(near_poi)
+	_check(gps != null and gps.is_active(), "5c. Seleção no mapa define destino do GPS")
 	if gps == null or not gps.is_active():
 		return
 	for i in 20:
@@ -244,12 +304,9 @@ func _test_gps() -> void:
 	var instruction := router.next_instruction(from)
 	_check(instruction != "", "5k. Instrução de navegação (%s)" % instruction)
 
-	# Ciclar até o fim cancela o destino na HUD.
-	for i in 20:
-		_hud._cycle_destination()
-		if not gps.is_active():
-			break
-	_check(not gps.is_active(), "5l. Rota pode ser cancelada (ciclo completo)")
+	# Limpar a rota cancela o destino na HUD.
+	_hud._on_map_clear_route()
+	_check(not gps.is_active(), "5l. Rota pode ser cancelada (limpar rota)")
 
 
 # -------------------------------------------------------------- Água -----
@@ -442,23 +499,32 @@ func _test_day_night() -> void:
 
 # ---------------------------------------------------- Zoom do minimapa ----
 
-func _test_minimap_zoom() -> void:
-	var start_zoom: String = _minimap.zoom_name()
-	_minimap.cycle_zoom()
-	_check(_minimap.zoom_name() != start_zoom,
-		"10. Zoom do minimapa alterna (%s → %s)" % [start_zoom, _minimap.zoom_name()])
-	var cam := _minimap.get_node_or_null("MinimapViewport/Camera3D") as Camera3D
-	# O zoom "Bairro" precisa enxergar mais longe que o nível "Rua".
-	var zoom_rua: float = Minimap.ZOOM_LEVELS[0]
-	_check(cam != null and cam.size > zoom_rua,
-		"10b. Câmera do minimapa amplia a visão (%.0f m > %.0f m)" % [
-			cam.size if cam else 0.0, zoom_rua])
-	# Volta ao nível de rua.
-	for i in 3:
-		if _minimap.zoom_name() == start_zoom:
-			break
-		_minimap.cycle_zoom()
-	_check(_minimap.zoom_name() == start_zoom, "10c. Ciclo de zoom retorna ao início")
+func _test_full_map() -> void:
+	# A tecla M abre/fecha o mapa completo e libera o cursor dentro do jogo.
+	var map: FullMap = _hud._full_map
+	_check(map != null, "10. Mapa completo existe")
+	if map == null:
+		return
+	_check(not map.is_open(), "10b. Mapa inicia fechado")
+	map.open()
+	await process_frame
+	await process_frame
+	_check(map.is_open(), "10c. Mapa abre")
+	_check(Input.mouse_mode == Input.MOUSE_MODE_VISIBLE,
+		"10d. Cursor liberado ao abrir o mapa")
+	# O mapa é uma representação própria (não screenshot): desenha POIs.
+	_check(map._poi_screen.size() > 0,
+		"10e. Mapa completo desenha os POIs (%d)" % map._poi_screen.size())
+	_check(map._registry != null and map._registry.categories_present().size() >= 30,
+		"10f. Legenda cobre as categorias (%d)" %
+		(map._registry.categories_present().size() if map._registry else 0))
+	# Selecionar um POI habilita o destino.
+	var some := map._registry.nearest(_player.global_position)
+	map.select_poi(some)
+	_check(not map._selected.is_empty(), "10g. POI selecionável no mapa")
+	map.close()
+	await process_frame
+	_check(not map.is_open(), "10h. Mapa fecha e devolve o controle")
 
 
 func _finish() -> void:

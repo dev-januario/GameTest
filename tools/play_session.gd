@@ -74,7 +74,17 @@ func _initialize() -> void:
 		print("FALHA CRÍTICA: mundo ou jogador ausente")
 		quit(1)
 		return
+	# A geração da cidade é incremental (tela de carregamento): espera ficar
+	# pronta antes de ler o region_manager (senão é null e a sessão quebra).
+	var guard := 0
+	while _city.data == null and guard < 1200:
+		await process_frame
+		guard += 1
 	_rm = _city.region_manager
+	if _rm == null:
+		print("FALHA CRÍTICA: region_manager ausente após geração")
+		quit(1)
+		return
 
 	# Escuta erros/avisos do engine durante toda a sessão.
 	Engine.print_error_messages = true
@@ -144,10 +154,13 @@ func _play() -> void:
 			_player.request_jump()
 			_jumps += 1
 
-		# GPS: define/troca destino periodicamente.
-		if _frames % 900 == 0 and _hud != null and _hud.has_method("_cycle_destination"):
-			_hud._cycle_destination()
-			_gps_changes += 1
+		# GPS: define/troca destino periodicamente (seleciona um POI próximo).
+		if _frames % 900 == 0 and _hud != null and _hud._gps != null \
+				and _hud._registry != null:
+			var poi: Dictionary = _hud._registry.nearest(_player.global_position)
+			if not poi.is_empty():
+				_hud._on_map_destination(poi)
+				_gps_changes += 1
 
 		# Teleportes para forçar streaming em toda a cidade.
 		if _frames % teleport_every == 0:
@@ -202,17 +215,18 @@ func _release_all() -> void:
 
 
 func _teleport_random(rng: RandomNumberGenerator) -> void:
-	# Escolhe um ponto de terra firme aleatório e teleporta para lá.
-	var b := _city.data.bounds()
-	var attempts := 0
-	while attempts < 40:
-		attempts += 1
-		var p := Vector2(
-			rng.randf_range(b.position.x + 200.0, b.end.x - 200.0),
-			rng.randf_range(b.position.y + 200.0, b.end.y - 200.0))
+	# Teleporta para um CRUZAMENTO de via (ponto garantidamente livre):
+	# sortear um ponto qualquer pode cair dentro de um prédio e prender o
+	# corpo, o que seria um artefato do harness, não um defeito do jogo.
+	var nodes := _city.data.intersections
+	if nodes.is_empty():
+		return
+	for attempt in 40:
+		var node: Dictionary = nodes[rng.randi_range(0, nodes.size() - 1)]
+		var p: Vector2 = node["pos"]
 		if _city.data.is_water(p) or _city.data.is_beach(p):
 			continue
-		_player.global_position = Vector3(p.x, 3.0, p.y)
+		_player.global_position = Vector3(p.x, 1.0, p.y)
 		_player.velocity = Vector3.ZERO
 		return
 

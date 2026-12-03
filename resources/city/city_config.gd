@@ -16,36 +16,36 @@ class_name CityConfig
 @export_group("Escala")
 ## Extensão em X (leste-oeste), em metros.
 ##
-## ESCALA ATUAL: 300 x 300 m — um bairro compacto que contém TODOS os
-## sistemas do módulo (litoral, rio, 9 tipos de bairro, viaduto, rotatória,
-## trevos, tráfego, pedestres, mobiliário, GPS e minimapa) em versão
-## resumida. Para voltar à metrópole, basta subir estes dois valores e
-## reescalar as constantes de layout listadas em cada módulo.
-@export var extent_x: float = 300.0
+## ESCALA ATUAL: 5.000 x 5.000 m = 25 km². É uma metrópole de mundo aberto:
+## os sistemas (litoral, rio, 9 tipos de bairro, viaduto, rotatória, trevos,
+## tráfego, pedestres, mobiliário, GPS, minimapa e mapa completo) operam na
+## escala real. Ampliar ou reduzir o mapa é alterar estes dois valores e o
+## espaçamento da malha (`street_spacing`); o resto é derivado.
+@export var extent_x: float = 5000.0
 ## Extensão em Z (norte-sul), em metros.
-@export var extent_z: float = 300.0
-## Tamanho do chunk de streaming (m). 60 m => 5x5 = 25 chunks.
-@export var chunk_size: float = 60.0
+@export var extent_z: float = 5000.0
+## Tamanho do chunk de streaming (m). 250 m => 20x20 = 400 chunks.
+@export var chunk_size: float = 250.0
 ## Raio (em chunks) carregado ao redor do jogador. 1 => 3x3 chunks.
 @export var load_radius_chunks: int = 1
 ## Margem (em chunks) antes de descarregar, para evitar vai-e-vem na borda.
 @export var unload_margin_chunks: int = 1
 ## Distância (m) em que o chunk detalhado passa a ser simplificado.
-@export var hlod_distance: float = 320.0
+@export var hlod_distance: float = 900.0
 
 @export_group("Litoral")
 ## Largura total da faixa litorânea (praia + mar), em metros.
-@export var coast_strip_width: float = 70.0
+@export var coast_strip_width: float = 800.0
 ## Largura da praia de areia (m), medida a partir da linha da costa.
-@export var beach_width: float = 7.0
+@export var beach_width: float = 80.0
 ## Profundidade do mar (m) — o restante da faixa litorânea.
-## 70 - 7 = 63 m, mantendo a proporção 9:1 entre mar e praia.
-@export var sea_depth: float = 63.0
+## 800 - 80 = 720 m, mantendo a proporção 9:1 entre mar e praia.
+@export var sea_depth: float = 720.0
 ## Lado do mapa em que fica o litoral: "east" (leste/direita), "west",
 ## "north" ou "south".
 @export var coast_side: String = "east"
 ## Altura da parede/limite invisível no fim do mar (m).
-@export var sea_wall_height: float = 40.0
+@export var sea_wall_height: float = 60.0
 ## Altura média das ondas/espuma desenhadas (m) — apenas visual.
 @export var surf_height: float = 0.12
 
@@ -53,37 +53,39 @@ class_name CityConfig
 ## Liga/desliga o rio que corta a cidade.
 @export var river_enabled: bool = true
 ## Largura do rio (m).
-@export var river_width: float = 10.0
+@export var river_width: float = 60.0
 ## Profundidade do leito do rio em relação ao nível da rua (m).
-@export var river_depth: float = 3.0
+@export var river_depth: float = 4.0
 ## Posição do rio em X (fração de extent_x, 0..1).
-@export var river_x_fraction: float = 0.42
+@export var river_x_fraction: float = 0.40
 ## Quantidade de curvas do rio no percurso.
-@export var river_bends: int = 5
+@export var river_bends: int = 7
 ## Amplitude das curvas do rio (m).
-@export var river_meander: float = 5.0
+@export var river_meander: float = 120.0
 
 @export_group("Vias")
-## Espaçamento médio entre vias estruturais (m).
-@export var avenue_spacing: float = 100.0
+## Espaçamento da malha viária (m). Define o tamanho das quadras.
+@export var street_spacing: float = 250.0
+## Espaçamento médio entre vias estruturais (m) — reservado.
+@export var avenue_spacing: float = 1000.0
 ## Profundidade máxima de lote (m).
-@export var lot_depth_max: float = 18.0
+@export var lot_depth_max: float = 26.0
 ## Largura mínima de lote (m).
-@export var lot_width_min: float = 10.0
+@export var lot_width_min: float = 14.0
 
 @export_group("Construções")
-@export var cbd_max_height: float = 62.0
-@export var high_end_max_height: float = 30.0
-@export var mid_max_height: float = 16.0
-@export var low_max_height: float = 9.0
+@export var cbd_max_height: float = 180.0
+@export var high_end_max_height: float = 110.0
+@export var mid_max_height: float = 45.0
+@export var low_max_height: float = 22.0
 ## Máximo de construções por quadra (controle de desempenho).
 @export var max_buildings_per_block: int = 40
 
 @export_group("Estabelecimentos")
 ## Meta de postos de gasolina.
-@export var target_fuel_stations: int = 2
-## Meta para cada uma das demais categorias (versão resumida: 1 de cada).
-@export var target_per_other_category: int = 1
+@export var target_fuel_stations: int = 14
+## Meta para cada uma das demais categorias comerciais.
+@export var target_per_other_category: int = 2
 ## Distância (m) do chão em que o marcador do POI é ancorado.
 @export var poi_marker_height: float = 4.0
 
@@ -94,6 +96,8 @@ class_name CityConfig
 @export var max_active_chunks: int = 16
 ## Ativa colisão apenas nos chunks a esta distância (em chunks) do jogador.
 @export var collision_radius_chunks: int = 1
+## Altura (m) das barreiras físicas invisíveis nas bordas do mapa.
+@export var boundary_height: float = 120.0
 
 
 ## Fábrica com os valores padrão.

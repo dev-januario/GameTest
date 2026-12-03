@@ -36,6 +36,7 @@ var _accum: float = 0.0
 var _heading: float = 0.0
 var _player_pos: Vector3 = Vector3.ZERO
 var _poi_screen: Array[Vector2] = []
+var _poi_categories: Array[String] = []
 var _route_screen: PackedVector2Array = PackedVector2Array()
 
 
@@ -153,12 +154,18 @@ func _update_camera() -> void:
 
 func _update_overlay() -> void:
 	_poi_screen.clear()
+	_poi_categories.clear()
 	if _registry != null:
-		for poi in _registry.all():
+		# Só os POIs dentro do raio visível do minimapa (usa índice espacial):
+		# varrer a cidade inteira a cada 50 ms seria caro em 25 km².
+		var radius := ZOOM_LEVELS[_zoom_index] * 0.75
+		var nearby := _registry.near(_player_pos, radius)
+		for poi in nearby:
 			var p: Vector3 = poi["pos"]
 			var screen := _world_to_minimap(Vector2(p.x, p.z))
 			if screen != Vector2.INF:
 				_poi_screen.append(screen)
+				_poi_categories.append(String(poi.get("category", "")))
 
 	_route_screen = PackedVector2Array()
 	if _gps != null and _gps.is_active():
@@ -203,9 +210,11 @@ func _draw_overlay() -> void:
 	# Rota em laranja.
 	if _route_screen.size() >= 2:
 		_overlay.draw_polyline(_route_screen, ROUTE_COLOR, 4.0, true)
-	# Pontos de interesse em azul-claro.
-	for p in _poi_screen:
-		_overlay.draw_circle(p, 2.6, POI_COLOR)
+	# Pontos de interesse: ícone próprio por categoria (azul-claro).
+	for i in _poi_screen.size():
+		var p: Vector2 = _poi_screen[i]
+		var cat := _poi_categories[i] if i < _poi_categories.size() else ""
+		PoiIcons.draw_icon(_overlay, cat, p, 6.0, POI_COLOR)
 	# Destino destacado.
 	if _gps != null and _gps.is_active():
 		var target: Vector3 = _gps.route["target_pos"]

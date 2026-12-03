@@ -80,7 +80,7 @@ func _process(delta: float) -> void:
 
 	_spawn_timer -= delta
 	if _spawn_timer <= 0.0 and _peds.size() < MAX_PEDS:
-		_spawn_timer = 0.22
+		_spawn_timer = 0.12
 		_try_spawn(ppos)
 
 	_advance(delta, ppos)
@@ -90,12 +90,22 @@ func _process(delta: float) -> void:
 func _try_spawn(ppos: Vector3) -> void:
 	if _walkways.is_empty():
 		return
-	for attempt in 10:
-		var road: Dictionary = _walkways[_rng.randi_range(0, _walkways.size() - 1)]
+	var player_xz := Vector2(ppos.x, ppos.z)
+	# Num mapa de 5 km, filtrar as vias próximas e amostrar perto do jogador.
+	var nearby: Array[Dictionary] = []
+	for road in _walkways:
+		var ra: Vector2 = road["a"]
+		var rb: Vector2 = road["b"]
+		if _dist_point_segment(player_xz, ra, rb) < SPAWN_DISTANCE * 1.5:
+			nearby.append(road)
+	if nearby.is_empty():
+		nearby = _walkways
+	for attempt in 20:
+		var road: Dictionary = nearby[_rng.randi_range(0, nearby.size() - 1)]
 		var a: Vector2 = road["a"]
 		var b: Vector2 = road["b"]
-		var point := a.lerp(b, _rng.randf())
-		var dist := point.distance_to(Vector2(ppos.x, ppos.z))
+		var point := _sample_near(player_xz, a, b)
+		var dist := point.distance_to(player_xz)
 		if dist < SPAWN_DISTANCE * 0.35 or dist > SPAWN_DISTANCE:
 			continue
 		# Calçada: deslocamento lateral em relação ao eixo da via.
@@ -116,6 +126,19 @@ func _try_spawn(ppos: Vector3) -> void:
 			"height": _rng.randf_range(0.92, 1.06),
 		})
 		return
+
+
+func _dist_point_segment(p: Vector2, a: Vector2, b: Vector2) -> float:
+	var ab := b - a
+	var t := clampf((p - a).dot(ab) / maxf(0.001, ab.length_squared()), 0.0, 1.0)
+	return a.lerp(b, t).distance_to(p)
+
+
+func _sample_near(p: Vector2, a: Vector2, b: Vector2) -> Vector2:
+	var ab := b - a
+	var t := clampf((p - a).dot(ab) / maxf(0.001, ab.length_squared()), 0.0, 1.0)
+	t = clampf(t + _rng.randf_range(-0.04, 0.04), 0.0, 1.0)
+	return a.lerp(b, t)
 
 
 func _advance(delta: float, ppos: Vector3) -> void:

@@ -34,6 +34,7 @@ func _initialize() -> void:
 	await _test_river()
 	await _test_water_exclusion()
 	await _test_routing()
+	await _test_icons()
 
 	print("")
 	print("Verificações: %d · Falhas: %d" % [_checks, _failures])
@@ -268,8 +269,9 @@ func _test_urban_density() -> void:
 		var r: Rect2 = blk["rect"]
 		if r.size.x > 260.0 or r.size.y > 260.0:
 			big += 1
-	var max_block := maxf(_cfg.extent_x, _cfg.extent_z) * 0.26
-	_check(big == 0, "5h. Nenhuma quadra gigante (>%.0f m): %d" % [max_block, big])
+	# Quadras reais de metrópole (250 m de malha): mediana na faixa de 150-260 m.
+	var big_threshold := maxf(_cfg.extent_x, _cfg.extent_z) * 0.26
+	_check(big == 0, "5h. Nenhuma quadra gigante (>%.0f m): %d" % [big_threshold, big])
 
 	# Malha densa: cada "via" atravessa o mapa inteiro, então o que mede
 	# densidade é o número de CRUZAMENTOS e o espaçamento das quadras.
@@ -282,8 +284,8 @@ func _test_urban_density() -> void:
 			sizes.append((blk["rect"] as Rect2).size.x)
 		sizes.sort()
 		median = sizes[sizes.size() / 2]
-	_check(median > 15.0 and median < 120.0,
-		"5i2. Quarteirão mediano entre 15 e 120 m (%.0f m)" % median)
+	_check(median > 120.0 and median < 300.0,
+		"5i2. Quarteirão mediano de metrópole entre 120 e 300 m (%.0f m)" % median)
 
 	# Variedade de estilos (casas, lojas, torres, igrejas, galpões).
 	var styles := {}
@@ -300,13 +302,30 @@ func _test_establishments() -> void:
 
 	var out_of_range: Array[String] = []
 	for category in EstablishmentDefs.CATEGORIES:
-		if category == "fuel":
+		if category == "fuel" or EstablishmentDefs.is_fixed(category):
 			continue
 		var n := _data.poi_count(category)
 		if n < 1 or n > _cfg.target_per_other_category:
 			out_of_range.append("%s=%d" % [EstablishmentDefs.label(category), n])
 	_check(out_of_range.is_empty(),
-		"6b. 5 a 8 unidades nas demais categorias (%s)" % str(out_of_range))
+		"6b. Meta de unidades nas categorias baseadas em prédio (%s)" % str(out_of_range))
+
+	# Categorias fixas (geográficas) existem e não excedem a meta.
+	var fixed_bad: Array[String] = []
+	for category in EstablishmentDefs.FIXED_CATEGORIES:
+		var n := _data.poi_count(category)
+		var t := EstablishmentDefs.target(category, _cfg)
+		if n < 1 or n > t:
+			fixed_bad.append("%s=%d/%d" % [EstablishmentDefs.label(category), n, t])
+	_check(fixed_bad.is_empty(),
+		"6b2. Categorias fixas (praia, marina, aeroporto...) presentes (%s)" % str(fixed_bad))
+
+	# Pelo menos 40 categorias distintas cadastradas (cidade rica em POIs).
+	var distinct := 0
+	for category in EstablishmentDefs.CATEGORIES:
+		if _data.poi_count(category) > 0:
+			distinct += 1
+	_check(distinct >= 40, "6b3. Categorias distintas com POIs (%d)" % distinct)
 
 	var expected_pois := _cfg.target_fuel_stations + 11 * _cfg.target_per_other_category
 	_check(_data.pois.size() >= expected_pois,
@@ -330,6 +349,9 @@ func _test_poi_affinity() -> void:
 		district_by_block[int(block["id"])] = int(block["district"])
 	var mismatched: Array[String] = []
 	for poi in _data.pois:
+		# POIs fixos/geográficos (praia, marina...) não têm afinidade de bairro.
+		if EstablishmentDefs.is_fixed(String(poi["category"])):
+			continue
 		var block_id := int(poi["block_id"])
 		var district := int(district_by_block.get(block_id, -1))
 		if EstablishmentDefs.affinity(String(poi["category"]), district) <= 0:
@@ -338,15 +360,17 @@ func _test_poi_affinity() -> void:
 	_check(mismatched.is_empty(),
 		"7. POIs em regiões coerentes (%s)" % str(mismatched.slice(0, 3)))
 
-	# Cada POI deve estar vinculado a um prédio existente.
+	# Cada POI baseado em prédio deve estar vinculado a um prédio existente.
 	var building_ids := {}
 	for b in _data.buildings:
 		building_ids[int(b["id"])] = true
 	var unlinked := 0
 	for poi in _data.pois:
+		if EstablishmentDefs.is_fixed(String(poi["category"])):
+			continue
 		if not building_ids.has(int(poi["building_id"])):
 			unlinked += 1
-	_check(unlinked == 0, "7b. Todo POI vinculado a um prédio (%d soltos)" % unlinked)
+	_check(unlinked == 0, "7b. Todo POI de prédio vinculado (%d soltos)" % unlinked)
 
 	# Postos precisam estar espalhados, não todos na mesma quadra.
 	var fuel_blocks := {}
@@ -575,3 +599,28 @@ func _test_routing() -> void:
 	var self_path := _graph.find_path(start_idx, start_idx)
 	_check(bool(self_path["found"]) and (self_path["path"] as Array).size() == 1,
 		"9f. Rota de um nó para ele mesmo é trivial")
+
+# ---------------------------------------------------------- Ícones --------
+
+func _test_icons() -> void:
+	# Toda categoria precisa de um glifo próprio (sem repetir símbolo).
+	var glyphs := {}
+	var missing: Array[String] = []
+	var duplicates: Array[String] = []
+	for category in EstablishmentDefs.CATEGORIES:
+		if not PoiIcons.CATEGORY_GLYPH.has(category):
+			missing.append(category)
+			continue
+		var glyph := String(PoiIcons.CATEGORY_GLYPH[category])
+		if glyphs.has(glyph):
+			duplicates.append("%s=%s" % [category, glyph])
+		glyphs[glyph] = category
+	_check(missing.is_empty(), "14. Toda categoria tem ícone (faltando: %s)" % str(missing))
+	_check(duplicates.is_empty(), "14b. Ícones distintos por categoria (repetidos: %s)" % str(duplicates))
+	_check(glyphs.size() >= 40, "14c. Glifos únicos (%d)" % glyphs.size())
+	# Cada POI do mapa completo tem categoria com ícone.
+	var no_icon := 0
+	for poi in _data.pois:
+		if not PoiIcons.CATEGORY_GLYPH.has(String(poi["category"])):
+			no_icon += 1
+	_check(no_icon == 0, "14d. Todo POI tem ícone (%d sem)" % no_icon)

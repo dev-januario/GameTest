@@ -93,7 +93,7 @@ func _process(delta: float) -> void:
 	var ppos := _player.global_position
 	_spawn_timer -= delta
 	if _spawn_timer <= 0.0 and _cars.size() < MAX_VEHICLES:
-		_spawn_timer = 0.35
+		_spawn_timer = 0.18
 		_try_spawn(ppos)
 
 	_advance(delta, ppos)
@@ -105,13 +105,25 @@ func _try_spawn(ppos: Vector3) -> void:
 	if _roads_cache.is_empty():
 		return
 	var player_xz := Vector2(ppos.x, ppos.z)
-	for attempt in 40:
-		var road: Dictionary = _roads_cache[_rng.randi_range(0, _roads_cache.size() - 1)]
+	# Num mapa de 5 km, sortear uma via e um ponto ao longo dela raramente
+	# cai perto do jogador. Primeiro filtramos as vias que passam perto e
+	# depois amostramos o segmento DENTRO da janela do jogador.
+	var nearby: Array[Dictionary] = []
+	for road in _roads_cache:
 		var a: Vector2 = road["a"]
 		var b: Vector2 = road["b"]
-		# As vias atravessam o mapa inteiro: sorteamos ao longo delas e
-		# descartamos o que cai fora do anel de spawn.
-		var point := a.lerp(b, _rng.randf())
+		var mid := (a + b) * 0.5
+		if minf(a.distance_to(player_xz), b.distance_to(player_xz)) < SPAWN_DISTANCE * 2.5 \
+				or _dist_point_segment(player_xz, a, b) < SPAWN_DISTANCE * 1.5:
+			nearby.append(road)
+	if nearby.is_empty():
+		nearby = _roads_cache
+	for attempt in 60:
+		var road: Dictionary = nearby[_rng.randi_range(0, nearby.size() - 1)]
+		var a: Vector2 = road["a"]
+		var b: Vector2 = road["b"]
+		# Amostra um ponto do segmento perto do jogador (projeção + jitter).
+		var point := _sample_near(player_xz, a, b)
 		var dist := point.distance_to(player_xz)
 		if dist < SPAWN_DISTANCE * 0.55 or dist > SPAWN_DISTANCE:
 			continue
@@ -177,6 +189,22 @@ func _advance(delta: float, ppos: Vector3) -> void:
 			continue
 		keep.append(car)
 	_cars = keep
+
+
+## Distância de um ponto ao segmento AB (para filtrar vias próximas).
+func _dist_point_segment(p: Vector2, a: Vector2, b: Vector2) -> float:
+	var ab := b - a
+	var t := clampf((p - a).dot(ab) / maxf(0.001, ab.length_squared()), 0.0, 1.0)
+	return a.lerp(b, t).distance_to(p)
+
+
+## Amostra um ponto do segmento AB próximo à projeção do jogador.
+func _sample_near(p: Vector2, a: Vector2, b: Vector2) -> Vector2:
+	var ab := b - a
+	var t := clampf((p - a).dot(ab) / maxf(0.001, ab.length_squared()), 0.0, 1.0)
+	var jitter := _rng.randf_range(-0.04, 0.04)
+	t = clampf(t + jitter, 0.0, 1.0)
+	return a.lerp(b, t)
 
 
 ## Escolhe outro trecho que parta do cruzamento informado.

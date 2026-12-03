@@ -56,17 +56,22 @@ func _subdivide_block(rect: Rect2, kind: int, profile: Dictionary) -> Array[Dict
 	var depth: float = float(profile.get("lot_depth", 16.0))
 	var dense := _is_low_rise(kind) or kind == CityTypes.DistrictKind.COMMERCIAL \
 		or kind == CityTypes.DistrictKind.CBD
-	# Quantas fileiras cabem na profundidade da quadra.
-	var rows := maxi(1, int(floor(rect.size.y / depth)))
-	var row_depth := rect.size.y / float(rows)
-	var cols := maxi(1, int(floor(rect.size.x / lot_w)))
+	# Numa metrópole as quadras têm ~250 m: manter o tamanho de lote do mapa
+	# compacto geraria centenas de lotes por quadra (e o teto de prédios
+	# cortaria o preenchimento, deixando o resto da quadra vazio). Escalamos
+	# o lote para caber ~6-8 lotes por lado, preservando a densidade real.
+	var target_cols := 7
+	var target_rows := 6 if dense else 5
+	var cols := clampi(int(round(rect.size.x / lot_w)), 3, target_cols)
+	var rows := clampi(int(round(rect.size.y / depth)), 3, target_rows)
 	var col_w := rect.size.x / float(cols)
+	var row_depth := rect.size.y / float(rows)
 	for r in rows:
 		for c in cols:
 			# Em quadras pouco densas, pula o miolo (pátio interno).
 			if not dense:
 				var is_edge := r == 0 or r == rows - 1 or c == 0 or c == cols - 1
-				if not is_edge and _rng.randf() < 0.75:
+				if not is_edge and _rng.randf() < 0.55:
 					continue
 			var lot_rect := Rect2(
 				Vector2(rect.position.x + c * col_w, rect.position.y + r * row_depth),

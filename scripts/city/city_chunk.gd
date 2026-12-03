@@ -370,7 +370,8 @@ func _build_sidewalks() -> void:
 
 func _build_buildings() -> void:
 	var in_chunk: Array[Dictionary] = []
-	for b in _data.buildings:
+	for idx in _data.buildings_in_chunk(chunk_index):
+		var b: Dictionary = _data.buildings[int(idx)]
 		var center: Vector2 = (b["rect"] as Rect2).get_center()
 		if _rect.has_point(center):
 			in_chunk.append(b)
@@ -485,7 +486,8 @@ func _build_roof_details(buildings: Array[Dictionary]) -> void:
 # ----------------------------------------------------- Parque / pátio ----
 
 func _build_parks_and_parking() -> void:
-	for block in _data.blocks:
+	for idx in _data.blocks_in_chunk(chunk_index):
+		var block: Dictionary = _data.blocks[int(idx)]
 		var r: Rect2 = block["rect"]
 		if not _rect.intersects(r):
 			continue
@@ -685,7 +687,8 @@ func _build_street_furniture() -> void:
 func _build_trees() -> void:
 	var trunks: Array[Transform3D] = []
 	var crowns: Array[Transform3D] = []
-	for block in _data.blocks:
+	for idx in _data.blocks_in_chunk(chunk_index):
+		var block: Dictionary = _data.blocks[int(idx)]
 		var r: Rect2 = block["rect"]
 		if not block.get("park", false) or not _rect.intersects(r):
 			continue
@@ -721,7 +724,8 @@ func _build_trees() -> void:
 
 func _build_poi_markers() -> void:
 	var markers: Array[Transform3D] = []
-	for poi in _data.pois:
+	for poi in _data.pois_near(Vector3(_rect.get_center().x, 0.0, _rect.get_center().y),
+			_rect.size.x, ""):
 		var pos: Vector3 = poi["pos"]
 		if not _rect.has_point(Vector2(pos.x, pos.z)):
 			continue
@@ -741,7 +745,8 @@ func _build_poi_markers() -> void:
 # -------------------------------------------------------- Colisão --------
 
 func _build_collision() -> void:
-	for b in _data.buildings:
+	for idx in _data.buildings_in_chunk(chunk_index):
+		var b: Dictionary = _data.buildings[int(idx)]
 		var center: Vector2 = (b["rect"] as Rect2).get_center()
 		if not _rect.has_point(center):
 			continue

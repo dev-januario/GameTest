@@ -158,3 +158,85 @@ func water_summary() -> String:
 	if not river.is_empty() and bool(river.get("enabled", false)):
 		parts.append("rio %.0f m de largura" % float(river.get("width", 0.0)))
 	return ", ".join(parts)
+
+## ---------------------------------------------------------------------------
+## Índices espaciais (desempenho em 25 km²)
+## ---------------------------------------------------------------------------
+##
+## Com 5.000 x 5.000 m existem milhares de prédios e centenas de quadras.
+## Varrer essas listas inteiras a cada chunk (400 chunks) ou a cada atualização
+## do minimapa custaria caro. Os índices abaixo são construídos UMA vez, após a
+## geração, e mapeiam célula do chunk -> índices de prédios/POIs/quadras.
+
+var _building_index: Dictionary = {}
+var _poi_index: Dictionary = {}
+var _block_index: Dictionary = {}
+var _index_ready: bool = false
+
+
+## Constrói os índices espaciais. Idempotente; chamado ao fim da geração.
+func build_spatial_index() -> void:
+	_building_index.clear()
+	_poi_index.clear()
+	_block_index.clear()
+	for i in buildings.size():
+		var b: Dictionary = buildings[i]
+		var key := _cell_key((b["rect"] as Rect2).get_center())
+		if not _building_index.has(key):
+			_building_index[key] = []
+		(_building_index[key] as Array).append(i)
+	for i in pois.size():
+		var poi: Dictionary = pois[i]
+		var p: Vector3 = poi["pos"]
+		var key := _cell_key(Vector2(p.x, p.z))
+		if not _poi_index.has(key):
+			_poi_index[key] = []
+		(_poi_index[key] as Array).append(i)
+	for i in blocks.size():
+		var key := _cell_key((blocks[i]["rect"] as Rect2).get_center())
+		if not _block_index.has(key):
+			_block_index[key] = []
+		(_block_index[key] as Array).append(i)
+	_index_ready = true
+
+
+func _cell_key(point: Vector2) -> Vector2i:
+	return chunk_index_at(point)
+
+
+## Índices dos prédios cujo CENTRO cai no chunk informado.
+func buildings_in_chunk(index: Vector2i) -> Array:
+	if not _index_ready:
+		build_spatial_index()
+	return _building_index.get(index, [])
+
+
+## Índices das quadras cujo centro cai no chunk informado.
+func blocks_in_chunk(index: Vector2i) -> Array:
+	if not _index_ready:
+		build_spatial_index()
+	return _block_index.get(index, [])
+
+
+## POIs dentro de um raio (m) de uma posição, opcionalmente por categoria.
+## Usa o índice por célula para evitar varrer a cidade inteira.
+func pois_near(position: Vector3, radius: float, category: String = "") -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var r2 := radius * radius
+	var min_cell := chunk_index_at(Vector2(position.x - radius, position.z - radius))
+	var max_cell := chunk_index_at(Vector2(position.x + radius, position.z + radius))
+	for cz in range(min_cell.y, max_cell.y + 1):
+		for cx in range(min_cell.x, max_cell.x + 1):
+			var cell := Vector2i(cx, cz)
+			if not _poi_index.has(cell):
+				continue
+			for idx in _poi_index[cell]:
+				var poi: Dictionary = pois[int(idx)]
+				if category != "" and String(poi.get("category", "")) != category:
+					continue
+				var p: Vector3 = poi["pos"]
+				var dx := p.x - position.x
+				var dz := p.z - position.z
+				if dx * dx + dz * dz <= r2:
+					out.append(poi)
+	return out

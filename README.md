@@ -1,14 +1,16 @@
-# MyGameMyLife — Protótipo (Fundação + Movimentação + Ambiente Urbano)
+# MyGameMyLife — Protótipo (Fundação + Movimentação + Cidade 25 km² + Mapa/GPS)
 
 Protótipo de mundo aberto 3D, single-player, câmera em terceira pessoa.
 **Godot 4.x + GDScript + renderer Compatibility** (roda em PCs básicos).
 
-> **Escopo atual: Módulo 02 — Ambiente Urbano.** A cidade fictícia é gerada
-> por código a partir de uma semente, com **10.000 × 8.000 m**, **litoral de
-> 1.000 m** (100 m de praia + 900 m de mar com limite físico) e um **rio**
-> sinuoso com pontes. Inclui streaming de regiões, minimapa circular com GPS
-> e fachadas procedurais. A fundação e todos os sistemas de movimentação
-> anteriores foram preservados sem alteração de comportamento.
+> **Escopo atual: Módulo 03 — Cidade 25 km², Mapa e GPS.** A cidade fictícia é
+> gerada por código a partir de uma semente, com **5.000 × 5.000 m = 25 km²**,
+> **litoral de 800 m** (80 m de praia + 720 m de mar com limite físico) e um
+> **rio** sinuoso de 60 m com pontes. Inclui limites físicos nos quatro lados,
+> ~47 categorias de pontos de interesse distribuídas pela cidade, minimapa
+> circular com ícones por categoria, **mapa completo na tecla M** (representação
+> 2D própria, com seleção de estabelecimentos por mouse) e **GPS por ruas**.
+> A fundação e todos os sistemas de movimentação anteriores foram preservados.
 
 ---
 
@@ -57,13 +59,16 @@ godot --path . --script tools/capture_city_views.gd -- --out=/tmp/city
 |-------|--------|
 | `W` `A` `S` `D` | Movimentação (relativa à câmera) |
 | `Shift` | Correr (mantém) |
-| `Ctrl` | Agachar (mantém) |
+| `Ctrl` | Agachar (mantém) / afundar na água |
 | `Alt` | Furtivo (alterna) |
-| `Espaço` | Pular / parkour contextual |
-| `G` | **GPS: cicla destinos próximos e cancela ao fim do ciclo** |
-| Mouse | Câmera |
-| `Esc` / clique | Liberar / recapturar cursor |
+| `Espaço` | Pular / parkour contextual / subir na água |
+| `M` | **Abrir/fechar o mapa completo** (popup; libera o cursor) |
+| Mouse | Câmera (no jogo) / clique em estabelecimento (mapa aberto) |
+| `Esc` | Fecha o mapa (quando aberto) / libera o cursor (no jogo) |
 | `F1` | Painel de debug (inclui chunks ativos) |
+
+> As teclas **N** (tempo) e **G** (ciclar GPS) foram **removidas**. O mapa e a
+> seleção de destino do GPS agora acontecem pela tecla **M**.
 
 ---
 
@@ -202,18 +207,20 @@ MyGameMyLife/
 │   ├── map/
 │   │   ├── road_graph.gd                       # grafo direcionado + A*
 │   │   ├── poi_registry.gd
-│   │   ├── gps_router.gd
-│   │   ├── minimap.gd
-│   │   └── minimap_proxy_builder.gd
-│   ├── player/ (inalterado, exceto `initial_yaw_deg` opcional)
-│   └── testing/movement_test_arena.gd
-├── shaders/{facade,water,minimap_mask}.gdshader
-└── tools/
-    ├── validate_project.gd
-    ├── validate_movement.gd
-    ├── validate_city.gd
-    ├── validate_city_runtime.gd
-    └── capture_city_views.gd
+	│   │   ├── poi_icons.gd                        # glifo vetorial por categoria
+	│   │   ├── gps_router.gd
+	│   │   ├── minimap.gd
+	│   │   ├── minimap_proxy_builder.gd
+	│   │   └── full_map.gd                         # mapa completo (tecla M)
+	│   ├── player/ (inalterado, exceto `initial_yaw_deg` opcional)
+	│   └── testing/movement_test_arena.gd
+	├── shaders/{facade,water,minimap_mask}.gdshader
+	└── tools/
+	    ├── validate_project.gd
+	    ├── validate_movement.gd
+	    ├── validate_city.gd
+	    ├── validate_city_runtime.gd
+	    └── capture_city_views.gd
 ```
 
 ---
@@ -223,14 +230,74 @@ MyGameMyLife/
 - **Circular**, canto inferior esquerdo, ~220 px, fundo cinza-claro.
 - Ruas e avenidas legíveis (maquete 3D simplificada em `SubViewport` com
   `own_world_3d`, portanto **sem custo de sombra/névoa do mundo real**).
-- **POIs em azul-claro**, **rota em laranja**, **destino destacado**,
-  **indicador do jogador** no centro.
+  Em 25 km² a maquete é montada com **um MultiMesh por camada** (1 draw call
+  por camada), não um nó por via/quadra.
+- **POIs com ícone próprio por categoria** (azul-claro), **rota em laranja**,
+  **destino destacado**, **indicador do jogador** no centro.
 - **Rotaciona conforme a direção do personagem** e acompanha a posição.
-- Atualização a 20 Hz (não por frame).
-- **GPS por ruas**: `G` escolhe o destino mais próximo, o caminho é resolvido
-  com **A\* no grafo direcionado** (respeita mão única, prefere avenidas pela
-  velocidade de projeto) e nunca é uma linha reta. Exemplo medido: rota de
-  **10.403 m** contra **8.788 m** em linha reta, passando por 27 cruzamentos.
+- Consulta **apenas os POIs dentro do raio visível** (índice espacial).
+- **GPS por ruas**: o destino é escolhido no mapa (tecla `M`); o caminho é
+  resolvido com **A\* no grafo direcionado** (respeita mão única, prefere
+  avenidas pela velocidade de projeto) e nunca é uma linha reta. Exemplo
+  medido em 25 km²: rota de **5.190 m** contra **3.655 m** em linha reta,
+  passando por 20 cruzamentos.
+
+---
+
+## Módulo 03 — Cidade 25 km², Mapa e GPS
+
+### Escala e estrutura
+
+- Cidade fictícia **5.000 × 5.000 m = 25 km²**. Escala e malha vêm de
+  `CityConfig` (`extent_x`, `extent_z`, `street_spacing`); nada de coordenadas
+  mágicas. Malha viária de 250 m, com avenidas a cada ~1 km e arteriais a
+  cada ~3 km.
+- **9 regiões** (centro financeiro, comercial, alto padrão, classe média,
+  popular, industrial, lazer, subúrbio, expansão) atribuídas por distância
+  normalizada por eixo + ruído, com a orla recebendo alto padrão e lazer.
+- **Litoral de 800 m** (80 m de praia + 720 m de mar, proporção 9:1) e **rio**
+  sinuoso de 60 m com pontes em toda via que o cruza.
+- **Streaming por chunks** de 250 m: 20 × 20 = **400 chunks**, apenas 9 ativos
+  por padrão (3 × 3 ao redor do jogador). Índice espacial evita varrer a
+  cidade inteira por chunk.
+
+### Limites físicos
+
+- Barreiras invisíveis e espessas nos **quatro lados** do mapa
+  (`WorldBoundaries`), alinhadas ao limite jogável. O mar já tem parede
+  própria.
+- Rede de segurança: se o jogador cair abaixo de `KILL_PLANE_Y` ou ficar fora
+  da área jogável, é devolvido ao spawn.
+- A contenção é **física**, sem paredes visíveis: o limite visual continua
+  sendo o cenário (serra, orla, terreno).
+
+### Pontos de interesse (marcadores)
+
+- **47 categorias** cadastradas em `EstablishmentDefs` (comércio e vestuário,
+  segurança e serviços, alimentação, automotivo, entretenimento,
+  infraestrutura e áreas naturais).
+- Cada POI tem **id único, nome, categoria, posição no mundo (Vector3) e
+  posição no mapa normalizada (Vector2), ícone e região**.
+- Duas famílias: **baseadas em prédio** (afinidade bairro × categoria, sem
+  aglomerar na mesma quadra) e **fixas/geográficas** (praia, marina, doca,
+  aeroporto, metrô, trem, ponto de ônibus, parque, área de natação).
+- **Um ícone vetorial próprio por categoria** (`PoiIcons`), sem repetir símbolo
+  entre categorias — desenhado por código, sem atlas de texturas.
+- Nesta etapa **não há comércio, interior, NPC ou economia**: os POIs são
+  apenas identificáveis e selecionáveis no mapa.
+
+### Mapa completo (tecla M)
+
+- Popup sobre o jogo; **representação 2D própria** desenhada a partir de
+  `CityMapData` (água, quadras, regiões, vias, POIs, rota, jogador) — **não** é
+  screenshot da câmera, e funciona mesmo com a cidade descarregada.
+- **Cursor liberado dentro da janela** ao abrir (o mouse não gira a câmera);
+  o jogador é congelado enquanto o mapa está aberto.
+- **Clique num estabelecimento**: destaca, mostra nome/categoria/região e
+  permite **definir como destino do GPS**. Botões de **Limpar rota** e
+  **Fechar (M)**.
+- **Legenda** de categorias com ícones.
+- Fecha com `M`, `Esc` ou pelo botão; o cursor é recapturado.
 
 ---
 

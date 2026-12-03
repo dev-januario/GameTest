@@ -1,11 +1,15 @@
 extends RefCounted
 class_name MinimapProxyBuilder
-## Constrói a "maquete" 3D usada pelo minimapa.
+## Constrói a "maquete" 3D usada pelo minimapa e pelo mapa completo.
 ##
 ## O minimapa é um SubViewport com `own_world_3d = true`: ele tem o próprio
 ## mundo, com apenas as peças simplificadas que importam para leitura do mapa
 ## (lajes de asfalto, quarteirões, água, parques). Assim o minimapa não paga
 ## sombra, névoa nem iluminação do mundo real — custo baixíssimo em PC básico.
+##
+## Em 25 km² há milhares de vias e quadras: usar um MeshInstance3D por peça
+## geraria milhares de draw calls. Por isso cada camada vira UM MultiMesh
+## (1 draw call por camada) com instâncias unitárias escaladas.
 
 const MINIMAP_MATERIALS := {
 	"asphalt": Color(0.42, 0.43, 0.45),
@@ -43,6 +47,7 @@ static func build(data: CityMapData, viewport: SubViewport) -> Node3D:
 	bg_plane.material = bg_mat
 	bg.mesh = bg_plane
 	bg.position = Vector3(b.get_center().x, -0.30, b.get_center().y)
+	bg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(bg)
 
 	_build_water(data, root, mats)
@@ -53,23 +58,26 @@ static func build(data: CityMapData, viewport: SubViewport) -> Node3D:
 
 
 static func _build_water(data: CityMapData, root: Node3D, mats: Dictionary) -> void:
+	var rects: Array = []
+	var water_mat: Material = mats["water"]
 	if not data.coast.is_empty():
 		var sea: Rect2 = data.coast.get("sea_rect", Rect2())
 		var beach: Rect2 = data.coast.get("beach_rect", Rect2())
-		_rect_mesh(root, sea, -0.10, mats["water"])
-		_rect_mesh(root, beach, -0.12, mats["sand"])
+		_mm_rects(root, [sea], -0.10, mats["water"], "Sea")
+		_mm_rects(root, [beach], -0.12, mats["sand"], "Beach")
 	if not data.river.is_empty() and bool(data.river.get("enabled", false)):
-		for water in data.river.get("water_rects", []):
-			_rect_mesh(root, water, -0.08, mats["river"])
+		_mm_rects(root, data.river.get("water_rects", []), -0.08, mats["river"], "River")
+	if rects.is_empty():
+		pass
 
 
 static func _build_roads(data: CityMapData, root: Node3D, mats: Dictionary) -> void:
+	var asphalt: Array[Rect2] = []
+	var highway: Array[Rect2] = []
 	for road in data.roads:
 		var a: Vector2 = road["a"]
 		var b: Vector2 = road["b"]
 		var half := float(road["width"]) * 0.5
-		var mat: Material = mats["highway"] \
-			if int(road["class"]) == CityTypes.RoadClass.HIGHWAY else mats["asphalt"]
 		var rect: Rect2
 		if absf(b.x - a.x) < 0.01:
 			rect = Rect2(Vector2(a.x - half, minf(a.y, b.y)),
@@ -77,14 +85,25 @@ static func _build_roads(data: CityMapData, root: Node3D, mats: Dictionary) -> v
 		else:
 			rect = Rect2(Vector2(minf(a.x, b.x), a.y - half),
 				Vector2(absf(b.x - a.x), half * 2.0))
-		_rect_mesh(root, rect, -0.06, mat)
+		if int(road["class"]) == CityTypes.RoadClass.HIGHWAY:
+			highway.append(rect)
+		else:
+			asphalt.append(rect)
+	_mm_rects(root, asphalt, -0.06, mats["asphalt"], "Roads")
+	_mm_rects(root, highway, -0.055, mats["highway"], "Highways")
 
 
 static func _build_blocks(data: CityMapData, root: Node3D, mats: Dictionary) -> void:
+	var blocks: Array[Rect2] = []
+	var parks: Array[Rect2] = []
 	for block in data.blocks:
 		var r: Rect2 = block["rect"]
-		var mat: Material = mats["park"] if block.get("park", false) else mats["block"]
-		_rect_mesh(root, r, -0.04, mat)
+		if block.get("park", false):
+			parks.append(r)
+		else:
+			blocks.append(r)
+	_mm_rects(root, blocks, -0.04, mats["block"], "Blocks")
+	_mm_rects(root, parks, -0.038, mats["park"], "Parks")
 
 
 static func _build_sea_wall(data: CityMapData, root: Node3D) -> void:
@@ -94,17 +113,33 @@ static func _build_sea_wall(data: CityMapData, root: Node3D) -> void:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = Color(0.28, 0.30, 0.32)
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_rect_mesh(root, wall, -0.02, m)
+	_mm_rects(root, [wall], -0.02, m, "SeaWall")
 
 
-static func _rect_mesh(root: Node3D, rect: Rect2, y: float, mat: Material) -> void:
-	if rect.size.x <= 0.01 or rect.size.y <= 0.01:
+## Um único MultiMesh de planos unitários (1 draw call) escalados por instância.
+static func _mm_rects(root: Node3D, rects: Array, y: float, mat: Material,
+		node_name: String) -> void:
+	var valid: Array[Rect2] = []
+	for r in rects:
+		var rect: Rect2 = r
+		if rect.size.x > 0.01 and rect.size.y > 0.01:
+			valid.append(rect)
+	if valid.is_empty():
 		return
-	var mi := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
-	plane.size = rect.size
+	plane.size = Vector2.ONE
 	plane.material = mat
-	mi.mesh = plane
-	mi.position = Vector3(rect.get_center().x, y, rect.get_center().y)
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	root.add_child(mi)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = plane
+	mm.instance_count = valid.size()
+	var node := MultiMeshInstance3D.new()
+	node.name = node_name
+	node.multimesh = mm
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for i in valid.size():
+		var rect: Rect2 = valid[i]
+		mm.set_instance_transform(i, Transform3D(
+			Basis.from_scale(Vector3(rect.size.x, 1.0, rect.size.y)),
+			Vector3(rect.get_center().x, y, rect.get_center().y)))
+	root.add_child(node)

@@ -4,13 +4,15 @@ class_name PoiRegistry
 ##
 ## Mantém os POIs em ordem estável e oferece consultas por categoria, por
 ## proximidade e por índice — usado pelo minimapa (marcadores), pelo GPS
-## (destinos) e pela HUD.
+## (destinos), pelo mapa completo (tecla M) e pela HUD.
 
 var _pois: Array[Dictionary] = []
 var _by_category: Dictionary = {}
+var _data: CityMapData
 
 
 func build(data: CityMapData) -> void:
+	_data = data
 	_pois.clear()
 	_by_category.clear()
 	for poi in data.pois:
@@ -38,6 +40,24 @@ func get_poi(index: int) -> Dictionary:
 	if index < 0 or index >= _pois.size():
 		return {}
 	return _pois[index]
+
+
+## POIs nas proximidades de uma posição (usa o índice espacial do CityMapData).
+func near(position: Vector3, radius: float, category: String = "") -> Array[Dictionary]:
+	if _data != null:
+		return _data.pois_near(position, radius, category)
+	# Fallback sem índice (mapa pequeno ou dados não indexados).
+	var out: Array[Dictionary] = []
+	var r2 := radius * radius
+	for poi in _pois:
+		if category != "" and String(poi["category"]) != category:
+			continue
+		var p: Vector3 = poi["pos"]
+		var dx := p.x - position.x
+		var dz := p.z - position.z
+		if dx * dx + dz * dz <= r2:
+			out.append(poi)
+	return out
 
 
 ## POI mais próximo de uma posição, opcionalmente filtrando por categoria.
@@ -68,6 +88,16 @@ func sorted_by_distance(position: Vector3, limit: int = 12) -> Array[Dictionary]
 	for i in mini(limit, copy.size()):
 		out.append(copy[i])
 	return out
+
+
+## Todos os POIs de uma categoria, ordenados por nome (para a legenda do mapa).
+func categories_present() -> Array[String]:
+	var cats: Array[String] = []
+	for c in _by_category.keys():
+		if not (_by_category[c] as Array).is_empty():
+			cats.append(String(c))
+	cats.sort()
+	return cats
 
 
 func label_for(poi: Dictionary) -> String:
