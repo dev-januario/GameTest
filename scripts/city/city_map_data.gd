@@ -50,6 +50,10 @@ var trevos: Array[Dictionary] = []
 var viaducts: Array[Dictionary] = []
 ## Zona sob o viaduto livre de construções.
 var viaduct_park_zone: Rect2 = Rect2()
+## Ilha (contorno irregular): {polygon: PackedVector2Array, grid: PackedByteArray,
+##   grid_origin, grid_cell, grid_w, grid_h, area_m2, east_x}.
+## Fonte ÚNICA de verdade da forma da cidade. Vazio = cidade retangular legada.
+var island: Dictionary = {}
 
 
 func bounds() -> Rect2:
@@ -90,6 +94,9 @@ func is_water(point: Vector2) -> bool:
 		var sea_rect: Rect2 = coast.get("sea_rect", Rect2())
 		if sea_rect.has_point(point):
 			return true
+	# Fora da ilha = mar (a cidade é insular). A praia fica DENTRO da ilha.
+	if not island.is_empty() and not IslandBuilder.contains(island, point):
+		return true
 	if not river.is_empty() and bool(river.get("enabled", false)):
 		for rect in river.get("water_rects", []):
 			if (rect as Rect2).has_point(point):
@@ -101,7 +108,18 @@ func is_water(point: Vector2) -> bool:
 func is_beach(point: Vector2) -> bool:
 	if coast.is_empty():
 		return false
-	return (coast.get("beach_rect", Rect2()) as Rect2).has_point(point)
+	var beach: Rect2 = coast.get("beach_rect", Rect2())
+	if not beach.has_point(point):
+		return false
+	# Com a ilha, a praia é a interseção entre a faixa litorânea e a terra.
+	if not island.is_empty() and not IslandBuilder.contains(island, point):
+		return false
+	return true
+
+
+## True se o ponto é terra firme (dentro da ilha, fora do rio e do mar).
+func is_land(point: Vector2) -> bool:
+	return not is_water(point)
 
 
 ## Profundidade da água (m) em um ponto do plano. 0 = terra firme.
@@ -115,6 +133,12 @@ func water_depth_at(point: Vector2) -> float:
 		for rect in river.get("water_rects", []):
 			if (rect as Rect2).has_point(point):
 				return float(river.get("depth", 0.30))
+	# Fora da ilha (mar aberto): fundo — obriga nadar.
+	if not island.is_empty() and not IslandBuilder.contains(island, point):
+		# Faixa rasa de transição logo após a costa, para molhar os pés.
+		if _near_island_edge(point, 6.0):
+			return 0.25
+		return 3.4
 	if coast.is_empty():
 		return 0.0
 	var wade: Rect2 = coast.get("wade_rect", Rect2())
@@ -124,6 +148,17 @@ func water_depth_at(point: Vector2) -> float:
 	if sea.has_point(point):
 		return float(coast.get("deep_depth", 3.4))
 	return 0.0
+
+
+## True se `point` está a menos de `radius` metros da terra da ilha.
+func _near_island_edge(point: Vector2, radius: float) -> bool:
+	var probes := 8
+	for k in probes:
+		var ang := TAU * float(k) / float(probes)
+		var p := point + Vector2(cos(ang), sin(ang)) * radius
+		if IslandBuilder.contains(island, p):
+			return true
+	return false
 
 
 func poi_count(category: String) -> int:

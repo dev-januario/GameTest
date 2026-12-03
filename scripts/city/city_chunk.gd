@@ -31,9 +31,11 @@ var _deep_sea_rects: Array[Rect2] = []
 ## consiga sair da água andando — enquanto não houver natação.
 const WATER_BED_DEPTH: float = -0.25
 ## Profundidade do leito do rio (m abaixo do nível da rua).
-## Deve ficar ABAIXO do step_height do jogador (0,32 m) para que ele consiga
-## entrar e sair da água andando enquanto não houver natação.
-const RIVER_BED_DEPTH: float = 0.30
+## Deve ficar BEM ABAIXO do step_height do jogador (0,32 m) para que ele consiga
+## entrar e sair da água andando enquanto não houver natação. Usar 0,30 deixava
+## só 0,02 m de margem e o jogador ficava preso na margem com a física real;
+## 0,15 m garante subida confortável (a profundidade VISUAL vem do shader).
+const RIVER_BED_DEPTH: float = 0.15
 ## Largura (m) da faixa rasa onde se pode entrar no mar a partir da praia.
 const WADE_WIDTH: float = 6.0
 ## Altura (m) da barreira invisível no limite da faixa rasa.

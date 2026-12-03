@@ -95,9 +95,72 @@ const FIXED_TARGET := {
 	"subway": 5, "train_station": 4,
 }
 
-## Ícones do mapa são todos azul-claro (identidade visual do módulo). A
-## diferenciação entre categorias é feita pela FORMA do ícone (ver PoiIcons).
+## Ícones do mapa: cada GRUPO de categoria tem uma cor própria, para
+## identificação visual imediata na legenda e no mapa. A diferenciação fina
+## dentro do grupo continua sendo feita pela FORMA do ícone (ver PoiIcons).
 const ICON_COLOR := Color(0.62, 0.86, 1.00)
+
+## Cor por grupo semântico de categoria.
+const CATEGORY_GROUP_COLOR := {
+	# Vestuário / moda — roxo
+	"clothing_casual": Color(0.55, 0.40, 0.85),
+	"clothing_sports": Color(0.55, 0.40, 0.85),
+	"luxury": Color(0.55, 0.40, 0.85),
+	"thrift": Color(0.55, 0.40, 0.85),
+	"beachwear": Color(0.55, 0.40, 0.85),
+	"pawnshop": Color(0.55, 0.40, 0.85),
+	"accessories": Color(0.55, 0.40, 0.85),
+	# Armas / segurança privada — grafite
+	"gun_shop": Color(0.35, 0.38, 0.45),
+	"gun_shop_premium": Color(0.35, 0.38, 0.45),
+	"hunting": Color(0.35, 0.38, 0.45),
+	# Beleza — rosa
+	"barber": Color(0.90, 0.45, 0.65),
+	"salon": Color(0.90, 0.45, 0.65),
+	"tattoo": Color(0.90, 0.45, 0.65),
+	# Saúde — vermelho
+	"pharmacy": Color(0.88, 0.25, 0.28),
+	"hospital": Color(0.88, 0.25, 0.28),
+	# Alimentação — laranja
+	"restaurant": Color(0.95, 0.55, 0.15),
+	"snack": Color(0.95, 0.55, 0.15),
+	"drive_thru": Color(0.95, 0.55, 0.15),
+	"bar": Color(0.95, 0.55, 0.15),
+	"pub": Color(0.95, 0.55, 0.15),
+	"liquor": Color(0.95, 0.55, 0.15),
+	# Mercado / conveniência — verde
+	"convenience": Color(0.25, 0.65, 0.40),
+	"supermarket": Color(0.25, 0.65, 0.40),
+	"grocery": Color(0.25, 0.65, 0.40),
+	# Combustível / automotivo — âmbar escuro
+	"fuel": Color(0.80, 0.60, 0.10),
+	"dealership": Color(0.80, 0.60, 0.10),
+	"mechanic": Color(0.80, 0.60, 0.10),
+	# Entretenimento / esporte — magenta
+	"gym": Color(0.85, 0.30, 0.60),
+	"fight_center": Color(0.85, 0.30, 0.60),
+	"nightclub": Color(0.85, 0.30, 0.60),
+	"adult_club": Color(0.85, 0.30, 0.60),
+	"amusement_park": Color(0.85, 0.30, 0.60),
+	"cinema": Color(0.85, 0.30, 0.60),
+	# Transporte / infraestrutura — azul
+	"airport": Color(0.20, 0.50, 0.90),
+	"heliport": Color(0.20, 0.50, 0.90),
+	"marina": Color(0.20, 0.50, 0.90),
+	"dock": Color(0.20, 0.50, 0.90),
+	"subway": Color(0.20, 0.50, 0.90),
+	"train_station": Color(0.20, 0.50, 0.90),
+	"bus_stop": Color(0.20, 0.50, 0.90),
+	# Serviços civis — azul-escuro
+	"bank": Color(0.15, 0.35, 0.70),
+	"jewelry": Color(0.15, 0.35, 0.70),
+	"police": Color(0.15, 0.35, 0.70),
+	# Natureza / lazer — verde-água
+	"beach": Color(0.15, 0.70, 0.70),
+	"waterfront_leisure": Color(0.15, 0.70, 0.70),
+	"swim_test_area": Color(0.15, 0.70, 0.70),
+	"park": Color(0.30, 0.70, 0.35),
+}
 
 ## Afinidade categoria -> regiões preferidas (peso maior = mais provável).
 ## Só categorias baseadas em prédio aparecem aqui.
@@ -308,8 +371,66 @@ static func label(category: String) -> String:
 	return String(LABEL.get(category, category))
 
 
-static func icon_color(_category: String) -> Color:
-	return ICON_COLOR
+## Descrição curta para a legenda do mapa (o que é / para que serve).
+## Quando não houver entrada específica, devolve string vazia (a legenda então
+## mostra apenas o nome da categoria).
+const DESCRIPTION := {
+	"clothing_casual": "Roupas do dia a dia",
+	"clothing_sports": "Artigos esportivos",
+	"luxury": "Moda de alto padrão",
+	"thrift": "Roupas usadas",
+	"beachwear": "Moda praia",
+	"pawnshop": "Penhores",
+	"accessories": "Bolsas e acessórios",
+	"gun_shop": "Armas e munição",
+	"gun_shop_premium": "Armas de elite",
+	"hunting": "Equipamento de caça",
+	"barber": "Corte e barba",
+	"salon": "Cabelo e estética",
+	"tattoo": "Tatuagem e piercing",
+	"pharmacy": "Medicamentos",
+	"restaurant": "Refeições",
+	"snack": "Comida rápida",
+	"drive_thru": "Comida sem descer",
+	"bar": "Bebidas e petiscos",
+	"pub": "Cerveja e petiscos",
+	"liquor": "Bebidas alcoólicas",
+	"convenience": "Loja de conveniência",
+	"supermarket": "Compras do mês",
+	"grocery": "Mercearia",
+	"fuel": "Combustível",
+	"dealership": "Venda de veículos",
+	"mechanic": "Reparos automotivos",
+	"gym": "Treino e musculação",
+	"fight_center": "Artes marciais",
+	"nightclub": "Vida noturna",
+	"adult_club": "Clube adulto",
+	"amusement_park": "Parque de diversões",
+	"cinema": "Filmes",
+	"airport": "Voo comercial",
+	"heliport": "Pouso de helicópteros",
+	"marina": "Atracação de barcos",
+	"dock": "Operações portuárias",
+	"subway": "Transporte subterrâneo",
+	"train_station": "Trem de passageiros",
+	"bus_stop": "Parada de ônibus",
+	"bank": "Serviços bancários",
+	"jewelry": "Joias e relógios",
+	"hospital": "Atendimento médico",
+	"police": "Segurança pública",
+	"beach": "Orla e banho de mar",
+	"waterfront_leisure": "Lazer beira-mar",
+	"swim_test_area": "Área de natação",
+	"park": "Área verde",
+}
+
+
+static func description(category: String) -> String:
+	return String(DESCRIPTION.get(category, ""))
+
+
+static func icon_color(category: String) -> Color:
+	return CATEGORY_GROUP_COLOR.get(category, ICON_COLOR)
 
 
 static func is_fixed(category: String) -> bool:

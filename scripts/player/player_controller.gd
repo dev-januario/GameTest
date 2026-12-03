@@ -151,9 +151,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if event is InputEventMouseMotion:
-		# Cursor liberado (mapa completo, menu): não gira a câmera.
-		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
-			return
+		# O estado de captura é autoritativo via _mouse_captured (a HUD é a
+		# única dona de Input.mouse_mode). Não re-lemos o modo global aqui.
 		var motion := event as InputEventMouseMotion
 		_spring_arm.rotation.y -= deg_to_rad(motion.relative.x * mouse_sensitivity_deg)
 		_pitch_deg = clampf(_pitch_deg - motion.relative.y * mouse_sensitivity_deg, pitch_min, pitch_max)
@@ -755,14 +754,42 @@ func is_swimming() -> bool:
 	return _swimming
 
 
-## Congela/descongela a simulação do jogador (usado pelo mapa completo).
-## Enquanto congelado, nenhum input de movimento/câmera é processado.
+## Congela/descongela a simulação do jogador (usado pela HUD quando uma UI
+## modal — como o mapa — está aberta). Enquanto congelado, nenhum input de
+## movimento/câmera é processado.
+##
+## A HUD é a autoridade do mouse: ela define Input.mouse_mode ANTES de chamar
+## este método. Ao descongelar, apenas sincronizamos o flag interno com o modo
+## atual e limpamos estados de entrada que possam ter ficado presos, para que o
+## personagem volte a responder imediatamente — sem continuar andando/correndo.
 func set_gameplay_frozen(frozen: bool) -> void:
 	set_physics_process(not frozen)
 	set_process(not frozen)
+	set_process_unhandled_input(not frozen)
 	if frozen:
+		# Descarta qualquer movimento residual e estado de ação pressionada.
 		velocity = Vector3.ZERO
 		_current_speed = 0.0
+		_intended_horizontal = Vector3.ZERO
+		_jump_buffer = 0.0
+		_coyote = 0.0
+		_run_intensity = 0
+		_crouch_wanted = false
+		_stealth = false
+		speed_changed.emit(0.0)
+	else:
+		# Retomada de gameplay: a HUD já recolocou o mouse em CAPTURED. Marcamos
+		# a captura explicitamente (não dependemos da leitura de Input.mouse_mode,
+		# que é instável em headless) e zeramos buffers/estado de entrada.
+		_mouse_captured = true
+		_jump_buffer = 0.0
+		_coyote = 0.0
+		velocity = Vector3.ZERO
+		_current_speed = 0.0
+		_intended_horizontal = Vector3.ZERO
+		# Evita "andar sozinho": se a tecla ficou presa, o próximo frame de
+		# física lerá o estado real do teclado e recomeçará do repouso.
+		_state.change(MovementStateMachine.State.IDLE)
 
 
 # ------------------------------------------------------------- API ---------

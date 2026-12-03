@@ -578,8 +578,8 @@ func _test_full_map() -> void:
 	_check(Input.mouse_mode == Input.MOUSE_MODE_VISIBLE,
 		"10d. Cursor liberado ao abrir o mapa")
 	# O mapa é uma representação própria (não screenshot): desenha POIs.
-	_check(map._poi_screen.size() > 0,
-		"10e. Mapa completo desenha os POIs (%d)" % map._poi_screen.size())
+	_check(map._draw_items.size() > 0,
+		"10e. Mapa completo desenha os POIs (%d)" % map._draw_items.size())
 	_check(map._registry != null and map._registry.categories_present().size() >= 30,
 		"10f. Legenda cobre as categorias (%d)" %
 		(map._registry.categories_present().size() if map._registry else 0))
@@ -587,6 +587,12 @@ func _test_full_map() -> void:
 	var some := map._registry.nearest(_player.global_position)
 	map.select_poi(some)
 	_check(not map._selected.is_empty(), "10g. POI selecionável no mapa")
+	# Zoom funciona (afastar/aproximar) e restaura.
+	var z0: float = map._zoom
+	map._zoom_by(map.ZOOM_STEP, Vector2.INF)
+	_check(map._zoom > z0, "10i. Zoom aproxima (%.2f×)" % map._zoom)
+	map._reset_view()
+	_check(is_equal_approx(map._zoom, map.ZOOM_MIN), "10j. Zoom restaura enquadramento")
 	map.close()
 	await process_frame
 	_check(not map.is_open(), "10h. Mapa fecha e devolve o controle")

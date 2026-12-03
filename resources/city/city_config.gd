@@ -65,7 +65,13 @@ class_name CityConfig
 
 @export_group("Vias")
 ## Espaçamento da malha viária (m). Define o tamanho das quadras.
-@export var street_spacing: float = 250.0
+##
+## ESCALA URBANA: 150 m produz quadras de ~140 m (medianas), o padrão de uma
+## cidade real caminhável — o jogador atravessa uma quadra em poucos segundos.
+## Valores altos (250 m+) deixavam a cidade com poucas ruas e deslocamento
+## arrastado. As avenidas estruturais seguem a cada 4 ruas (~600 m) e as
+## arteriais a cada 3 avenidas (~1.800 m).
+@export var street_spacing: float = 150.0
 ## Espaçamento médio entre vias estruturais (m) — reservado.
 @export var avenue_spacing: float = 1000.0
 ## Profundidade máxima de lote (m).

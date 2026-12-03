@@ -210,11 +210,12 @@ func _draw_overlay() -> void:
 	# Rota em laranja.
 	if _route_screen.size() >= 2:
 		_overlay.draw_polyline(_route_screen, ROUTE_COLOR, 4.0, true)
-	# Pontos de interesse: ícone próprio por categoria (azul-claro).
+	# Pontos de interesse: ícone próprio por categoria, com a mesma cor
+	# categórica usada no mapa completo (identidade visual consistente).
 	for i in _poi_screen.size():
 		var p: Vector2 = _poi_screen[i]
 		var cat := _poi_categories[i] if i < _poi_categories.size() else ""
-		PoiIcons.draw_icon(_overlay, cat, p, 6.0, POI_COLOR)
+		PoiIcons.draw_badge(_overlay, cat, p, 6.5, EstablishmentDefs.icon_color(cat))
 	# Destino destacado.
 	if _gps != null and _gps.is_active():
 		var target: Vector3 = _gps.route["target_pos"]

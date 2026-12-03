@@ -53,6 +53,11 @@ func generate() -> void:
 	await get_tree().process_frame
 	WaterBuilder.new().build(config, data_local)
 
+	_report(0.22, "Modelando a ilha…")
+	await get_tree().process_frame
+	IslandBuilder.build(config, data_local)
+	IslandBuilder.clip_river_to_island(data_local)
+
 	_report(0.35, "Abrindo avenidas e ruas…")
 	await get_tree().process_frame
 	RoadNetworkBuilder.new().build(config, data_local)
@@ -68,6 +73,7 @@ func generate() -> void:
 	_report(0.86, "Instalando estabelecimentos…")
 	await get_tree().process_frame
 	PoiPlacer.new().place(config, data_local)
+	CityGenerator._relocate_spawn_to_urban_core(data_local)
 
 	_report(0.94, "Calculando rotas…")
 	await get_tree().process_frame
@@ -119,8 +125,14 @@ func _build_ground() -> void:
 	ground.collision_mask = 0
 	add_child(ground)
 
-	var land := WaterBuilder.new().land_rect(data)
+	# Com a ilha, o chão segue o contorno irregular (não pode ser um retângulo:
+	# o jogador andaria sobre o mar). Monta faixas horizontais de terra a partir
+	# da grade da ilha, descontando o rio, e gera colisão + malha por faixa.
+	if not data.island.is_empty():
+		_build_island_ground(ground)
+		return
 
+	var land := WaterBuilder.new().land_rect(data)
 	_build_ground_collision(ground, land)
 
 	# Malha do chão apenas em terra firme (a água tem superfície própria).
@@ -135,6 +147,113 @@ func _build_ground() -> void:
 	mesh.position = Vector3(land.get_center().x, 0.01, land.get_center().y)
 	mesh.name = "GroundMesh"
 	add_child(mesh)
+
+
+## Chão da ilha: percorre a grade, funde células de terra em faixas por linha
+## (descontando o rio) e cria colisão + malha única (ArrayMesh).
+func _build_island_ground(ground: StaticBody3D) -> void:
+	var island: Dictionary = data.island
+	var origin: Vector2 = island.get("grid_origin", Vector2.ZERO)
+	var cell: float = float(island.get("grid_cell", 12.5))
+	var gw: int = int(island.get("grid_w", 0))
+	var gh: int = int(island.get("grid_h", 0))
+	var grid: PackedByteArray = island["grid"]
+	if gw <= 0 or gh <= 0:
+		return
+
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.34, 0.36, 0.30)
+	mat.roughness = 0.98
+
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var indices := PackedInt32Array()
+	var y := 0.0
+
+	for cz in gh:
+		var base := cz * gw
+		var cx := 0
+		while cx < gw:
+			# Pula células de água/mar.
+			if grid[base + cx] == 0:
+				cx += 1
+				continue
+			# Início de uma faixa contígua de terra nesta linha.
+			var run_start := cx
+			while cx < gw and grid[base + cx] == 1:
+				cx += 1
+			var run_end := cx  # exclusivo
+			# Faixa desta linha de células: profundidade = célula inteira em Z.
+			var z0 := origin.y + cz * cell
+			var z1 := z0 + cell
+			var zc := (z0 + z1) * 0.5
+			for seg in _split_run_around_river(origin.x + run_start * cell,
+					origin.x + run_end * cell, zc):
+				var sx0: float = seg.x
+				var sx1: float = seg.y
+				var rect := Rect2(Vector2(sx0, z0), Vector2(sx1 - sx0, cell))
+				if rect.size.x <= 0.1:
+					continue
+				_add_ground_box(ground, rect)
+				# Quad (2 triângulos) no topo.
+				var vi := verts.size()
+				verts.append(Vector3(rect.position.x, y, rect.position.y))
+				verts.append(Vector3(rect.end.x, y, rect.position.y))
+				verts.append(Vector3(rect.end.x, y, rect.end.y))
+				verts.append(Vector3(rect.position.x, y, rect.end.y))
+				for k in 4:
+					normals.append(Vector3.UP)
+				indices.append(vi)
+				indices.append(vi + 1)
+				indices.append(vi + 2)
+				indices.append(vi)
+				indices.append(vi + 2)
+				indices.append(vi + 3)
+
+	if verts.is_empty():
+		return
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	am.surface_set_material(0, mat)
+	var mesh := MeshInstance3D.new()
+	mesh.name = "GroundMesh"
+	mesh.mesh = am
+	add_child(mesh)
+
+
+## Divide uma faixa [x0,x1] (numa linha z) removendo os trechos de rio.
+## Devolve pares Vector2(início, fim) em X.
+##
+## As bordas do chão AVANÇAM ~1,5 m sobre o leito do rio (BANK_OVERLAP): a
+## grade de terra e a de água são amostradas em resoluções diferentes, então
+## sem essa sobreposição sobrava uma fresta sem colisão na margem e o jogador
+## ficava preso ao tentar subir do leito para a rua. O rio (60 m) continua
+## fundo no centro; só a margem ganha um degrau sólido.
+func _split_run_around_river(x0: float, x1: float, z: float) -> Array[Vector2]:
+	const BANK_OVERLAP := 1.5
+	var out: Array[Vector2] = []
+	if data.river.is_empty() or not bool(data.river.get("enabled", false)):
+		out.append(Vector2(x0, x1))
+		return out
+	var cut: Array[Vector2] = []
+	for water in data.river.get("water_rects", []):
+		var r: Rect2 = water
+		if z >= r.position.y - 0.5 and z <= r.end.y + 0.5:
+			cut.append(Vector2(r.position.x, r.end.x))
+	cut.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
+	var cursor := x0
+	for c in cut:
+		if c.x > cursor + 0.5:
+			out.append(Vector2(cursor, minf(c.x + BANK_OVERLAP, x1)))
+		cursor = maxf(cursor, c.y - BANK_OVERLAP)
+	if x1 > cursor + 0.5:
+		out.append(Vector2(cursor, x1))
+	return out
 
 
 ## Colisão do chão em terra firme, EXCLUINDO o leito do rio.

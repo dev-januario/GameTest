@@ -1,14 +1,22 @@
 extends CanvasLayer
-## Interface do jogo.
+## Interface do jogo — e ÚNICO responsável pelo estado de entrada da UI.
 ##
 ## Camadas:
 ##  1. Cabeçalho com nome/versão (sempre visível).
 ##  2. Minimapa circular no canto inferior esquerdo, com GPS.
 ##  3. Painel de depuração (F1), alternável.
-##  4. Mapa completo (tecla M), popup interativo com seleção de destino GPS.
+##  4. Mapa completo (tecla M), painel centralizado com seleção de destino GPS.
+##
+## CONTROLE DE ENTRADA (ponto único):
+## A HUD observa os sinais `opened`/`closed` do mapa e aplica o estado de
+## entrada correspondente (mouse, congelamento do jogador). O mapa e o jogador
+## NÃO alteram o mouse por conta própria — assim nunca há dois scripts
+## disputando Input.mouse_mode, e o jogador volta a responder ao fechar.
 
 const GameInfo := preload("res://scripts/core/game_info.gd")
 const FullMapScript := preload("res://scripts/map/full_map.gd")
+
+enum UiState { GAMEPLAY, MAP_OPEN }
 
 @onready var _title: Label = $Root/TopLeft/VBox/Title
 @onready var _subtitle: Label = $Root/TopLeft/VBox/Subtitle
@@ -27,6 +35,7 @@ var _debug_visible: bool = true
 var _refresh_accum: float = 0.0
 var _map_ready: bool = false
 var _full_map: FullMap = null
+var _state: int = UiState.GAMEPLAY
 
 
 func _ready() -> void:
@@ -39,11 +48,13 @@ func _ready() -> void:
 	_attach_world()
 
 
-## Cria o mapa completo como camada própria, oculta até a tecla M.
+## Cria o mapa completo como camada própria, oculto até a tecla M.
 func _build_full_map() -> void:
 	_full_map = FullMapScript.new()
 	_full_map.name = "FullMap"
 	add_child(_full_map)
+	_full_map.opened.connect(_on_map_opened)
+	_full_map.closed.connect(_on_map_closed)
 	_full_map.destination_requested.connect(_on_map_destination)
 	_full_map.route_cleared.connect(_on_map_clear_route)
 
@@ -86,7 +97,7 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	# Mapa completo tem prioridade: enquanto aberto, ele captura o mouse.
+	# Mapa completo tem prioridade: enquanto aberto, M/ESC fecham o mapa.
 	if _full_map != null and _full_map.is_open():
 		if event.is_action_pressed("map_toggle") or event.is_action_pressed("ui_cancel"):
 			_full_map.close()
@@ -100,16 +111,38 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("map_toggle"):
 		if _full_map != null:
 			_full_map.toggle()
-			_set_player_frozen(_full_map.is_open())
 		get_viewport().set_input_as_handled()
 		return
 
 
-## Congela a simulação do jogador enquanto o mapa está aberto.
+# ------------------------------------------------ Estado de entrada (único) --
+
+## Aplica um estado de UI de forma centralizada: mouse, congelamento do jogador
+## e sincronização de input. Toda transição de mapa passa por aqui.
+func _apply_state(state: int) -> void:
+	_state = state
+	var in_gameplay := state == UiState.GAMEPLAY
+	# 1) Mouse: capturado no gameplay, visível com UI aberta.
+	Input.mouse_mode = (Input.MOUSE_MODE_CAPTURED if in_gameplay
+		else Input.MOUSE_MODE_VISIBLE)
+	# 2) Jogador: congelado quando a UI está aberta; ao descongelar ele limpa
+	#    estados de entrada presos e re-sincroniza a captura do mouse.
+	var p := get_tree().get_first_node_in_group("player")
+	if p != null and p.has_method("set_gameplay_frozen"):
+		p.call("set_gameplay_frozen", not in_gameplay)
+
+
+func _on_map_opened() -> void:
+	_apply_state(UiState.MAP_OPEN)
+
+
+func _on_map_closed() -> void:
+	_apply_state(UiState.GAMEPLAY)
+
+
+## Compat: mantido para chamadas externas; delega ao estado central.
 func _set_player_frozen(frozen: bool) -> void:
-	var player := get_tree().get_first_node_in_group("player")
-	if player != null and player.has_method("set_gameplay_frozen"):
-		player.call("set_gameplay_frozen", frozen)
+	_apply_state(UiState.MAP_OPEN if frozen else UiState.GAMEPLAY)
 
 
 ## Relógio no topo: mesma fonte de tempo do resto do jogo (DayNightCycle).

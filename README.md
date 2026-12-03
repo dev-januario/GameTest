@@ -9,7 +9,9 @@ Protótipo de mundo aberto 3D, single-player, câmera em terceira pessoa.
 > **rio** sinuoso de 60 m com pontes. Inclui limites físicos nos quatro lados,
 > ~47 categorias de pontos de interesse distribuídas pela cidade, minimapa
 > circular com ícones por categoria, **mapa completo na tecla M** (representação
-> 2D própria, com seleção de estabelecimentos por mouse) e **GPS por ruas**.
+> 2D própria, painel branco centralizado em 80% da tela, com legenda por
+> categoria, ícones uniformes e seleção de estabelecimentos por mouse) e
+> **GPS por ruas**.
 > A fundação e todos os sistemas de movimentação anteriores foram preservados.
 
 ---
@@ -62,13 +64,38 @@ godot --path . --script tools/capture_city_views.gd -- --out=/tmp/city
 | `Ctrl` | Agachar (mantém) / afundar na água |
 | `Alt` | Furtivo (alterna) |
 | `Espaço` | Pular / parkour contextual / subir na água |
-| `M` | **Abrir/fechar o mapa completo** (popup; libera o cursor) |
+| `M` | **Abrir/fechar o mapa completo** (painel centralizado; libera o cursor) |
 | Mouse | Câmera (no jogo) / clique em estabelecimento (mapa aberto) |
 | `Esc` | Fecha o mapa (quando aberto) / libera o cursor (no jogo) |
 | `F1` | Painel de debug (inclui chunks ativos) |
 
 > As teclas **N** (tempo) e **G** (ciclar GPS) foram **removidas**. O mapa e a
 > seleção de destino do GPS agora acontecem pela tecla **M**.
+>
+> **Mapa completo (M):** painel branco centralizado ocupando **90% da largura e
+> da altura**, dividido em **duas colunas** — (esquerda) o **mapa**, com ~72% da
+> área interna, alinhado à esquerda, usando toda a altura e **sem nenhum painel
+> sobreposto**; (direita) a **coluna lateral** com ~27% da área interna,
+> organizada verticalmente com as **informações do ponto de interesse** no topo
+> (ícone, nome, categoria, descrição, região, botões *Definir destino GPS* e
+> *Limpar rota*) e a **legenda** (ícone + nome + descrição por categoria) abaixo,
+> com rolagem independente. A largura da coluna lateral é proporcional (entre
+> 260 e 380 px) e se ajusta a diferentes resoluções. Recursos do mapa:
+> **zoom** com scroll do mouse e botões (− / + / ⤢), ancorado no cursor e
+> limitado ao território; **clustering** de POIs no zoom afastado (ícones
+> individuais ao aproximar); ícones de tamanho uniforme com cor por categoria;
+> rota GPS, marcador do jogador e barra de escala. A ilha é enquadrada com
+> margem de mar para a silhueta insular ficar evidente. Ao abrir, o cursor é
+> liberado e o personagem é congelado; ao fechar (M, Esc ou botão **✕ Fechar**),
+> o mouse volta a ser capturado e o personagem responde imediatamente — o estado
+> de entrada é controlado em um único lugar (a HUD).
+>
+> **Cidade insular:** o mundo deixou de ser um retângulo. A malha urbana ocupa
+> uma **ilha de contorno irregular** (baías, enseadas e praias no leste), cercada
+> de mar, com **quadras menores** (malha de 150 m, ~140 m de quadra) e
+> estabelecimentos distribuídos por afinidade de bairro. A mesma máscara de ilha
+> alimenta vias, quadras, prédios, chão físico, minimapa e mapa — todos
+> concordam entre si.
 
 ---
 

@@ -51,6 +51,7 @@ static func build(data: CityMapData, viewport: SubViewport) -> Node3D:
 	root.add_child(bg)
 
 	_build_water(data, root, mats)
+	_build_island_land(data, root, mats)
 	_build_roads(data, root, mats)
 	_build_blocks(data, root, mats)
 	_build_sea_wall(data, root)
@@ -58,8 +59,18 @@ static func build(data: CityMapData, viewport: SubViewport) -> Node3D:
 
 
 static func _build_water(data: CityMapData, root: Node3D, mats: Dictionary) -> void:
-	var rects: Array = []
-	var water_mat: Material = mats["water"]
+	if not data.island.is_empty():
+		# Cidade insular: TODO o mapa é mar; a terra é a laje irregular abaixo.
+		# A praia (areia) fica só na faixa leste, dentro da ilha.
+		var b := data.bounds()
+		_mm_rects(root, [b], -0.40, mats["water"], "Sea")
+		if not data.coast.is_empty():
+			var beach: Rect2 = data.coast.get("beach_rect", Rect2())
+			_mm_rects(root, [beach], -0.13, mats["sand"], "Beach")
+		if not data.river.is_empty() and bool(data.river.get("enabled", false)):
+			_mm_rects(root, data.river.get("water_rects", []), -0.11, mats["river"], "River")
+		return
+	# Legado retangular (sem ilha).
 	if not data.coast.is_empty():
 		var sea: Rect2 = data.coast.get("sea_rect", Rect2())
 		var beach: Rect2 = data.coast.get("beach_rect", Rect2())
@@ -67,8 +78,37 @@ static func _build_water(data: CityMapData, root: Node3D, mats: Dictionary) -> v
 		_mm_rects(root, [beach], -0.12, mats["sand"], "Beach")
 	if not data.river.is_empty() and bool(data.river.get("enabled", false)):
 		_mm_rects(root, data.river.get("water_rects", []), -0.08, mats["river"], "River")
-	if rects.is_empty():
-		pass
+
+
+## Corpo da ilha no minimapa: preenche a terra a partir da grade da ilha,
+## fundindo células em faixas horizontais (mesmo caminho MultiMesh das
+## quadras, que comprovadamente renderiza). Cada faixa vira uma instância.
+static func _build_island_land(data: CityMapData, root: Node3D, mats: Dictionary) -> void:
+	if data.island.is_empty():
+		return
+	var origin: Vector2 = data.island.get("grid_origin", Vector2.ZERO)
+	var cell: float = float(data.island.get("grid_cell", 12.5))
+	var gw: int = int(data.island.get("grid_w", 0))
+	var gh: int = int(data.island.get("grid_h", 0))
+	if gw <= 0 or gh <= 0:
+		return
+	var grid: PackedByteArray = data.island["grid"]
+	var runs: Array[Rect2] = []
+	for cz in gh:
+		var base := cz * gw
+		var cx := 0
+		while cx < gw:
+			if grid[base + cx] == 0:
+				cx += 1
+				continue
+			var start := cx
+			while cx < gw and grid[base + cx] == 1:
+				cx += 1
+			var x0 := origin.x + start * cell
+			var x1 := origin.x + cx * cell
+			var z0 := origin.y + cz * cell
+			runs.append(Rect2(Vector2(x0, z0), Vector2(x1 - x0, cell)))
+	_mm_rects(root, runs, -0.09, mats["block"], "IslandLand")
 
 
 static func _build_roads(data: CityMapData, root: Node3D, mats: Dictionary) -> void:

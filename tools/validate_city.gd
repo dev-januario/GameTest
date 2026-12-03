@@ -31,6 +31,7 @@ func _initialize() -> void:
 	await _test_poi_affinity()
 	await _test_chunks()
 	await _test_coast()
+	await _test_island()
 	await _test_river()
 	await _test_water_exclusion()
 	await _test_routing()
@@ -482,6 +483,60 @@ func _test_coast() -> void:
 		if _data.is_water(c) or _data.is_beach(c):
 			wet_buildings += 1
 	_check(wet_buildings == 0, "11p. Nenhum prédio na água/praia (%d)" % wet_buildings)
+
+
+# --------------------------------------------------------------- Ilha -----
+
+func _test_island() -> void:
+	# A cidade é insular: contorno irregular (não retangular), terra cercada de
+	# mar e toda a malha viária sobre terra firme.
+	_check(not _data.island.is_empty(), "14. Contorno insular gerado")
+	if _data.island.is_empty():
+		return
+	var poly: PackedVector2Array = _data.island.get("polygon", PackedVector2Array())
+	_check(poly.size() >= 20, "14b. Contorno com detalhe (%d vértices)" % poly.size())
+
+	# Área de terra coerente (entre 55% e 92% do retângulo do mundo).
+	var land_area := float(_data.island.get("area_m2", 0.0))
+	var frac := land_area / maxf(1.0, _cfg.area_m2())
+	_check(frac > 0.55 and frac < 0.92,
+		"14c. Fração de terra razoável (%.0f%%)" % (frac * 100.0))
+
+	# Não é um retângulo: as bordas oeste/norte/sul têm recuos variados.
+	var b := _data.bounds()
+	var west_variation := 0.0
+	var prev := INF
+	for p in poly:
+		if p.x < b.position.x + 900.0:
+			if prev != INF:
+				west_variation = maxf(west_variation, absf(p.x - prev))
+			prev = p.x
+	_check(west_variation > 20.0, "14d. Litoral irregular (variação %.0f m)" % west_variation)
+
+	# Nenhuma via no mar (as vias nascem recortadas pela máscara da ilha).
+	var roads_in_sea := 0
+	for road in _data.roads:
+		var a: Vector2 = road["a"]
+		var c: Vector2 = road["b"]
+		if a.distance_to(c) < 1.0:
+			continue
+		if _data.is_water(a.lerp(c, 0.5)):
+			roads_in_sea += 1
+	_check(roads_in_sea == 0, "14e. Nenhuma via no mar (%d)" % roads_in_sea)
+
+	# Nenhum prédio no mar/praia.
+	var wet := 0
+	for bl in _data.buildings:
+		var center: Vector2 = (bl["rect"] as Rect2).get_center()
+		if _data.is_water(center) or _data.is_beach(center):
+			wet += 1
+	_check(wet == 0, "14f. Nenhum prédio na água/praia (%d)" % wet)
+
+	# Pontos claramente fora da ilha são mar.
+	_check(_data.is_water(Vector2(b.position.x + 5.0, b.position.y + 5.0)),
+		"14g. Canto do mundo é mar (fora da ilha)")
+	_check(not _data.is_water(_data.bounds().get_center()),
+		"14h. Centro da cidade é terra firme")
 
 
 # --------------------------------------------------------------- Rio -----

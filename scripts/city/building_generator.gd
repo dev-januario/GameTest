@@ -38,6 +38,11 @@ func build(cfg: CityConfig, data: CityMapData) -> void:
 			# Em bairros de baixa densidade, alguns lotes ficam vazios (pátio).
 			if _rng.randf() > float(profile["fill"]):
 				continue
+			# Segurança: nunca construir sobre água/praia (o contorno da ilha
+			# é mais fino que a malha de quadras em alguns pontos da costa).
+			var lot_center: Vector2 = (lot["rect"] as Rect2).get_center()
+			if data.is_water(lot_center) or data.is_beach(lot_center):
+				continue
 			var style := block_style if _rng.randf() < 0.75 else _pick_block_style(kind)
 			id = _add_building(data, lot, kind, profile, float(profile["setback"]),
 				id, block["id"], style)

@@ -199,14 +199,26 @@ func _build_roads() -> void:
 	var y1 := _land.end.y
 	var x0 := _land.position.x
 	var x1 := _land.end.x
+	var has_island := not _data.island.is_empty()
 
 	# Vias verticais (ao longo de Z).
 	for i in _lines_x.size():
 		var x: float = _lines_x[i]
 		var cls: int = _class_x[x]
 		var one_way: bool = _oneway_x[x]
+		var za := y0
+		var zb := y1
+		if has_island:
+			var ext := IslandBuilder.z_extent_at_x(_data.island, x)
+			if ext.x == INF:
+				# Sem terra nesta coluna: via degenerada (mantém o id estável).
+				za = y0
+				zb = y0
+			else:
+				za = ext.x
+				zb = ext.y
 		_data.roads.append(_make_road(
-			road_id, Vector2(x, y0), Vector2(x, y1), cls, one_way,
+			road_id, Vector2(x, za), Vector2(x, zb), cls, one_way,
 			Vector2(0.0, _flow_sign(i)), _name_for(cls, i, true)
 		))
 		road_id += 1
@@ -216,8 +228,18 @@ func _build_roads() -> void:
 		var z: float = _lines_z[j]
 		var cls: int = _class_z[z]
 		var one_way: bool = _oneway_z[z]
+		var xa := x0
+		var xb := x1
+		if has_island:
+			var ext := IslandBuilder.x_extent_at_z(_data.island, z)
+			if ext.x == INF:
+				xa = x0
+				xb = x0
+			else:
+				xa = ext.x
+				xb = ext.y
 		_data.roads.append(_make_road(
-			road_id, Vector2(x0, z), Vector2(x1, z), cls, one_way,
+			road_id, Vector2(xa, z), Vector2(xb, z), cls, one_way,
 			Vector2(_flow_sign(j), 0.0), _name_for(cls, j, false)
 		))
 		road_id += 1
@@ -330,6 +352,9 @@ func _build_intersections() -> void:
 			# O centro fica sob o viaduto: não é cruzamento de nível.
 			if absf(x) < 0.01 and absf(z) < 0.01:
 				continue
+			# Fora da ilha (mar): não existe cruzamento.
+			if not _data.island.is_empty() and not IslandBuilder.contains(_data.island, Vector2(x, z)):
+				continue
 			var cls_x: int = _class_x[x]
 			var cls_z: int = _class_z[z]
 			var major := maxi(int(CityTypes.ROAD_WIDTH.get(cls_x, 12.0)),
@@ -388,6 +413,10 @@ func _build_blocks() -> void:
 			# Descarta quadras que invadem água (rio) ou a faixa litorânea.
 			if _touches_water(rect):
 				continue
+			# Com a ilha, a quadra precisa estar INTEIRA em terra (os 4 cantos
+			# dentro da máscara): evita lotes flutuando no mar nas bordas.
+			if not _data.island.is_empty() and not _rect_fully_on_island(rect):
+				continue
 			_data.blocks.append({
 				"id": id,
 				"rect": rect,
@@ -420,6 +449,21 @@ func _touches_water(rect: Rect2) -> bool:
 		if rect.intersects((water as Rect2).grow(grow)):
 			return true
 	return false
+
+
+## True se os 4 cantos (e o centro) da quadra estão dentro da ilha.
+func _rect_fully_on_island(rect: Rect2) -> bool:
+	var pts := [
+		rect.position,
+		Vector2(rect.end.x, rect.position.y),
+		Vector2(rect.position.x, rect.end.y),
+		rect.end,
+		rect.get_center(),
+	]
+	for p in pts:
+		if not IslandBuilder.contains(_data.island, p):
+			return false
+	return true
 
 
 # --------------------------------------------------------- Rotatória ------
@@ -460,6 +504,23 @@ func _build_trevos() -> void:
 		var inward := Vector2(-signf(c.x), -signf(c.y)) * 30.0
 		var a: Vector2 = c + Vector2(inward.x, 0.0)
 		var b: Vector2 = c + Vector2(0.0, inward.y)
+		# Cidade insular: os cantos do retângulo do mundo caem no mar. Move o
+		# trevo para um ponto de TERRA caminhando do canto em direção ao centro
+		# da ilha (preserva as alças de acesso e as vias de mão única).
+		if not _data.island.is_empty() and not IslandBuilder.contains(_data.island, c):
+			var target := IslandBuilder.center(_data.island)
+			var step: Vector2 = c.direction_to(target)
+			var found := false
+			for k in 400:
+				c += step * 12.0
+				if IslandBuilder.contains(_data.island, c):
+					found = true
+					break
+			if not found:
+				continue
+			inward = Vector2(-signf(c.x), -signf(c.y)) * 30.0
+			a = c + Vector2(inward.x, 0.0)
+			b = c + Vector2(0.0, inward.y)
 		_data.roads.append(_make_road(
 			next_id, a, b, CityTypes.RoadClass.ACCESS, true,
 			(b - a).normalized(), "Alça de Acesso"))
