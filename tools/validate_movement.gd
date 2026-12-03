@@ -74,6 +74,16 @@ func _initialize() -> void:
 	await _test_stairs_ascend()
 	await _test_stairs_descend()
 	await _test_stairs_fast()
+	await _test_stairs_descend_running()
+	await _test_stairs_descend_sprint()
+	await _test_descend_leg_alternation()
+	await _test_descend_one_step_at_a_time()
+	await _test_stairs_ascend_running_keeps_run_state()
+	await _test_stairs_speed_retention()
+	await _test_sidewalk_running_ascent_descent()
+	await _test_descend_preserves_direction()
+	await _test_no_stall_between_steps()
+	await _test_speed_restores_on_flat()
 	await _test_leg_alternation()
 	await _test_stairs_direction_change()
 	await _test_step_up_corner()
@@ -1182,6 +1192,281 @@ func _test_medium_ledge_requires_parkour() -> void:
 	var info := _player.detect_obstacle()
 	_check(bool(info.get("can_traverse", false)),
 		"32b. Obstáculo de 0,50 m é reconhecido pelo parkour (kind=%s)" % str(info.get("kind", "")))
+
+
+## Desce a escada correndo (progressão degrau a degrau, sem queda livre).
+func _test_stairs_descend_running() -> void:
+	var arena := _arena.get_node("Arena")
+	var top: Vector3 = arena.get_landmark("stairs_top")
+	await _place(Vector3(top.x, top.y + 0.05, top.z + 0.6), Vector3(0, 0, 1))
+	Input.action_press("move_forward")
+	Input.action_press("sprint")
+	var max_desc := 0
+	for i in 260:
+		await physics_frame
+		var info := _player.get_debug_info()
+		max_desc = maxi(max_desc, int(info.get("steps_descended", 0)))
+		if _player.global_position.y <= 0.12 and i > 10:
+			break
+	Input.action_release("sprint")
+	Input.action_release("move_forward")
+	await _settle(25)
+	_check(max_desc >= 4, "33. Desceu a escada correndo degrau a degrau (degraus=%d)" % max_desc)
+	_check(_player.global_position.y <= 0.2, "33b. Chegou ao chão correndo (y=%.2f)" % _player.global_position.y)
+	_check(_player.is_on_floor(), "33c. Termina apoiado após descer correndo")
+
+
+## Desce a escada em sprint (Shift mantido), sem virar caminhada.
+func _test_stairs_descend_sprint() -> void:
+	var arena := _arena.get_node("Arena")
+	var top: Vector3 = arena.get_landmark("stairs_top")
+	await _place(Vector3(top.x, top.y + 0.05, top.z + 0.6), Vector3(0, 0, 1))
+	Input.action_press("move_forward")
+	Input.action_press("sprint")
+	var max_desc := 0
+	var min_run_speed := 999.0
+	for i in 260:
+		await physics_frame
+		var info := _player.get_debug_info()
+		max_desc = maxi(max_desc, int(info.get("steps_descended", 0)))
+		# Só mede depois de já ter iniciado a descida (evita a rampa inicial
+		# de aceleração a partir do repouso).
+		if int(info.get("steps_descended", 0)) >= 1 and _player.current_speed() > 0.2:
+			min_run_speed = minf(min_run_speed, _player.current_speed())
+		if _player.global_position.y <= 0.12 and i > 10:
+			break
+	Input.action_release("sprint")
+	Input.action_release("move_forward")
+	await _settle(25)
+	_check(max_desc >= 4, "34. Desceu a escada em sprint (degraus=%d)" % max_desc)
+	_check(min_run_speed > _config.speed_walk_normal * 1.3,
+		"34b. Sprint não vira caminhada na descida (mín=%.2f m/s)" % min_run_speed)
+
+
+## Alternância de pernas na DESCIDA (mesma regra da subida).
+func _test_descend_leg_alternation() -> void:
+	var arena := _arena.get_node("Arena")
+	var top: Vector3 = arena.get_landmark("stairs_top")
+	await _place(Vector3(top.x, top.y + 0.05, top.z + 0.6), Vector3(0, 0, 1))
+	Input.action_press("move_forward")
+	var feet: Array[int] = []
+	var last_desc := 0
+	for i in 300:
+		await physics_frame
+		var info := _player.get_debug_info()
+		var desc := int(info.get("steps_descended", 0))
+		if desc > last_desc:
+			feet.append(int(info.get("step_foot", -1)))
+			last_desc = desc
+		if desc >= 4:
+			break
+	Input.action_release("move_forward")
+	await _settle(20)
+	var alternating := feet.size() >= 3
+	for k in range(1, feet.size()):
+		if feet[k] == feet[k - 1]:
+			alternating = false
+	_check(alternating, "35. Pernas alternam a cada degrau na DESCIDA (%s)" % str(feet))
+
+
+## Descida progride UM degrau por vez (não despenca vários de uma vez).
+func _test_descend_one_step_at_a_time() -> void:
+	var arena := _arena.get_node("Arena")
+	var top: Vector3 = arena.get_landmark("stairs_top")
+	var step_rise := 0.20  # escada principal da arena
+	await _place(Vector3(top.x, top.y + 0.05, top.z + 0.6), Vector3(0, 0, 1))
+	Input.action_press("move_forward")
+	var max_single_drop := 0.0
+	var prev_y := _player.global_position.y
+	var max_desc := 0
+	for i in 260:
+		await physics_frame
+		var y := _player.global_position.y
+		if y > 0.1:
+			max_single_drop = maxf(max_single_drop, prev_y - y)
+		prev_y = y
+		max_desc = maxi(max_desc, int(_player.get_debug_info().get("steps_descended", 0)))
+		if y <= 0.12 and i > 10:
+			break
+	Input.action_release("move_forward")
+	await _settle(20)
+	_check(max_single_drop < step_rise * 1.8,
+		"36. Descida é um degrau por vez (maior queda/frame=%.3f m)" % max_single_drop)
+	_check(max_desc >= 4, "36b. Contou degraus descidos individualmente (%d)" % max_desc)
+
+
+## Sobe a escada correndo e permanece em estado Run (não troca p/ caminhada).
+func _test_stairs_ascend_running_keeps_run_state() -> void:
+	var arena := _arena.get_node("Arena")
+	var base: Vector3 = arena.get_landmark("stairs_base")
+	await _place(base, Vector3(0, 0, -1))
+	Input.action_press("move_forward")
+	Input.action_press("sprint")
+	var saw_run_on_stairs := false
+	var saw_walk_on_stairs := false
+	for i in 240:
+		await physics_frame
+		var info := _player.get_debug_info()
+		var y := _player.global_position.y
+		if y > 0.15:
+			var st := str(info.get("state", ""))
+			if st == "Run":
+				saw_run_on_stairs = true
+			if st == "Walk":
+				saw_walk_on_stairs = true
+		if y >= arena.get_landmark("stairs_top").y - 0.25 and i > 15:
+			break
+	Input.action_release("sprint")
+	Input.action_release("move_forward")
+	await _settle(25)
+	_check(saw_run_on_stairs, "37. Subida correndo mantém estado Run")
+	_check(not saw_walk_on_stairs, "37b. Não troca para Walk ao subir correndo")
+
+
+## Retenção de velocidade ao subir escada correndo (≈95%).
+func _test_stairs_speed_retention() -> void:
+	var arena := _arena.get_node("Arena")
+	await _place(Vector3(0, 0.1, 11), Vector3(0, 0, -1))
+	Input.action_press("move_forward")
+	Input.action_press("sprint")
+	await _settle(45)
+	var flat := _player.current_speed()
+	Input.action_release("sprint")
+	Input.action_release("move_forward")
+	await _settle(20)
+	var base: Vector3 = arena.get_landmark("stairs_base")
+	await _place(base, Vector3(0, 0, -1))
+	Input.action_press("move_forward")
+	Input.action_press("sprint")
+	var sum := 0.0
+	var n := 0
+	for i in 240:
+		await physics_frame
+		var info := _player.get_debug_info()
+		if bool(info.get("stepping_up", false)):
+			sum += _player.current_speed()
+			n += 1
+		if _player.global_position.y >= arena.get_landmark("stairs_top").y - 0.25 and i > 15:
+			break
+	Input.action_release("sprint")
+	Input.action_release("move_forward")
+	await _settle(20)
+	var avg := sum / maxf(1.0, n)
+	var retention := avg / maxf(0.01, flat)
+	_check(retention >= 0.88,
+		"38. Corrida mantém ≥88%% da velocidade na escada (%.0f%%)" % (retention * 100.0))
+	_check(retention <= 1.05,
+		"38b. Não ultrapassa a velocidade de corrida (%.0f%%)" % (retention * 100.0))
+
+
+## Sobe e desce a calçada longa CORRENDO sem parar nem desacelerar demais.
+func _test_sidewalk_running_ascent_descent() -> void:
+	var arena := _arena.get_node("Arena")
+	var top: Vector3 = arena.get_landmark("sidewalk")
+	var front: Vector3 = arena.get_landmark("sidewalk_front")
+	await _place(front, Vector3(0, 0, -1))
+	Input.action_press("move_forward")
+	Input.action_press("sprint")
+	var stepped_up := false
+	var min_speed_up := 999.0
+	for i in 160:
+		await physics_frame
+		var info := _player.get_debug_info()
+		if bool(info.get("stepping_up", false)):
+			stepped_up = true
+			min_speed_up = minf(min_speed_up, _player.current_speed())
+		if _player.global_position.y >= top.y - 0.05 and i > 8:
+			break
+	Input.action_release("sprint")
+	Input.action_release("move_forward")
+	await _settle(20)
+	_check(stepped_up, "39. Subiu a calçada correndo")
+	_check(_player.global_position.y >= top.y - 0.06, "39b. Ficou sobre a calçada correndo")
+	_check(min_speed_up > _config.speed_walk_normal * 1.3,
+		"39c. Corrida não desacelera na subida da calçada (mín=%.2f)" % min_speed_up)
+
+	await _place(Vector3(top.x, top.y + 0.05, top.z), Vector3(0, 0, 1))
+	Input.action_press("move_forward")
+	Input.action_press("sprint")
+	var stepped_down := false
+	var min_speed_down := 999.0
+	for i in 160:
+		await physics_frame
+		var info := _player.get_debug_info()
+		if bool(info.get("stepping_down", false)):
+			stepped_down = true
+			min_speed_down = minf(min_speed_down, _player.current_speed())
+		if _player.global_position.y <= 0.12 and i > 10:
+			break
+	Input.action_release("sprint")
+	Input.action_release("move_forward")
+	await _settle(20)
+	_check(stepped_down, "39d. Desceu a calçada correndo (assistido)")
+	_check(_player.global_position.y <= 0.12, "39e. Chegou ao chão da calçada")
+	_check(min_speed_down > _config.speed_walk_normal * 1.3,
+		"39f. Corrida não desacelera na descida da calçada (mín=%.2f)" % min_speed_down)
+
+
+## A direção horizontal é preservada durante a transposição (sem desvio).
+func _test_descend_preserves_direction() -> void:
+	var arena := _arena.get_node("Arena")
+	var top: Vector3 = arena.get_landmark("stairs_top")
+	await _place(Vector3(top.x, top.y + 0.05, top.z + 0.6), Vector3(0, 0, 1))
+	var start_x := _player.global_position.x
+	Input.action_press("move_forward")
+	var max_dx := 0.0
+	for i in 200:
+		await physics_frame
+		max_dx = maxf(max_dx, absf(_player.global_position.x - start_x))
+		if _player.global_position.y <= 0.12 and i > 10:
+			break
+	Input.action_release("move_forward")
+	await _settle(20)
+	_check(max_dx < 0.15, "40. Direção preservada na descida (desvio lateral=%.3f m)" % max_dx)
+
+
+## Não há travamento/pausa longa entre degraus consecutivos na descida.
+func _test_no_stall_between_steps() -> void:
+	var arena := _arena.get_node("Arena")
+	var top: Vector3 = arena.get_landmark("stairs_top")
+	await _place(Vector3(top.x, top.y + 0.05, top.z + 0.6), Vector3(0, 0, 1))
+	Input.action_press("move_forward")
+	var min_speed := 999.0
+	var stalled_frames := 0
+	for i in 220:
+		await physics_frame
+		var y := _player.global_position.y
+		if y > 0.12:
+			var s := _player.current_speed()
+			min_speed = minf(min_speed, s)
+			if s < 0.3:
+				stalled_frames += 1
+		if y <= 0.12 and i > 10:
+			break
+	Input.action_release("move_forward")
+	await _settle(20)
+	_check(stalled_frames <= 2,
+		"41. Sem travamento entre degraus (frames parados=%d, mín=%.2f)" % [stalled_frames, min_speed])
+
+
+## Ao voltar ao plano, a velocidade retorna suavemente ao valor normal.
+func _test_speed_restores_on_flat() -> void:
+	var arena := _arena.get_node("Arena")
+	var top: Vector3 = arena.get_landmark("stairs_top")
+	await _place(Vector3(top.x, top.y + 0.05, top.z + 0.6), Vector3(0, 0, 1))
+	Input.action_press("move_forward")
+	Input.action_press("sprint")
+	for i in 220:
+		await physics_frame
+		if _player.global_position.y <= 0.12 and i > 10:
+			break
+	await _settle(50)
+	var flat_speed := _player.current_speed()
+	Input.action_release("sprint")
+	Input.action_release("move_forward")
+	await _settle(20)
+	_check(_near(flat_speed, _config.speed_run_normal, 0.4),
+		"42. Velocidade normal restaurada no plano (%.2f m/s)" % flat_speed)
 
 
 func _test_debug_interface() -> void:

@@ -83,6 +83,11 @@ var _step_distance: float = 0.0
 var _hint_timer: float = 0.0
 var _was_running: bool = false
 var _intended_horizontal: Vector3 = Vector3.ZERO
+## Velocidade-alvo da marcha atual (direção do input × velocidade configurada).
+## Usada pelo StepClimber para preservar a velocidade SEM encolher a cada degrau
+## (se usasse a velocidade atual, o fator de retenção se acumularia degrau a
+## degrau, transformando a corrida em caminhada).
+var _target_march_velocity: Vector3 = Vector3.ZERO
 var _force_crouch_latch: bool = false
 
 # --- Natação ---
@@ -347,6 +352,7 @@ func _update_horizontal(delta: float) -> void:
 	var target_speed := _select_speed()
 	var has_input := direction.length_squared() > 0.0001
 	var target_velocity := direction * target_speed
+	_target_march_velocity = target_velocity
 
 	var horizontal := Vector3(velocity.x, 0.0, velocity.z)
 	var accel := config.acceleration if has_input else config.deceleration
@@ -361,11 +367,30 @@ func _update_horizontal(delta: float) -> void:
 	velocity.z = horizontal.z
 	_intended_horizontal = horizontal
 
+	# Descida automática de degrau: precisa ser detectada ANTES de
+	# `move_and_slide`, pois o floor snapping (0,35 m) baixaria o corpo um degrau
+	# inteiro de uma vez. Se a descida começar, ela conduz o corpo nos próximos
+	# frames e preserva a velocidade — não chamamos move_and_slide neste frame.
+	if _try_step_down():
+		_current_speed = horizontal.length()
+		speed_changed.emit(_current_speed)
+		return
+
 	var before := global_position
 	move_and_slide()
 	var actual := Vector2(global_position.x - before.x, global_position.z - before.z)
 	_current_speed = horizontal.length()
 	_step_distance = actual.length()
+
+	# PRESERVAÇÃO DE VELOCIDADE: se o avanço foi barrado por uma face de degrau
+	# (calçada/escada), `move_and_slide` zera a componente de velocidade contra a
+	# parede. Sem isso, no frame seguinte a aceleração recomeçaria do zero — o
+	# personagem "trocar de corrida para caminhada" ou travar a cada degrau.
+	# Restauramos a velocidade horizontal INTENCIONADA para que a corrida/sprint
+	# continue enquanto o StepClimber resolve a transposição no mesmo/next frame.
+	if not _step_climber.is_active() and _blocked_by_step_face(horizontal):
+		velocity.x = horizontal.x
+		velocity.z = horizontal.z
 
 	# Rotação gradual do visual para a direção do deslocamento.
 	if has_input and _current_speed > 0.05:
@@ -427,8 +452,43 @@ func _try_step_up() -> void:
 		return
 	if not _blocked_by_step_face(horiz):
 		return
-	if _step_climber.try_start(horiz.normalized(), horiz.length(), _left_leg_forward()):
+	# Passa a velocidade-ALVO da marcha (não a velocidade já degradada pela
+	# colisão) para o StepClimber preservar o ritmo sem encolher degrau a degrau.
+	if _step_climber.try_start(horiz.normalized(), _target_march_velocity, _left_leg_forward(), _step_retention()):
 		_state.change(MovementStateMachine.State.STEP_UP)
+
+
+## Tenta descer automaticamente um degrau baixo (escada/calçada) com progressão
+## controlada. Só consulta quando há intenção de movimento horizontal e o corpo
+## está apoiado — a geometria e a execução ficam no StepClimber.
+## Retorna true se uma descida começou neste frame.
+func _try_step_down() -> bool:
+	if not is_on_floor() or _step_climber.is_active():
+		return false
+	if _crouch_blend > 0.5:
+		return false
+	var horiz := _intended_horizontal
+	if horiz.length() < 0.15:
+		return false
+	# Não descer quando há um degrau SUBINDO à frente (a subida tem prioridade;
+	# evita a descida "brigar" com a escada durante a subida).
+	if _blocked_by_step_face(horiz):
+		return false
+	if _step_climber.try_start_descend(horiz.normalized(), _target_march_velocity, _left_leg_forward(), _step_retention()):
+		_state.change(MovementStateMachine.State.STEP_UP)
+		return true
+	return false
+
+
+## Fator de retenção de velocidade durante a transposição de um degrau, por
+## marcha. Caminhada mantém 100%; corrida e sprint reduzem moderadamente sem
+## trocar de estado. A velocidade volta ao normal ao sair do degrau.
+func _step_retention() -> float:
+	if _noise_kind == "run":
+		if _pressed("sprint"):
+			return config.step_speed_retention_sprint
+		return config.step_speed_retention_run
+	return config.step_speed_retention_walk
 
 
 ## True se houve colisão com uma face quase vertical contrária ao movimento
@@ -609,7 +669,8 @@ func _update_animation(delta: float) -> void:
 		move_dir,
 		_traversal.phase_name(),
 		_step_climber.progress if _step_climber.is_active() else 0.0,
-		_step_climber.current_foot
+		_step_climber.current_foot,
+		_step_climber.is_descending()
 	)
 
 
@@ -731,9 +792,11 @@ func get_debug_info() -> Dictionary:
 		"swimming": _swimming,
 		"water_depth": _water_depth,
 		"stepping_up": _step_climber.is_active(),
+		"stepping_down": _step_climber.is_descending(),
 		"step_foot": _step_climber.current_foot,
 		"step_height_last": _step_climber.last_step_height,
 		"steps_completed": _step_climber.steps_completed,
+		"steps_descended": _step_climber.steps_descended,
 	}
 
 
@@ -778,6 +841,7 @@ func reset_movement_state() -> void:
 	_was_on_floor = true
 	_current_speed = 0.0
 	_intended_horizontal = Vector3.ZERO
+	_target_march_velocity = Vector3.ZERO
 	_traversal_hint_kind = ""
 	_swimming = false
 	_water_depth = 0.0

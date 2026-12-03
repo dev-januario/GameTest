@@ -99,9 +99,10 @@ class_name MovementConfig
 ## Folga horizontal além da face do degrau ao concluir a subida (m). Mantida
 ## pequena para a cápsula não avançar sobre o degrau seguinte em escadas.
 @export var step_land_margin: float = 0.02
-## Duração mínima e máxima de uma subida (s). A duração real é proporcional ao
-## avanço horizontal dividido pela velocidade, para preservar o ritmo.
-@export var step_min_duration: float = 0.09
+## Duração mínima e máxima de uma transição (s). A duração real é proporcional
+## ao avanço horizontal dividido pela velocidade, para preservar o ritmo.
+## A mínima é baixa o bastante para não forçar corrida/sprint a desacelerar.
+@export var step_min_duration: float = 0.03
 @export var step_max_duration: float = 0.34
 ## Fração da subida em que a altura é resolvida ANTES do avanço horizontal.
 ## Valores altos (≈0,6) garantem que o pé "apoia" antes de o corpo avançar.
@@ -112,11 +113,39 @@ class_name MovementConfig
 ## Inclinação máxima (normal.y) da face frontal para tratá-la como degrau.
 ## Faces mais verticais (normal.y baixo) são degraus; rampas são descartadas.
 @export var step_face_max_normal_y: float = 0.62
-## Tempo sem subir após o qual a alternância de pernas é reiniciada pelo ciclo
-## da animação (s).
+## Tempo sem transpor degraus após o qual a alternância de pernas é reiniciada
+## pelo ciclo da animação (s).
 @export var step_leg_reset_time: float = 0.9
 ## Consumo extra de resistência por segundo ao subir degraus correndo.
 @export var stamina_drain_step: float = 1.0
+
+@export_group("Descida Automática de Degraus")
+## Ativa a descida progressiva e controlada de degraus/calçadas (um degrau por
+## vez, sem queda livre nem força vertical negativa).
+@export var step_descend_enabled: bool = true
+## Fração da descida em que a altura começa a baixar (atraso do mergulho).
+## Valores maiores avançam primeiro e só depois descem o corpo.
+@export var step_descend_vertical_lead: float = 0.35
+## Margem extra (m) além de 60% do raio da cápsula para disparar a descida
+## antes de o pé sair da borda.
+@export var step_descend_edge_margin: float = 0.08
+## Inclinação mínima (normal.y) do TOPO do degrau de destino para tratá-lo como
+## degrau discreto. Valores altos (>0,95) descartam rampas: nelas o deslizamento
+## normal do CharacterBody3D resolve a descida.
+@export var step_descend_min_top_normal_y: float = 0.95
+
+@export_group("Retenção de Velocidade em Degraus")
+## Fração da velocidade preservada durante a transposição de um degrau em cada
+## marcha. 1,0 = sem perda. Aplicada apenas DURANTE a transição; ao sair dela a
+## velocidade volta ao valor normal da marcha.
+@export var step_speed_retention_walk: float = 1.0
+## Corrida: redução mínima (~5%) para manter a leitura de corrida sem
+## desacelerar de fato ao transpor degraus.
+@export var step_speed_retention_run: float = 0.95
+## Sprint: neste projeto Shift é a única corrida (não há sprint separado), então
+## o valor acompanha a corrida (~5% de perda). Mantido separado para ajuste
+## futuro caso um sprint real seja introduzido.
+@export var step_speed_retention_sprint: float = 0.95
 
 @export_group("Resistência")
 ## Resistência máxima base (antes do bônus de condicionamento).

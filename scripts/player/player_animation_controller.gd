@@ -82,7 +82,8 @@ func _ready() -> void:
 ## Parâmetros: delta, speed, state_name, crouch_ratio, on_floor,
 ## vertical_velocity, exhausted, traversal_kind, traversal_progress,
 ## move_dir, traversal_phase ("approach"/"hang"/"climb"/""),
-## step_progress (0..1, 0 quando não há subida) e step_foot (0=esq, 1=dir).
+## step_progress (0..1, 0 quando não há transição), step_foot (0=esq, 1=dir)
+## e step_descending (true quando a transição é uma DESCIDA de degrau).
 func update_animation(
 	delta: float,
 	speed: float,
@@ -96,7 +97,8 @@ func update_animation(
 	move_dir: Vector3,
 	traversal_phase: String = "",
 	step_progress: float = 0.0,
-	step_foot: int = 0
+	step_foot: int = 0,
+	step_descending: bool = false
 ) -> void:
 	_crouch_blend = lerpf(_crouch_blend, clampf(crouch_ratio, 0.0, 1.0), clampf(12.0 * delta, 0.0, 1.0))
 	_air_blend = lerpf(_air_blend, 0.0 if on_floor else 1.0, clampf(10.0 * delta, 0.0, 1.0))
@@ -108,7 +110,7 @@ func update_animation(
 	if _has_assets:
 		_play_asset_animation(anim)
 	else:
-		_pose(delta, speed, state_name, crouch_ratio, on_floor, vertical_velocity, traversal_kind, traversal_progress, traversal_phase, step_progress, step_foot)
+		_pose(delta, speed, state_name, crouch_ratio, on_floor, vertical_velocity, traversal_kind, traversal_progress, traversal_phase, step_progress, step_foot, step_descending)
 
 
 func _pick_animation(speed: float, state_name: String, crouch_ratio: float, on_floor: bool, vertical_velocity: float, exhausted: bool, traversal_kind: String, traversal_phase: String) -> String:
@@ -163,7 +165,8 @@ func _pose(
 	traversal_progress: float,
 	traversal_phase: String,
 	step_progress: float = 0.0,
-	step_foot: int = 0
+	step_foot: int = 0,
+	step_descending: bool = false
 ) -> void:
 	if _rig == null:
 		return
@@ -270,9 +273,12 @@ func _pose(
 	if traversal_kind != "":
 		_pose_traversal(traversal_kind, traversal_progress, traversal_phase)
 
-	# ---- Subida automática de degrau (calçada/escada) ----
+	# ---- Subida/descida automática de degrau (calçada/escada) ----
 	if traversal_kind == "" and step_progress > 0.0:
-		_apply_step_up(step_progress, step_foot)
+		if step_descending:
+			_apply_step_down(step_progress, step_foot)
+		else:
+			_apply_step_up(step_progress, step_foot)
 
 	# ---- Cansaço ----
 	if _exhausted_blend > 0.01:
@@ -574,6 +580,58 @@ func _apply_step_up(t: float, step_foot: int) -> void:
 	_tgt.elbow_l = Vector3(0.45, 0.0, 0.0)
 	_tgt.elbow_r = Vector3(0.45, 0.0, 0.0)
 	_bob = -0.02 * lift_amt
+
+
+## Descida automática de degrau: a perna que lidera (step_foot) desce primeiro
+## e procura o degrau de baixo, o corpo transfere o peso e a perna de trás
+## acompanha. A alternância é a MESMA da subida (esquerda/direita a cada
+## degrau). `t` percorre 0..1 durante a descida.
+func _apply_step_down(t: float, step_foot: int) -> void:
+	# Fase da perna que desce: procura o degrau (0-0.45), apoia (0.45-0.75),
+	# recupera (0.75-1). O tronco inclina levemente para frente (equilíbrio).
+	var reach := smoothstep(0.0, 0.45, t)
+	var plant := smoothstep(0.35, 0.75, t)
+	var recover := smoothstep(0.75, 1.0, t)
+	var reach_amt := (reach - recover)  # 0 → 1 → 0
+
+	# Perna líder estende à frente/para baixo procurando o apoio.
+	var lead_hip := 0.65 * reach_amt
+	var lead_knee := -0.35 * reach_amt
+	var lead_ankle := -0.15 * reach_amt
+	# Perna de trás empurra o corpo e acompanha.
+	var trail_hip := -0.25 * plant * (1.0 - recover)
+	var trail_knee := -0.65 * plant * (1.0 - recover)
+	var trail_ankle := 0.20 * plant * (1.0 - recover)
+
+	if step_foot == 0:
+		_tgt.hip_l = Vector3(lead_hip, 0.0, 0.05 * reach_amt)
+		_tgt.knee_l = Vector3(lead_knee, 0.0, 0.0)
+		_tgt.ankle_l = Vector3(lead_ankle, 0.0, 0.0)
+		_tgt.hip_r = Vector3(trail_hip, 0.0, -0.05 * plant)
+		_tgt.knee_r = Vector3(trail_knee, 0.0, 0.0)
+		_tgt.ankle_r = Vector3(trail_ankle, 0.0, 0.0)
+	else:
+		_tgt.hip_r = Vector3(lead_hip, 0.0, -0.05 * reach_amt)
+		_tgt.knee_r = Vector3(lead_knee, 0.0, 0.0)
+		_tgt.ankle_r = Vector3(lead_ankle, 0.0, 0.0)
+		_tgt.hip_l = Vector3(trail_hip, 0.0, 0.05 * plant)
+		_tgt.knee_l = Vector3(trail_knee, 0.0, 0.0)
+		_tgt.ankle_l = Vector3(trail_ankle, 0.0, 0.0)
+
+	# Tronco inclina levemente à frente para estabilizar a descida.
+	_tgt.spine = Vector3(deg_to_rad(-8.0) * reach_amt, 0.0, 0.0)
+	_tgt.head = Vector3(deg_to_rad(5.0) * reach_amt, 0.0, 0.0)
+	# Braços: leve contrabalanço (o braço oposto à perna líder avança).
+	var arm_swing := 0.30 * reach_amt
+	if step_foot == 0:
+		_tgt.shoulder_r = Vector3(-arm_swing, 0.0, deg_to_rad(-8.0))
+		_tgt.shoulder_l = Vector3(arm_swing * 0.4, 0.0, deg_to_rad(8.0))
+	else:
+		_tgt.shoulder_l = Vector3(-arm_swing, 0.0, deg_to_rad(8.0))
+		_tgt.shoulder_r = Vector3(arm_swing * 0.4, 0.0, deg_to_rad(-8.0))
+	_tgt.elbow_l = Vector3(0.45, 0.0, 0.0)
+	_tgt.elbow_r = Vector3(0.45, 0.0, 0.0)
+	_bob = -0.02 * reach_amt
 
 
 ## True quando a perna ESQUERDA está à frente no ciclo de locomoção atual.

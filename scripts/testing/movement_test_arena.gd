@@ -36,10 +36,19 @@ func build() -> void:
 
 	_build_ground()
 	_build_ramp(Vector3(-8, 0, 6), 30.0)
-	_build_stairs(Vector3(4, 0, 8), 6, 0.22, 0.34)
+	# Escada principal: MUITOS degraus e pisos (treads) mais fundos que o
+	# diâmetro da cápsula (0,60 m). Assim cada pé consegue apoiar num degrau
+	# individual, permitindo subida E descida progressivas, degrau por degrau,
+	# inclusive correndo (sem a cápsula "pontear" entre degraus).
+	_build_stairs("Stairs", Vector3(4, 0, 8), 10, 0.20, 0.75)
+	# Escada secundária estreita/íngreme, para estresse de detecção.
+	_build_stairs("StairsNarrow", Vector3(-11, 0, -7), 6, 0.24, 0.55)
 	# Calçadas/guia de alturas diferentes (desníveis baixos, subida automática).
 	_build_curb("CurbLow", "curb_low", Vector3(-11.5, 0, 10), 0.15, 2.0, 2.0)
 	_build_curb("CurbHigh", "curb_high", Vector3(-11.5, 0, 2), 0.28, 2.0, 2.0)
+	# Calçada longa para testar subida/descida correndo sem perder velocidade.
+	# Posicionada em área livre (longe do ledge/obstáculos) para não sobrepor.
+	_build_curb("Sidewalk", "sidewalk", Vector3(10, 0, -9), 0.18, 2.0, 8.0)
 	# Obstáculo de 0,50 m: acima do step_height, exige parkour (não sobe andando).
 	_build_curb("LedgeMedium", "ledge_medium", Vector3(10, 0, 6), 0.50, 2.0, 2.0)
 	# Dimensões dimensionadas para um personagem de 1,80 m:
@@ -109,9 +118,9 @@ func _build_ramp(pos: Vector3, angle_deg: float) -> void:
 	landmarks["ramp_top"] = Vector3(pos.x, sin(th) * length + 0.5, pos.z - run - 0.8)
 
 
-func _build_stairs(pos: Vector3, steps: int, rise: float, run: float) -> void:
+func _build_stairs(node_name: String, pos: Vector3, steps: int, rise: float, run: float) -> void:
 	var parent := Node3D.new()
-	parent.name = "Stairs"
+	parent.name = node_name
 	parent.position = pos
 	add_child(parent)
 	for i in steps:
@@ -164,6 +173,11 @@ func _build_stairs(pos: Vector3, steps: int, rise: float, run: float) -> void:
 
 	landmarks["stairs_base"] = pos + Vector3(0, 0.1, 1.8)
 	landmarks["stairs_top"] = pos + Vector3(0, top_y + 0.1, -run * steps - 1.0)
+	# Chaves específicas por escada (a primeira usa as chaves genéricas acima
+	# por compatibilidade com os testes existentes).
+	var prefix := "stairs" if node_name == "Stairs" else node_name.to_snake_case()
+	landmarks[prefix + "_base"] = pos + Vector3(0, 0.1, 1.8)
+	landmarks[prefix + "_top"] = pos + Vector3(0, top_y + 0.1, -run * steps - 1.0)
 
 
 ## Calçada/guia elevada: um bloco com face vertical e topo caminhável.

@@ -137,16 +137,56 @@ sem pular para o topo.
 
 Como cada subida resolve exatamente um degrau e aterrissa no patamar seguinte,
 o próximo degrau é detectado no frame seguinte. O resultado é uma progressão
-degrau a degrau (ver `26`–`28` na suíte), tanto andando quanto correndo, com
-descida natural por gravidade.
+degrau a degrau (ver `26`–`28` na suíte), tanto andando quanto correndo.
+
+### Descida automática de degraus (progressiva)
+
+A descida usa a **mesma alternância de pernas e o mesmo contrato** da subida,
+mas com lógica própria (`StepClimber.try_start_descend`), sem força vertical
+negativa e sem queda livre:
+
+1. **Piso atual** — raio descendente no corpo mede a altura onde os pés estão.
+2. **Pré-checagem barata** — um único raio no bordo frontal da cápsula descarta
+   terreno plano antes da varredura completa (importante em mundo aberto).
+3. **Borda** — varredura em passos de 5 cm até o piso "acabar"; mede a
+   distância horizontal até a face do degrau.
+4. **Destino** — avança até a borda **mais o raio da cápsula** (para o corpo
+   limpar a face) e mede o piso de destino; o desnível precisa estar em
+   `[step_min_height, step_height]`. Acima disso é queda livre (a gravidade
+   resolve); rampas são descartadas pela normal do topo.
+5. **Execução** — primeiro **avança** (o pé alcança o degrau de baixo), depois
+   **desce gradualmente** o corpo (`step_descend_vertical_lead`). Um degrau por
+   vez, mantendo contato e sem atravessar geometria.
+
+A detecção roda **antes** do `move_and_slide()` no `_physics_process`, porque o
+floor snapping (0,35 m) baixaria o corpo um degrau inteiro de uma vez.
+
+### Preservação de velocidade (caminhada / corrida / sprint)
+
+A causa da sensação de "trocar de corrida para caminhada" era dupla: (a) a
+velocidade preservada vinha da velocidade **já zerada** pela colisão com a face
+do degrau; e (b) a velocidade-alvo era reaplicada sobre a velocidade degradada,
+**encolhendo a cada degrau**. Correções:
+
+- `PlayerController` restaura a velocidade horizontal **intencionada** quando o
+  avanço é barrado por uma face de degrau, e passa ao `StepClimber` a
+  velocidade-**alvo** da marcha (não a degradada), evitando acúmulo de perda.
+- Durante a transposição, aplica-se um fator de retenção por marcha
+  (`step_speed_retention_walk` = **100%**, `step_speed_retention_run` = **95%**,
+  `step_speed_retention_sprint` = **95%**). Ao sair do degrau, a velocidade
+  volta suavemente ao valor normal (`38`, `42`).
+- Não há troca automática de estado: subir/descer correndo **permanece** em
+  `Run` (`37`), sem desacelerações bruscas nem travamentos entre degraus
+  (`41`).
 
 ### Alternância de pernas
 
-A perna que inicia a subida é a que está **à frente no ciclo da animação**
-(`PlayerAnimationController.left_leg_forward()`), evitando alternância
-aleatória; a partir daí alterna **estritamente** esquerda/direita a cada
-degrau (`29`). A animação (`_apply_step_up`) levanta a perna que lidera, apoia
-o pé, transfere o peso e inclina o tronco — sincronizada ao deslocamento real.
+A perna que inicia a transposição é a que está **à frente no ciclo da
+animação** (`PlayerAnimationController.left_leg_forward()`), evitando
+alternância aleatória; a partir daí alterna **estritamente** esquerda/direita a
+cada degrau — tanto na subida (`29`) quanto na descida (`35`). A animação
+(`_apply_step_up` / `_apply_step_down`) levanta a perna que lidera, apoia o pé,
+transfere o peso e inclina o tronco — sincronizada ao deslocamento real.
 
 ### Limites e compatibilidade
 
@@ -427,23 +467,26 @@ fonte.
 ./run_tests.sh
 ```
 
-Quatro suítes, todas executadas de fato (headless, física real):
+Cinco suítes, todas executadas de fato (headless, física real):
 
 | Suíte | Verificações | Resultado |
 |---|---|---|
 | `validate_project.gd` — fundação, cidade, streaming, HUD, colisão | 25 | **PASSOU** |
-| `validate_movement.gd` — movimentação + subida de calçadas/escadas | 177 | **PASSOU** |
+| `validate_movement.gd` — movimentação + subida/descida de calçadas/escadas | 198 | **PASSOU** |
 | `validate_city.gd` — dados: vias, densidade, água, POIs, rotas | 88 | **PASSOU** |
-| `validate_city_runtime.gd` — streaming, minimapa, GPS | 74 | **PASSOU** |
+| `validate_city_runtime.gd` — streaming, minimapa, GPS | 76 | **PASSOU** |
 | `validate_time.gd` — escala de tempo e ciclo dia/noite | 22 | **PASSOU** |
 
-Saída esperada: `RESULTADO: TODOS OS TESTES PASSARAM` nas quatro.
+Saída esperada: `RESULTADO: TODOS OS TESTES PASSARAM` em todas.
 
-A suíte de movimentação cobre os critérios de aceitação da subida automática
-(itens `22`–`32`): subir/descer calçadas de alturas diferentes andando e
-correndo, subir/descer escadas (devagar e rápido), alternância esquerda/direita
-a cada degrau, escadas com mudança de direção, quinas, e a fronteira entre
-"degrau automático" (≤ 32 cm) e "parkour" (> 32 cm).
+A suíte de movimentação cobre os critérios de aceitação da transposição
+automática (itens `22`–`42`): subir/descer calçadas de alturas diferentes
+andando e correndo, subir/descer escadas (caminhando, correndo e sprint),
+alternância esquerda/direita a cada degrau (subida e descida), progressão de um
+degrau por vez, preservação de velocidade/direção, ausência de travamentos
+entre degraus, retorno suave à velocidade normal no plano, escadas com mudança
+de direção, quinas, e a fronteira entre "degrau automático" (≤ 32 cm) e
+"parkour" (> 32 cm).
 
 Destaques verificados: mapa 10.000×8.000 m; praia 800.000 m² e mar
 7.200.000 m² (9:1); limite do mar com 40 m; rio de 110 m com pontes em todas
@@ -479,6 +522,16 @@ rota; rota mais longa que a linha reta e com arestas válidas.
     aceitar `Array`.
 11. **Fachadas sem contraste** — vidro escurecido, molduras claras e emissão
     reforçada.
+12. **Descida de escada sem progressão** — a descida dependia só da gravidade
+    (snapping de 0,35 m baixava um degrau inteiro). Agora há `try_start_descend`
+    com varredura de borda, um degrau por vez, mesma alternância de pernas.
+13. **Perda de velocidade ao subir/descer** — a velocidade preservada vinha da
+    velocidade já zerada pela colisão e era reaplicada sobre a degradada
+    (encolhia a cada degrau). Agora usa a velocidade-**alvo** da marcha com
+    retenção de 100% (andar) / 95% (correr/sprint), sem trocar de estado.
+14. **Degraus "ponteados" pela cápsula** — treads de 0,34 m < diâmetro da
+    cápsula (0,60 m) faziam o corpo flutuar sobre degraus rasos ao correr. A
+    arena de teste passou a usar treads mais fundos (0,75 m) e mais degraus.
 
 ---
 

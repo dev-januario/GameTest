@@ -22,9 +22,24 @@ class_name StepClimber
 ## patamar seguinte, o próximo degrau é detectado no frame seguinte — a subida
 ## é degrau por degrau, nunca uma rampa nem um salto para o topo.
 ##
-## Pernas: a perna que inicia a subida é a que está à frente no ciclo da
+## DESCIDA (`try_start_descend`): usa raycasts descendentes para medir o piso
+## atual e o piso um pouco à frente. A diferença entre eles é o desnível a
+## descer; precisa estar entre `step_min_height` e `step_height` (acima disso é
+## queda livre e a gravidade resolve). A execução avança primeiro (o pé alcança
+## o degrau de baixo) e só então baixa o corpo gradualmente — nunca aplica força
+## vertical negativa nem deixa o personagem despencar. Um degrau por vez,
+## mantendo o contato dos pés e sem atravessar a geometria.
+##
+## VELOCIDADE: `_preserved_velocity` recebe a velocidade horizontal INTENCIONADA
+## (a que o controlador estava aplicando), multiplicada por um fator de retenção
+## por marcha (caminhada 100%, corrida ~85%, sprint ~75%). Assim a corrida
+## continua durante a transposição e retorna suavemente ao valor normal ao sair
+## do degrau — em vez de reaproveitar a velocidade já zerada pela colisão.
+##
+## Pernas: a perna que inicia a transposição é a que está à frente no ciclo da
 ## animação (evita alternância aleatória) e, a partir daí, alterna
-## estritamente esquerda/direita a cada degrau.
+## estritamente esquerda/direita a cada degrau — tanto na subida quanto na
+## descida.
 
 signal step_started(height: float, foot: int)
 signal step_finished(height: float, foot: int)
@@ -40,8 +55,10 @@ var progress: float = 0.0
 var current_foot: int = FOOT_LEFT
 ## Altura do último degrau transposto (m).
 var last_step_height: float = 0.0
-## Quantos degraus foram subidos desde o último reset.
+## Quantos degraus foram transpostos desde o último reset.
 var steps_completed: int = 0
+## Quantos degraus foram DESCidos desde o último reset (diagnóstico/testes).
+var steps_descended: int = 0
 
 var _body: CharacterBody3D
 var _shape: CollisionShape3D
@@ -59,6 +76,8 @@ var _cooldown: float = 0.0
 var _time_since_step: float = 1000.0
 var _next_foot: int = FOOT_LEFT
 var _foot_seeded: bool = false
+## True quando a transição atual é uma DESCIDA.
+var _descending: bool = false
 
 
 func setup(body: CharacterBody3D, shape: CollisionShape3D, config: MovementConfig) -> void:
@@ -71,13 +90,21 @@ func is_active() -> bool:
 	return active
 
 
-## Tenta iniciar uma subida na direção `forward`.
-## `speed` é a velocidade horizontal atual; `left_leg_forward` informa qual
-## perna está à frente no ciclo da animação (semente da alternância).
+## True se a transição atual é uma descida (para animação/HUD).
+func is_descending() -> bool:
+	return active and _descending
+
+
+## Tenta iniciar uma SUBIDA na direção `forward`.
+## `velocity` é a velocidade horizontal INTENCIONADA (aplicada antes do
+## bloqueio); `retention` é o fator de retenção da marcha (1,0 = sem perda).
+## `left_leg_forward` informa qual perna está à frente no ciclo da animação.
 ## Retorna true se a subida começou.
-func try_start(forward: Vector3, speed: float, left_leg_forward: bool) -> bool:
+func try_start(forward: Vector3, velocity: Vector3, left_leg_forward: bool,
+		retention: float = 1.0) -> bool:
 	if active or _body == null or _config == null:
 		return false
+	var speed := Vector2(velocity.x, velocity.z).length()
 	if _cooldown > 0.0 or speed < 0.15:
 		return false
 
@@ -162,11 +189,126 @@ func try_start(forward: Vector3, speed: float, left_leg_forward: bool) -> bool:
 		_config.step_min_duration, _config.step_max_duration)
 	_elapsed = 0.0
 	progress = 0.0
-	_preserved_velocity = Vector3(_body.velocity.x, 0.0, _body.velocity.z)
+	_descending = false
+	# PRESERVA a velocidade horizontal INTENCIONADA (não a já zerada pela
+	# colisão), aplicando o fator de retenção da marcha (caminhada 100%,
+	# corrida ~85%, sprint ~75%).
+	_preserved_velocity = Vector3(dir.x * speed, 0.0, dir.z * speed) * clampf(retention, 0.0, 1.0)
 	last_step_height = rise
 	current_foot = _resolve_foot(left_leg_forward)
 	active = true
 	step_started.emit(rise, current_foot)
+	return true
+
+
+## Tenta iniciar uma DESCIDA na direção `forward` (um degrau por vez).
+## `velocity` é a velocidade horizontal intencionada; `retention` é o fator de
+## retenção da marcha. Retorna true se a descida começou.
+func try_start_descend(forward: Vector3, velocity: Vector3, left_leg_forward: bool,
+		retention: float = 1.0) -> bool:
+	if active or _body == null or _config == null:
+		return false
+	if not _config.step_descend_enabled:
+		return false
+	var speed := Vector2(velocity.x, velocity.z).length()
+	if _cooldown > 0.0 or speed < 0.15:
+		return false
+
+	var dir := forward
+	dir.y = 0.0
+	if dir.length_squared() < 0.000001:
+		return false
+	dir = dir.normalized()
+
+	var origin := _body.global_position
+	var radius: float = _radius()
+	var space := _body.get_world_3d().direct_space_state
+	var exclude: Array[RID] = [_body.get_rid()]
+
+	# 1) Piso ATUAL: raio descendente no corpo.
+	var cur_hit := _ray(space, origin + Vector3.UP * (_config.step_height + 0.12),
+		origin - Vector3.UP * (_config.step_height + 0.30), exclude)
+	if cur_hit.is_empty():
+		return false
+	if float(cur_hit.normal.y) < _config.min_surface_normal_y:
+		return false
+	var cur_y: float = float(cur_hit.position.y)
+
+	# 2) PRÉ-CHECAGEM barata: há borda logo à frente? Um único raio no bordo
+	#    frontal da cápsula. Se o piso ali ainda é o atual, é terreno plano —
+	#    sai sem o custo da varredura completa (importante em mundo aberto).
+	var front_probe: float = radius * 0.6
+	var fp_x := origin.x + dir.x * front_probe
+	var fp_z := origin.z + dir.z * front_probe
+	var fp_hit := _ray(space, Vector3(fp_x, origin.y + _config.step_height + 0.12, fp_z),
+		Vector3(fp_x, origin.y - _config.step_height - 0.30, fp_z), exclude)
+	if not fp_hit.is_empty() and float(fp_hit.position.y) > cur_y - _config.step_min_height:
+		return false
+
+	# 3) Localiza a BORDA: avança em pequenos passos até o piso atual "acabar"
+	#    (cair pelo menos `step_min_height`). Isso mede a distância horizontal
+	#    até a face do degrau, essencial para a cápsula conseguir se afastar
+	#    dela ao descer (senão o corpo encosta na face e é empurrado de volta).
+	var scan_max: float = radius + _config.step_probe_extra
+	var scan_step: float = 0.05
+	var edge_distance := -1.0
+	var d := scan_step
+	while d <= scan_max + 0.0001:
+		var sx := origin.x + dir.x * d
+		var sz := origin.z + dir.z * d
+		var s_hit := _ray(space, Vector3(sx, origin.y + _config.step_height + 0.12, sz),
+			Vector3(sx, origin.y - _config.step_height - 0.30, sz), exclude)
+		if s_hit.is_empty() or float(s_hit.position.y) < cur_y - _config.step_min_height:
+			edge_distance = d
+			break
+		d += scan_step
+	if edge_distance < 0.0:
+		# Sem borda dentro do alcance: não é degrau.
+		return false
+
+	# 4) Quanto avançar: até a borda MAIS o raio da cápsula (para o corpo
+	#    limpar a face do degrau) mais uma pequena folga. Um degrau por vez.
+	var advance := edge_distance + radius + _config.step_land_margin
+	var max_advance: float = radius + _config.step_probe_extra + radius
+	if advance > max_advance:
+		advance = max_advance
+
+	# 5) Piso de DESTINO: raio descendente na posição final.
+	var target_x := origin.x + dir.x * advance
+	var target_z := origin.z + dir.z * advance
+	var land_hit := _ray(space,
+		Vector3(target_x, origin.y + _config.step_height + 0.12, target_z),
+		Vector3(target_x, origin.y - _config.step_height - 0.30, target_z), exclude)
+	if land_hit.is_empty():
+		# Sem piso no destino: é queda livre, não degrau — a gravidade resolve.
+		return false
+	# O TOPO do degrau de destino precisa ser plano (normal.y alto): assim
+	# rampas não disparam a descida (nelas o deslizamento normal resolve).
+	if float(land_hit.normal.y) < _config.step_descend_min_top_normal_y:
+		return false
+	var land_y: float = float(land_hit.position.y)
+
+	var drop: float = cur_y - land_y
+	if drop < _config.step_min_height or drop > _config.step_height + 0.001:
+		return false
+
+	# 6) Inicia a execução suave (avança e depois desce, nunca queda livre).
+	_start = origin
+	_target = Vector3(origin.x + dir.x * advance, land_y + 0.01,
+		origin.z + dir.z * advance)
+	_dir = dir
+	_rise = drop
+	_advance = advance
+	_duration = clampf(advance / maxf(speed, 0.5),
+		_config.step_min_duration, _config.step_max_duration)
+	_elapsed = 0.0
+	progress = 0.0
+	_descending = true
+	_preserved_velocity = Vector3(dir.x * speed, 0.0, dir.z * speed) * clampf(retention, 0.0, 1.0)
+	last_step_height = drop
+	current_foot = _resolve_foot(left_leg_forward)
+	active = true
+	step_started.emit(drop, current_foot)
 	return true
 
 
@@ -190,13 +332,21 @@ func tick(delta: float) -> bool:
 	var t := clampf(_elapsed / _duration, 0.0, 1.0)
 	progress = t
 
-	# Sobe primeiro (o pé apoia), depois avança: evita atravessar a geometria.
-	var lead := clampf(_config.step_vertical_lead, 0.1, 1.0)
-	var v := smoothstep(0.0, lead, t)
-	var h := smoothstep(lead * 0.9, 1.0, t)
-
 	if _body != null:
-		_body.global_position = _start + _dir * (_advance * h) + Vector3.UP * (_rise * v)
+		if _descending:
+			# Avança primeiro (o pé alcança o degrau de baixo) e desce depois,
+			# gradualmente. Nunca aplica força vertical negativa.
+			var lead := clampf(_config.step_descend_vertical_lead, 0.0, 0.9)
+			var h := smoothstep(0.0, 0.90, t)
+			var v := smoothstep(lead, 1.0, t)
+			_body.global_position = _start + _dir * (_advance * h) - Vector3.UP * (_rise * v)
+		else:
+			# Sobe primeiro (o pé apoia), depois avança: evita atravessar a
+			# geometria.
+			var lead := clampf(_config.step_vertical_lead, 0.1, 1.0)
+			var v := smoothstep(0.0, lead, t)
+			var h := smoothstep(lead * 0.9, 1.0, t)
+			_body.global_position = _start + _dir * (_advance * h) + Vector3.UP * (_rise * v)
 		_body.velocity = _preserved_velocity
 
 	if t >= 1.0:
@@ -211,6 +361,8 @@ func _finish() -> void:
 	active = false
 	progress = 1.0
 	steps_completed += 1
+	if _descending:
+		steps_descended += 1
 	_time_since_step = 0.0
 	_cooldown = _config.step_cooldown if _config != null else 0.0
 	step_finished.emit(_rise, current_foot)
@@ -229,6 +381,7 @@ func reset() -> void:
 	active = false
 	progress = 0.0
 	steps_completed = 0
+	steps_descended = 0
 	last_step_height = 0.0
 	current_foot = FOOT_LEFT
 	_next_foot = FOOT_LEFT
@@ -236,6 +389,7 @@ func reset() -> void:
 	_cooldown = 0.0
 	_time_since_step = 1000.0
 	_elapsed = 0.0
+	_descending = false
 
 
 func _ray(space: PhysicsDirectSpaceState3D, from: Vector3, to: Vector3,
