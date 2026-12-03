@@ -74,14 +74,33 @@ godot --path . --script tools/capture_city_views.gd -- --out=/tmp/city
 
 ## Câmera em terceira pessoa
 
-O braço de câmera existente mantém um enquadramento próximo durante a
-movimentação normal e recua gradualmente durante corrida, salto e parkour.
-O foco permanece cerca de 15% à esquerda da viewport, com espaço de visão
-livre à direita. Distâncias, alturas de foco, offset, velocidades de transição
-e distância mínima perante obstáculos são configuradas em `MovementConfig`.
-Corrida e natação rápida centralizam o personagem. Quando um sistema externo
-de veículo for integrado, ele deve chamar `set_camera_vehicle_mode(true)` ao
-entrar e `set_camera_vehicle_mode(false)` ao sair.
+A câmera usa **perfis de enquadramento por atividade**, centralizados em
+`resources/camera_profiles.tres` (classe `CameraProfileSet`). Cada perfil define,
+de forma independente, o **deslocamento horizontal**, a **distância**, a
+**altura de foco** e o **FOV** — alterar um não mexe nos outros. O
+`CameraDirector` (nó do `Player`) escolhe **um único perfil por vez** (sem
+disputa entre estados) e interpola tudo suavemente e independente do FPS.
+
+| Atividade | Deslocamento à esquerda | Distância | Foco |
+|---|---|---|---|
+| Andar / parado / agachado / furtivo | 15% (tela ≈35%) | 0,95 m | 1,42 m |
+| Correr | 5% (tela ≈45%) | 2,20 m | 1,35 m |
+| Pular / parkour | 5% (tela ≈45%) | 2,10 m | 1,45 m |
+| Dentro de veículo | 0% (tela 50%) | 0,95 m | 1,42 m |
+| Água parado | 15% (tela ≈35%) | 0,95 m | 1,42 m |
+| Água nadando | 5% (tela ≈45%) | 2,20 m | 1,30 m |
+
+A altura de foco agachado (0,98 m) é aplicada como modificador sobre o perfil
+ativo. O deslocamento é calculado **relativo aos eixos da câmera** (nunca aos
+eixos globais), então o personagem permanece no mesmo ponto da tela ao girar.
+Velocidades de transição, amortecimento e distância mínima perante obstáculos
+continuam em `MovementConfig`.
+
+O perfil de **mira** já existe no conjunto (25% à esquerda, FOV reduzido) mas
+está **desligado**: `set_camera_aim_mode(true)` está pronto para um sistema de
+armas futuro, sem alterar a arquitetura. Quando um sistema externo de veículo
+for integrado, ele deve chamar `set_camera_vehicle_mode(true)` ao entrar e
+`set_camera_vehicle_mode(false)` ao sair.
 
 ---
 

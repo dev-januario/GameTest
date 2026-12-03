@@ -644,7 +644,7 @@ func _test_camera_framing() -> void:
 		"19i1. Salto inicia deslocamento suave (%.2f)" % jump_subject_x)
 	await _settle(45)
 	_check(_near(_camera_subject_ratio(camera), 0.45, 0.03),
-		"19i2. Salto mantém o perfil de corrida (5%% à esquerda)")
+		"19i2. Salto mantém o perfil de corrida (5% à esquerda)")
 	_check(arm.spring_length < _profiles.run.distance + 0.05,
 		"19i2b. Salto não afasta mais que a corrida")
 	await _settle(80)
@@ -686,7 +686,7 @@ func _test_camera_profiles() -> void:
 	Input.action_press("move_forward")
 	await _settle(30)
 	_check(_near(_camera_subject_ratio(camera), 0.45, 0.03),
-		"19m2. Natação lenta em movimento usa 5%% à esquerda")
+		"19m2. Natação lenta em movimento usa 5% à esquerda")
 
 	Input.action_press("sprint")
 	await _settle(60)
@@ -699,7 +699,7 @@ func _test_camera_profiles() -> void:
 	Input.action_press("crouch")
 	await _settle(30)
 	_check(_near(_camera_subject_ratio(camera), 0.45, 0.03),
-		"19m5. Natação submersa em movimento usa 5%% à esquerda")
+		"19m5. Natação submersa em movimento usa 5% à esquerda")
 	Input.action_release("crouch")
 	Input.action_release("sprint")
 	Input.action_release("move_forward")
@@ -820,8 +820,8 @@ func _test_camera_acceptance() -> void:
 		Input.action_release("sprint")
 		Input.action_release("move_forward")
 		await _settle(60)
-	_check(walk_ok, "21a. Andar em 8 direções mantém 15%% à esquerda")
-	_check(run_ok, "21b. Correr em 8 direções mantém 5%% à esquerda")
+	_check(walk_ok, "21a. Andar em 8 direções mantém 15% à esquerda")
+	_check(run_ok, "21b. Correr em 8 direções mantém 5% à esquerda")
 
 	# 3. Alternar repetidamente entre caminhada e corrida sem saltos nem
 	# oscilações: distância sempre entre walk e run.
@@ -851,7 +851,7 @@ func _test_camera_acceptance() -> void:
 	_player.request_jump()
 	await _settle(45)
 	_check(_near(_camera_subject_ratio(camera), 0.45, 0.03),
-		"21d. Pulo no chão usa 5%% à esquerda")
+		"21d. Pulo no chão usa 5% à esquerda")
 	_check(arm.spring_length <= _profiles.run.distance + 0.05,
 		"21d2. Pulo no chão não afasta mais que a corrida")
 	await _settle(90)
@@ -878,18 +878,18 @@ func _test_camera_acceptance() -> void:
 	_player.set_camera_vehicle_mode(false)
 	await _settle(60)
 	_check(_near(_camera_subject_ratio(camera), 0.35, 0.01),
-		"21e4. Sair do veículo restaura 15%% à esquerda")
+		"21e4. Sair do veículo restaura 15% à esquerda")
 
 	# 6-7. Água parado (0.35) e nadando (0.45).
 	await _place(Vector3(0, 0.1, 0))
 	_player.set_water_source(TestCameraWaterSource.new())
 	await _settle(40)
 	_check(_near(_camera_subject_ratio(camera), 0.35, 0.03),
-		"21f. Água parado mantém 15%% à esquerda")
+		"21f. Água parado mantém 15% à esquerda")
 	Input.action_press("move_forward")
 	await _settle(40)
 	_check(_near(_camera_subject_ratio(camera), 0.45, 0.03),
-		"21f2. Nadando usa 5%% à esquerda")
+		"21f2. Nadando usa 5% à esquerda")
 	Input.action_release("move_forward")
 	await _settle(40)
 	_player.set_water_source(null)
@@ -909,7 +909,7 @@ func _test_camera_acceptance() -> void:
 	Input.action_release("sprint")
 	Input.action_release("move_forward")
 	await _settle(60)
-	_check(run_spin_ok, "21g. Girar com a corrida ativa mantém 5%% à esquerda")
+	_check(run_spin_ok, "21g. Girar com a corrida ativa mantém 5% à esquerda")
 
 
 func _test_debug_interface() -> void:
