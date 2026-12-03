@@ -65,18 +65,10 @@ class_name MovementConfig
 @export var crouch_transition_speed: float = 9.0
 
 @export_group("Câmera")
-## Altura do pivô e ponto de foco no peito/ombros durante movimentação normal (m).
-@export var camera_height_stand: float = 1.42
-## Altura do pivô e ponto de foco da câmera agachado (m).
-@export var camera_height_crouch: float = 0.98
-## Distância do braço da câmera durante movimentação normal (m).
-@export var camera_distance_walk: float = 0.95
-## Distância do braço da câmera durante corrida, salto ou transposição (m).
-@export var camera_distance_run: float = 4.6
-## Altura do ponto de foco durante corrida, salto ou transposição (m).
-@export var camera_focus_height_run: float = 1.35
-## Posição horizontal desejada do personagem, relativa à largura da viewport.
-@export_range(0.0, 0.30, 0.01) var camera_subject_horizontal_offset: float = 0.15
+## Conjunto de perfis de enquadramento por atividade (andar, correr, pular,
+## veículo, água, mira). Distância, altura/foco e deslocamento horizontal de
+## cada atividade vivem nesse recurso (resources/camera_profiles.tres), não aqui.
+@export var camera_profiles: CameraProfileSet
 ## Velocidade de transição entre os perfis horizontais (fração da viewport/s).
 @export var camera_profile_transition_speed: float = 0.25
 ## Velocidade máxima ao aproximar a câmera do personagem (m/s).

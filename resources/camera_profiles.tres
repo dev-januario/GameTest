@@ -1,0 +1,64 @@
+[gd_resource type="Resource" script_class="CameraProfileSet" load_steps=10 format=3]
+
+[ext_resource type="Script" path="res://scripts/player/camera_profile_set.gd" id="1_set"]
+[ext_resource type="Script" path="res://scripts/player/camera_profile.gd" id="2_profile"]
+
+[sub_resource type="Resource" id="CameraProfile_walk"]
+script = ExtResource("2_profile")
+horizontal_offset_ratio = 0.15
+distance = 0.95
+focus_height = 1.42
+fov = 70.0
+
+[sub_resource type="Resource" id="CameraProfile_run"]
+script = ExtResource("2_profile")
+horizontal_offset_ratio = 0.05
+distance = 2.2
+focus_height = 1.35
+fov = 70.0
+
+[sub_resource type="Resource" id="CameraProfile_jump"]
+script = ExtResource("2_profile")
+horizontal_offset_ratio = 0.05
+distance = 2.1
+focus_height = 1.45
+fov = 70.0
+
+[sub_resource type="Resource" id="CameraProfile_vehicle"]
+script = ExtResource("2_profile")
+horizontal_offset_ratio = 0.0
+distance = 0.95
+focus_height = 1.42
+fov = 70.0
+
+[sub_resource type="Resource" id="CameraProfile_swim_idle"]
+script = ExtResource("2_profile")
+horizontal_offset_ratio = 0.15
+distance = 0.95
+focus_height = 1.42
+fov = 70.0
+
+[sub_resource type="Resource" id="CameraProfile_swim_move"]
+script = ExtResource("2_profile")
+horizontal_offset_ratio = 0.05
+distance = 2.2
+focus_height = 1.3
+fov = 70.0
+
+[sub_resource type="Resource" id="CameraProfile_aim"]
+script = ExtResource("2_profile")
+horizontal_offset_ratio = 0.25
+distance = 0.95
+focus_height = 1.42
+fov = 55.0
+
+[resource]
+script = ExtResource("1_set")
+walk = SubResource("CameraProfile_walk")
+run = SubResource("CameraProfile_run")
+jump = SubResource("CameraProfile_jump")
+vehicle = SubResource("CameraProfile_vehicle")
+swim_idle = SubResource("CameraProfile_swim_idle")
+swim_move = SubResource("CameraProfile_swim_move")
+aim = SubResource("CameraProfile_aim")
+crouch_focus_height = 0.98

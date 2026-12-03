@@ -1,4 +1,4 @@
-[gd_scene load_steps=15 format=3]
+[gd_scene load_steps=17 format=3]
 
 [ext_resource type="Script" path="res://scripts/player/player_controller.gd" id="1_player"]
 [ext_resource type="Script" path="res://scripts/player/movement_state_machine.gd" id="2_state"]
@@ -10,6 +10,8 @@
 [ext_resource type="Script" path="res://scripts/player/player_animation_controller.gd" id="8_anim"]
 [ext_resource type="Script" path="res://scripts/player/humanoid_rig.gd" id="9_rig"]
 [ext_resource type="Resource" path="res://resources/movement_config.tres" id="10_config"]
+[ext_resource type="Script" path="res://scripts/player/camera_director.gd" id="11_camera_director"]
+[ext_resource type="Resource" path="res://resources/camera_profiles.tres" id="12_camera_profiles"]
 
 [sub_resource type="CapsuleShape3D" id="Shape_body"]
 radius = 0.30
@@ -62,3 +64,7 @@ script = ExtResource("7_noise")
 
 [node name="AnimationController" type="Node" parent="."]
 script = ExtResource("8_anim")
+
+[node name="CameraDirector" type="Node" parent="."]
+script = ExtResource("11_camera_director")
+profiles = ExtResource("12_camera_profiles")

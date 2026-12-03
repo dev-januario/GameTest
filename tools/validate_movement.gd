@@ -30,6 +30,7 @@ var _checks: int = 0
 var _arena: Node3D
 var _player: PlayerController
 var _config: MovementConfig
+var _profiles: CameraProfileSet
 var _rig: HumanoidRig
 var _last_measure_info: Dictionary = {}
 
@@ -65,6 +66,7 @@ func _initialize() -> void:
 	await _test_camera_framing()
 	await _test_camera_profiles()
 	await _test_camera_profile_direction_independence()
+	await _test_camera_acceptance()
 	await _test_debug_interface()
 
 	print("")
@@ -94,6 +96,8 @@ func _setup() -> void:
 	_rig = _player.get_node_or_null("Visual/Rig") as HumanoidRig
 	_check(_config != null, "Player tem MovementConfig")
 	_check(_rig != null, "Player tem HumanoidRig")
+	_profiles = _player.camera_profiles()
+	_check(_profiles != null, "Player tem CameraProfileSet")
 	await _settle(60)
 
 
@@ -548,7 +552,7 @@ func _test_camera_framing() -> void:
 	var camera := _player.get_node("SpringArm/Camera3D") as Camera3D
 	await _place(Vector3(0, 0.1, 0))
 	await _settle(40)
-	_check(_near(arm.spring_length, _config.camera_distance_walk, 0.05),
+	_check(_near(arm.spring_length, _profiles.walk.distance, 0.05),
 		"19c. Parado usa distância próxima (%.2f m)" % arm.spring_length)
 	_check(arm.position.x > 0.0,
 		"19c1. Câmera mantém deslocamento discreto sobre o ombro")
@@ -556,7 +560,7 @@ func _test_camera_framing() -> void:
 		"19c1b. Enquadramento próximo não depende de ampliar o FOV")
 	var viewport_width := camera.get_viewport().get_visible_rect().size.x
 	var viewport_height := camera.get_viewport().get_visible_rect().size.y
-	var walk_focus := _player.global_position + Vector3.UP * _config.camera_height_stand
+	var walk_focus := _player.global_position + Vector3.UP * _profiles.walk.focus_height
 	var walk_subject_x := camera.unproject_position(walk_focus).x / viewport_width
 	_check(_near(walk_subject_x, 0.35, 0.03),
 		"19c1c. Personagem fica 15%% à esquerda (proporção %.2f)" % walk_subject_x)
@@ -574,14 +578,14 @@ func _test_camera_framing() -> void:
 
 	Input.action_press("move_forward")
 	await _settle(25)
-	_check(_near(arm.spring_length, _config.camera_distance_walk, 0.1),
+	_check(_near(arm.spring_length, _profiles.walk.distance, 0.1),
 		"19c2. Caminhada normal mantém distância próxima")
 	Input.action_release("move_forward")
 
 	_player.set_stealth(true)
 	Input.action_press("move_forward")
 	await _settle(25)
-	_check(_near(arm.spring_length, _config.camera_distance_walk, 0.1),
+	_check(_near(arm.spring_length, _profiles.walk.distance, 0.1),
 		"19c3. Caminhada furtiva mantém distância próxima")
 	Input.action_release("move_forward")
 	_player.set_stealth(false)
@@ -590,7 +594,7 @@ func _test_camera_framing() -> void:
 	Input.action_press("crouch")
 	Input.action_press("move_forward")
 	await _settle(30)
-	_check(_near(arm.spring_length, _config.camera_distance_walk, 0.1),
+	_check(_near(arm.spring_length, _profiles.walk.distance, 0.1),
 		"19c4. Caminhada agachada mantém distância próxima")
 	Input.action_release("crouch")
 	Input.action_release("move_forward")
@@ -603,15 +607,15 @@ func _test_camera_framing() -> void:
 	var transitioning_distance := arm.spring_length
 	_check(transitioning_distance > first_run_distance,
 		"19d. Corrida inicia afastamento gradual")
-	_check(transitioning_distance < _config.camera_distance_run - 0.1,
+	_check(transitioning_distance < _profiles.run.distance - 0.1,
 		"19e. Corrida não salta instantaneamente para o enquadramento distante")
 	await _settle(80)
-	_check(_near(arm.spring_length, _config.camera_distance_run, 0.1),
+	_check(_near(arm.spring_length, _profiles.run.distance, 0.1),
 		"19f. Corrida estabiliza na distância de corpo inteiro (%.2f m)" % arm.spring_length)
-	var run_focus := _player.global_position + Vector3.UP * _config.camera_focus_height_run
+	var run_focus := _player.global_position + Vector3.UP * _profiles.run.focus_height
 	var run_subject_x := camera.unproject_position(run_focus).x / viewport_width
-	_check(_near(run_subject_x, 0.5, 0.03),
-		"19f2. Corrida centraliza o personagem (proporção %.2f)" % run_subject_x)
+	_check(_near(run_subject_x, 0.45, 0.03),
+		"19f2. Corrida mantém leve deslocamento à esquerda (proporção %.2f)" % run_subject_x)
 	var head_screen := camera.unproject_position(_rig.get_joint("head").global_position)
 	var left_ankle_screen := camera.unproject_position(_rig.get_joint("ankle_l").global_position)
 	var right_ankle_screen := camera.unproject_position(_rig.get_joint("ankle_r").global_position)
@@ -624,23 +628,25 @@ func _test_camera_framing() -> void:
 	Input.action_release("sprint")
 	await physics_frame
 	var returning_distance := arm.spring_length
-	_check(returning_distance < _config.camera_distance_run,
+	_check(returning_distance < _profiles.run.distance,
 		"19g. Ao parar a corrida, a câmera começa a aproximar gradualmente")
 	await _settle(80)
-	_check(_near(arm.spring_length, _config.camera_distance_walk, 0.1),
+	_check(_near(arm.spring_length, _profiles.walk.distance, 0.1),
 		"19h. Câmera retorna ao enquadramento próximo (%.2f m)" % arm.spring_length)
 	Input.action_release("move_forward")
 
 	_player.request_jump()
 	await _settle(4)
-	_check(arm.spring_length > _config.camera_distance_walk,
+	_check(arm.spring_length > _profiles.walk.distance,
 		"19i. Salto amplia temporariamente o enquadramento")
 	var jump_subject_x := _camera_subject_ratio(camera)
-	_check(jump_subject_x > 0.35 and jump_subject_x < 0.5,
-		"19i1. Salto inicia centralização suave (%.2f)" % jump_subject_x)
+	_check(jump_subject_x > 0.35 and jump_subject_x < 0.45,
+		"19i1. Salto inicia deslocamento suave (%.2f)" % jump_subject_x)
 	await _settle(45)
-	_check(_near(_camera_subject_ratio(camera), 0.5, 0.03),
-		"19i2. Salto mantém o personagem centralizado")
+	_check(_near(_camera_subject_ratio(camera), 0.45, 0.03),
+		"19i2. Salto mantém o perfil de corrida (5%% à esquerda)")
+	_check(arm.spring_length < _profiles.run.distance + 0.05,
+		"19i2b. Salto não afasta mais que a corrida")
 	await _settle(80)
 	_check(_near(_camera_subject_ratio(camera), 0.35, 0.03),
 		"19i3. Após aterrissar, restaura o perfil deslocado")
@@ -650,7 +656,7 @@ func _test_camera_framing() -> void:
 	await _place(obstacle_front)
 	_player.request_traversal()
 	await _settle(6)
-	_check(_player.is_traversing() and arm.spring_length > _config.camera_distance_walk,
+	_check(_player.is_traversing() and arm.spring_length > _profiles.walk.distance,
 		"19j. Parkour amplia temporariamente o enquadramento")
 	await _settle(80)
 
@@ -658,12 +664,12 @@ func _test_camera_framing() -> void:
 	Input.action_press("move_forward")
 	Input.action_press("sprint")
 	await _settle(12)
-	_check(arm.spring_length < _config.camera_distance_run - 0.5,
+	_check(arm.spring_length < _profiles.run.distance - 0.5,
 		"19k. Parede limita a distância da câmera")
 	Input.action_release("sprint")
 	Input.action_release("move_forward")
 	await _settle(80)
-	_check(_near(arm.spring_length, _config.camera_distance_walk, 0.1),
+	_check(_near(arm.spring_length, _profiles.walk.distance, 0.1),
 		"19l. Câmera recupera a distância quando o obstáculo libera")
 
 
@@ -679,21 +685,21 @@ func _test_camera_profiles() -> void:
 
 	Input.action_press("move_forward")
 	await _settle(30)
-	_check(_near(_camera_subject_ratio(camera), 0.35, 0.03),
-		"19m2. Natação lenta mantém o perfil deslocado")
+	_check(_near(_camera_subject_ratio(camera), 0.45, 0.03),
+		"19m2. Natação lenta em movimento usa 5%% à esquerda")
 
 	Input.action_press("sprint")
 	await _settle(60)
 	_check(str(_player.get_debug_info().get("mode", "")) == "swim_fast",
 		"19m3. Natação rápida é identificada")
 	var surface_swim_ratio := _camera_subject_ratio(camera)
-	_check(_near(surface_swim_ratio, 0.5, 0.01),
-		"19m4. Natação rápida na superfície centraliza (ratio=%.2f)" % surface_swim_ratio)
+	_check(_near(surface_swim_ratio, 0.45, 0.03),
+		"19m4. Natação rápida na superfície usa 5%% à esquerda (ratio=%.2f)" % surface_swim_ratio)
 
 	Input.action_press("crouch")
 	await _settle(30)
-	_check(_near(_camera_subject_ratio(camera), 0.5, 0.03),
-		"19m5. Natação rápida submersa centraliza")
+	_check(_near(_camera_subject_ratio(camera), 0.45, 0.03),
+		"19m5. Natação submersa em movimento usa 5%% à esquerda")
 	Input.action_release("crouch")
 	Input.action_release("sprint")
 	Input.action_release("move_forward")
@@ -778,6 +784,132 @@ func _test_camera_profile_direction_independence() -> void:
 
 	_player.set_camera_vehicle_mode(false)
 	await _settle(45)
+
+
+## Critérios de aceitação da revisão de câmera (8 itens do prompt).
+## 1-2 andar/correr em 8 direções · 3 alternar walk↔run · 4 pular no chão e sobre
+## obstáculo · 5 entrar/sair de veículo · 6-7 água parado/nadando · 8 girar por perfil.
+func _test_camera_acceptance() -> void:
+	var arm := _player.get_node("SpringArm") as SpringArm3D
+	var camera := _player.get_node("SpringArm/Camera3D") as Camera3D
+	var visual := _player.get_node("Visual") as Node3D
+	var headings := ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+	await _place(Vector3(0, 0.1, 0))
+	_player.set_water_source(null)
+	_player.set_camera_vehicle_mode(false)
+	Input.action_release("move_forward")
+	Input.action_release("sprint")
+	await _settle(45)
+
+	# 1-2. Andar e correr em todas as direções: perfil constante (sem depender
+	# do eixo global nem da direção absoluta do personagem).
+	var walk_ok := true
+	var run_ok := true
+	for i in headings.size():
+		var yaw := TAU * float(i) / float(headings.size())
+		arm.rotation.y = yaw
+		visual.rotation.y = yaw
+		Input.action_press("move_forward")
+		await _settle(20)
+		if not _near(_camera_subject_ratio(camera), 0.35, 0.03):
+			walk_ok = false
+		Input.action_press("sprint")
+		await _settle(70)
+		if not _near(_camera_subject_ratio(camera), 0.45, 0.03):
+			run_ok = false
+		Input.action_release("sprint")
+		Input.action_release("move_forward")
+		await _settle(60)
+	_check(walk_ok, "21a. Andar em 8 direções mantém 15%% à esquerda")
+	_check(run_ok, "21b. Correr em 8 direções mantém 5%% à esquerda")
+
+	# 3. Alternar repetidamente entre caminhada e corrida sem saltos nem
+	# oscilações: distância sempre entre walk e run.
+	await _place(Vector3(0, 0.1, 0))
+	arm.rotation.y = 0.0
+	var transition_ok := true
+	for i in 6:
+		Input.action_press("move_forward")
+		Input.action_press("sprint")
+		for f in 20:
+			await physics_frame
+			if arm.spring_length > _profiles.run.distance + 0.05 or arm.spring_length < _profiles.walk.distance - 0.05:
+				transition_ok = false
+		Input.action_release("sprint")
+		for f in 20:
+			await physics_frame
+			if arm.spring_length > _profiles.run.distance + 0.05 or arm.spring_length < _profiles.walk.distance - 0.05:
+				transition_ok = false
+	Input.action_release("move_forward")
+	await _settle(60)
+	_check(transition_ok,
+		"21c. Alternar walk↔run mantém a distância entre os dois perfis (sem saltos)")
+
+	# 4. Pular no chão e sobre obstáculo: corpo inteiro, mas nunca mais afastado
+	# que a corrida (sem "jogar a câmera para longe").
+	await _place(Vector3(0, 0.1, 0))
+	_player.request_jump()
+	await _settle(45)
+	_check(_near(_camera_subject_ratio(camera), 0.45, 0.03),
+		"21d. Pulo no chão usa 5%% à esquerda")
+	_check(arm.spring_length <= _profiles.run.distance + 0.05,
+		"21d2. Pulo no chão não afasta mais que a corrida")
+	await _settle(90)
+	var arena := _arena.get_node("Arena")
+	await _place(arena.get_landmark("medium_obstacle_front"))
+	_player.request_traversal()
+	await _settle(12)
+	_check(arm.spring_length <= _profiles.run.distance + 0.05,
+		"21d3. Pular sobre obstáculo não afasta mais que a corrida")
+	await _settle(90)
+
+	# 5. Entrar/sair de veículo: centro 0.50, sem alterar distância/altura.
+	await _place(Vector3(0, 0.1, 0))
+	var walk_distance := arm.spring_length
+	var walk_height := arm.position.y
+	_player.set_camera_vehicle_mode(true)
+	await _settle(60)
+	_check(_near(_camera_subject_ratio(camera), 0.5, 0.01),
+		"21e. Veículo centraliza o personagem (0.50)")
+	_check(_near(arm.spring_length, walk_distance, 0.05),
+		"21e2. Veículo preserva a distância")
+	_check(_near(arm.position.y, walk_height, 0.05),
+		"21e3. Veículo preserva a altura")
+	_player.set_camera_vehicle_mode(false)
+	await _settle(60)
+	_check(_near(_camera_subject_ratio(camera), 0.35, 0.01),
+		"21e4. Sair do veículo restaura 15%% à esquerda")
+
+	# 6-7. Água parado (0.35) e nadando (0.45).
+	await _place(Vector3(0, 0.1, 0))
+	_player.set_water_source(TestCameraWaterSource.new())
+	await _settle(40)
+	_check(_near(_camera_subject_ratio(camera), 0.35, 0.03),
+		"21f. Água parado mantém 15%% à esquerda")
+	Input.action_press("move_forward")
+	await _settle(40)
+	_check(_near(_camera_subject_ratio(camera), 0.45, 0.03),
+		"21f2. Nadando usa 5%% à esquerda")
+	Input.action_release("move_forward")
+	await _settle(40)
+	_player.set_water_source(null)
+
+	# 8. Girar o personagem com o perfil de corrida ativo: ratio constante.
+	await _place(Vector3(0, 0.1, 0))
+	Input.action_press("move_forward")
+	Input.action_press("sprint")
+	await _settle(80)
+	var run_spin_ok := true
+	for i in headings.size():
+		var yaw := TAU * float(i) / float(headings.size())
+		arm.rotation.y = yaw
+		await _settle(3)
+		if not _near(_camera_subject_ratio(camera), 0.45, 0.04):
+			run_spin_ok = false
+	Input.action_release("sprint")
+	Input.action_release("move_forward")
+	await _settle(60)
+	_check(run_spin_ok, "21g. Girar com a corrida ativa mantém 5%% à esquerda")
 
 
 func _test_debug_interface() -> void:

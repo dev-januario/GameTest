@@ -1,6 +1,7 @@
-[gd_resource type="Resource" script_class="MovementConfig" load_steps=2 format=3]
+[gd_resource type="Resource" script_class="MovementConfig" load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://scripts/player/movement_config.gd" id="1_config"]
+[ext_resource type="Resource" path="res://resources/camera_profiles.tres" id="2_camera_profiles"]
 
 [resource]
 script = ExtResource("1_config")
@@ -26,12 +27,7 @@ landing_recovery_time = 0.22
 stand_height = 1.8
 crouch_height = 1.15
 crouch_transition_speed = 9.0
-camera_height_stand = 1.42
-camera_height_crouch = 0.98
-camera_distance_walk = 0.95
-camera_distance_run = 4.6
-camera_focus_height_run = 1.35
-camera_subject_horizontal_offset = 0.15
+camera_profiles = ExtResource("2_camera_profiles")
 camera_profile_transition_speed = 0.25
 camera_approach_speed = 8.0
 camera_retreat_speed = 3.0
