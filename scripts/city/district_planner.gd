@@ -31,10 +31,11 @@ func plan(cfg: CityConfig, data: CityMapData) -> void:
 		block["district"] = _kind_for_distance(d, rect, data)
 
 	_assign_special_blocks(data)
-	# Por último: garante os 9 tipos. Roda DEPOIS dos blocos especiais para que
-	# a conversão de quadras em praça/lazer não apague a única quadra de um tipo.
-	_ensure_all_kinds_present(data)
 	_apply_viaduct_zone(data)
+	# Por ÚLTIMO: garante os 9 tipos. Precisa rodar DEPOIS da conversão de
+	# quadras em praça e da zona do viaduto, senão essas etapas apagam a única
+	# quadra de um tipo raro (era o caso de Centro e Subúrbio no mapa pequeno).
+	_ensure_all_kinds_present(data)
 	_build_regions(data)
 
 
@@ -43,7 +44,7 @@ func _kind_for_distance(d: float, rect: Rect2, data: CityMapData) -> int:
 	if not data.coast.is_empty():
 		var beach: Rect2 = data.coast.get("beach_rect", Rect2())
 		var dist_to_coast := _distance_to_rect(rect, beach)
-		if dist_to_coast < 420.0:
+		if dist_to_coast < 70.0:
 			return CityTypes.DistrictKind.RESIDENTIAL_HIGH if _rng.randf() < 0.62 \
 				else CityTypes.DistrictKind.LEISURE
 
@@ -97,6 +98,10 @@ func _ensure_all_kinds_present(data: CityMapData) -> void:
 			var block: Dictionary = data.blocks[i]
 			if block.get("park", false):
 				continue
+			# Não roubar a quadra de um tipo que já está no limite: converter a
+			# única quadra de outro tipo raro só trocaria uma ausência por outra.
+			if int(present.get(int(block["district"]), 0)) <= 1:
+				continue
 			var bcenter: Vector2 = (block["rect"] as Rect2).get_center()
 			var nx := absf(bcenter.x - center.x) / maxf(1.0, half.x)
 			var nz := absf(bcenter.y - center.y) / maxf(1.0, half.y)
@@ -129,7 +134,7 @@ func _assign_special_blocks(data: CityMapData) -> void:
 		if block.get("park", false):
 			continue
 		var rect: Rect2 = block["rect"]
-		if rect.get_area() > 12000.0 and _rng.randf() < 0.30:
+		if rect.get_area() > 1400.0 and _rng.randf() < 0.30:
 			block["park"] = true
 			block["park_kind"] = "park"
 		elif _rng.randf() < 0.10:

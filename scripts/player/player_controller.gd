@@ -56,10 +56,13 @@ signal landed(impact_speed: float, hard: bool)
 @onready var _anim: PlayerAnimationController = $AnimationController
 
 var _shape: CapsuleShape3D
-var _pitch_deg: float = -12.0
+var _pitch_deg: float = -8.0
 var _mouse_captured: bool = true
 
 var _crouch_blend: float = 0.0
+var _camera_framing_blend: float = 0.0
+var _camera_subject_offset_ratio: float = 0.0
+var _camera_in_vehicle: bool = false
 var _crouch_wanted: bool = false
 var _stealth: bool = false
 var _run_intensity: int = 1  # 0=leve, 1=normal, 2=intensa
@@ -118,7 +121,15 @@ func _ready() -> void:
 	_spring_arm.rotation.x = deg_to_rad(_pitch_deg)
 	_spring_arm.rotation.y = deg_to_rad(initial_yaw_deg)
 	_visual.rotation.y = _spring_arm.rotation.y
+	_camera_subject_offset_ratio = config.camera_subject_horizontal_offset
+	var lateral_offset := _camera_lateral_offset(
+		config.camera_distance_walk,
+		_camera_subject_offset_ratio
+	)
+	_spring_arm.position.x = lateral_offset.x
+	_spring_arm.position.z = lateral_offset.z
 	_spring_arm.position.y = config.camera_height_stand
+	_spring_arm.spring_length = config.camera_distance_walk
 	_capture_mouse(true)
 	_state.change(MovementStateMachine.State.IDLE)
 
@@ -180,6 +191,7 @@ func _physics_process(delta: float) -> void:
 				_update_animation(delta)
 				return
 		_traversal.tick(delta)
+		_update_camera_framing(delta)
 		_update_animation(delta)
 		return
 
@@ -191,6 +203,7 @@ func _physics_process(delta: float) -> void:
 		_update_stamina_and_conditioning(delta)
 		_update_noise(delta)
 		_update_state()
+		_update_camera_framing(delta)
 		_update_animation(delta)
 		return
 	_update_vertical(delta)
@@ -201,6 +214,7 @@ func _physics_process(delta: float) -> void:
 	_update_noise(delta)
 	_update_traversal_hint()
 	_update_state()
+	_update_camera_framing(delta)
 	_update_animation(delta)
 
 
@@ -281,8 +295,6 @@ func _update_posture(delta: float) -> void:
 	if not is_equal_approx(_shape.height, h):
 		_shape.height = h
 		_collision.position.y = h * 0.5
-	var cam_y := lerpf(config.camera_height_stand, config.camera_height_crouch, _crouch_blend)
-	_spring_arm.position.y = lerpf(_spring_arm.position.y, cam_y, clampf(14.0 * delta, 0.0, 1.0))
 
 
 func _update_vertical(delta: float) -> void:
@@ -539,6 +551,101 @@ func _update_state() -> void:
 	_state.change(new_state)
 
 
+func _update_camera_framing(delta: float) -> void:
+	var full_body_state := _traversal.active or _state.current in [
+		MovementStateMachine.State.JUMP,
+		MovementStateMachine.State.FALL,
+		MovementStateMachine.State.LAND,
+		MovementStateMachine.State.VAULT,
+		MovementStateMachine.State.CLIMB,
+	]
+	var running := _mode_name == "run" and _current_speed > 0.1
+	var target_blend := 1.0 if full_body_state or running else 0.0
+	var blend_speed := config.camera_retreat_speed if target_blend > _camera_framing_blend else config.camera_approach_speed
+	_camera_framing_blend = _damp_camera_value(_camera_framing_blend, target_blend, blend_speed, delta)
+	var framing_blend := _camera_framing_blend
+
+	var target_distance := lerpf(config.camera_distance_walk, config.camera_distance_run, framing_blend)
+	var collision_limited_distance := _camera_distance_before_obstacle(target_distance)
+	var distance_speed := config.camera_approach_speed if collision_limited_distance < _spring_arm.spring_length else config.camera_retreat_speed
+	_spring_arm.spring_length = _damp_camera_value(
+		_spring_arm.spring_length,
+		collision_limited_distance,
+		distance_speed,
+		delta
+	)
+
+	var focus_height := lerpf(config.camera_height_stand, config.camera_focus_height_run, framing_blend)
+	focus_height = lerpf(focus_height, config.camera_height_crouch, _crouch_blend)
+	var focus_speed := maxf(config.camera_approach_speed, config.camera_retreat_speed)
+	_spring_arm.position.y = _damp_camera_value(_spring_arm.position.y, focus_height, focus_speed, delta)
+	var target_subject_offset := 0.0 if _camera_should_be_centered() else config.camera_subject_horizontal_offset
+	_camera_subject_offset_ratio = _damp_camera_value(
+		_camera_subject_offset_ratio,
+		target_subject_offset,
+		config.camera_profile_transition_speed,
+		delta
+	)
+	var lateral_offset := _camera_lateral_offset(_spring_arm.spring_length, _camera_subject_offset_ratio)
+	_spring_arm.position.x = lateral_offset.x
+	_spring_arm.position.z = lateral_offset.z
+
+
+func _camera_should_be_centered() -> bool:
+	if _camera_in_vehicle:
+		return true
+	if _swimming and _mode_name == "swim_fast" and _current_speed > 0.1:
+		return true
+	if _state.current in [
+		MovementStateMachine.State.JUMP,
+		MovementStateMachine.State.FALL,
+		MovementStateMachine.State.LAND,
+	]:
+		return true
+	return _state.current == MovementStateMachine.State.RUN
+
+
+func _camera_lateral_offset(distance: float, subject_offset_ratio: float) -> Vector3:
+	if subject_offset_ratio <= 0.0:
+		return Vector3.ZERO
+	var viewport_size := _camera.get_viewport().get_visible_rect().size
+	var aspect_ratio := viewport_size.x / maxf(viewport_size.y, 1.0)
+	var half_horizontal_fov_tangent := tan(deg_to_rad(_camera.fov) * 0.5)
+	if _camera.keep_aspect == Camera3D.KEEP_HEIGHT:
+		half_horizontal_fov_tangent *= aspect_ratio
+	var screen_right := _camera.global_transform.basis.x
+	screen_right.y = 0.0
+	screen_right = screen_right.normalized()
+	var local_screen_right := global_transform.basis.inverse() * screen_right
+	local_screen_right.y = 0.0
+	local_screen_right = local_screen_right.normalized()
+	return local_screen_right * (2.0 * subject_offset_ratio * distance * half_horizontal_fov_tangent)
+
+
+func _camera_distance_before_obstacle(desired_distance: float) -> float:
+	var from := _spring_arm.global_position
+	var direction := _spring_arm.global_transform.basis.z.normalized()
+	var to := from + direction * desired_distance
+	var query := PhysicsRayQueryParameters3D.create(from, to, _spring_arm.collision_mask)
+	query.exclude = [get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return desired_distance
+	var hit_distance: float = from.distance_to(hit["position"]) - _spring_arm.margin
+	return minf(desired_distance, maxf(config.camera_collision_min_distance, hit_distance))
+
+
+func _damp_camera_value(current: float, target: float, max_speed: float, delta: float) -> float:
+	if delta <= 0.0:
+		return current
+	var smoothing_time := maxf(config.camera_transition_smoothing, 0.001)
+	var damping := 1.0 - exp(-delta / smoothing_time)
+	var step := clampf((target - current) * damping, -max_speed * delta, max_speed * delta)
+	if absf(target - current) <= absf(step):
+		return target
+	return current + step
+
+
 func _update_animation(delta: float) -> void:
 	var traversal_kind := _traversal.kind if _traversal.active else ""
 	var move_dir := Vector3(velocity.x, 0.0, velocity.z)
@@ -714,7 +821,15 @@ func reset_movement_state() -> void:
 	_traversal.cancel()
 	_shape.height = config.stand_height
 	_collision.position.y = config.stand_height * 0.5
+	_camera_framing_blend = 0.0
+	var lateral_offset := _camera_lateral_offset(
+		config.camera_distance_walk,
+		_camera_subject_offset_ratio
+	)
+	_spring_arm.position.x = lateral_offset.x
+	_spring_arm.position.z = lateral_offset.z
 	_spring_arm.position.y = config.camera_height_stand
+	_spring_arm.spring_length = config.camera_distance_walk
 	if _anim.has_method("reset_animation"):
 		_anim.reset_animation()
 	_state.change(MovementStateMachine.State.IDLE)
@@ -733,6 +848,11 @@ func capsule_height() -> float:
 ## Liga/desliga o modo furtivo (equivalente a apertar Alt).
 func set_stealth(enabled: bool) -> void:
 	_stealth = enabled
+
+
+## Aplica o perfil centralizado enquanto o jogador ocupa um veículo.
+func set_camera_vehicle_mode(enabled: bool) -> void:
+	_camera_in_vehicle = enabled
 
 
 ## True se o modo furtivo está ativo.

@@ -9,8 +9,8 @@ class_name TerrainFeatures
 ## Importante: os morros NÃO recebem colisão de parede. São relevo suave,
 ## caminhável; a colisão vem de um HeightMap aproximado por caixas baixas.
 
-const TREE_PER_PARK: int = 26
-const FOREST_TREE_COUNT: int = 900
+const TREE_PER_PARK: int = 14
+const FOREST_TREE_COUNT: int = 160
 
 var data: CityMapData
 var kit: CityKit
@@ -71,9 +71,9 @@ func _build_hills() -> void:
 		var rect: Rect2 = block["rect"]
 		var c := rect.get_center()
 		var radius := minf(rect.size.x, rect.size.y) * 0.45
-		if radius < 18.0:
+		if radius < 8.0:
 			continue
-		var height := _rng.randf_range(9.0, 26.0)
+		var height := _rng.randf_range(3.0, 9.0)
 		hills.append(Transform3D(
 			Basis.from_scale(Vector3(radius, height, radius)),
 			Vector3(c.x, height * 0.30, c.y)))
@@ -85,16 +85,15 @@ func _build_hills() -> void:
 				height * (1.0 - rr / radius) * 0.30, trunks, crowns)
 
 	# 2) Faixa externa ao anel viário: serra de horizonte, longe de tudo.
-	var outer := Rect2(b.position - Vector2(900, 900), b.size + Vector2(1800, 1800))
 	for k in 14:
 		var ang2 := TAU * float(k) / 14.0 + 0.2
-		var dist := _rng.randf_range(300.0, 700.0)
+		var dist := _rng.randf_range(60.0, 140.0)
 		var p := Vector2(b.get_center().x + cos(ang2) * (b.size.x * 0.5 + dist),
 			b.get_center().y + sin(ang2) * (b.size.y * 0.5 + dist))
 		if data.is_water(p) or data.is_beach(p):
 			continue
-		var radius2 := _rng.randf_range(90.0, 210.0)
-		var height2 := _rng.randf_range(30.0, 90.0)
+		var radius2 := _rng.randf_range(24.0, 58.0)
+		var height2 := _rng.randf_range(12.0, 34.0)
 		hills.append(Transform3D(
 			Basis.from_scale(Vector3(radius2, height2, radius2)),
 			Vector3(p.x, height2 * 0.30, p.y)))

@@ -6,9 +6,9 @@ class_name PedestrianSystem
 ## trecho de calçada, dando meia-volta nas pontas. Não há IA de navegação:
 ## é ambientação. Como o tráfego, nascem longe e somem fora do streaming.
 
-const MAX_PEDS: int = 64
-const DESPAWN_DISTANCE: float = 700.0
-const SPAWN_DISTANCE: float = 480.0
+const MAX_PEDS: int = 22
+const DESPAWN_DISTANCE: float = 190.0
+const SPAWN_DISTANCE: float = 120.0
 const SHIRT_COLORS: Array[Color] = [
 	Color(0.30, 0.42, 0.62), Color(0.62, 0.30, 0.30), Color(0.85, 0.84, 0.80),
 	Color(0.28, 0.48, 0.36), Color(0.52, 0.40, 0.62), Color(0.20, 0.22, 0.26),

@@ -63,8 +63,10 @@ func _initialize() -> void:
 	_check(city.poi_registry != null and poi_count > 0,
 		"Cidade tem pontos de interesse (%d)" % poi_count)
 
-	_check(city.data.extent_x == 10000.0 and city.data.extent_z == 8000.0,
-		"Mapa 10000 x 8000 m")
+	var cfg := city.config
+	_check(is_equal_approx(city.data.extent_x, cfg.extent_x)
+			and is_equal_approx(city.data.extent_z, cfg.extent_z),
+		"Mapa %.0f x %.0f m" % [city.data.extent_x, city.data.extent_z])
 	_check(not city.data.coast.is_empty(), "Cidade tem litoral")
 	if not city.data.coast.is_empty():
 		var beach_area := float(city.data.coast.get("beach_area_m2", 0.0))

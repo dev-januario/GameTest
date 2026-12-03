@@ -6,10 +6,10 @@ class_name StreetFurniture
 ## chunk. É o que faz a rua parecer cidade: sem postes, placas e semáforos,
 ## a malha viária parece um desenho técnico.
 
-const LAMP_SPACING: float = 46.0
-const SIGNAL_SPACING: float = 120.0
-const SIGN_SPACING: float = 260.0
-const BIN_SPACING: float = 130.0
+const LAMP_SPACING: float = 22.0
+const SIGNAL_SPACING: float = 60.0
+const SIGN_SPACING: float = 120.0
+const BIN_SPACING: float = 65.0
 
 var data: CityMapData
 var kit: CityKit

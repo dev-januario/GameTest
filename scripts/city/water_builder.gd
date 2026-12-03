@@ -71,7 +71,7 @@ func _build_coast(data: CityMapData) -> void:
 	# seja consultável por qualquer sistema (jogador, minimapa, testes).
 	var wade_rect := Rect2()
 	var barrier_rect := Rect2()
-	var wade_w := minf(25.0, sea_w * 0.5)
+	var wade_w := minf(6.0, sea_w * 0.5)
 	var bt := 0.8
 	match side:
 		"west":
@@ -145,7 +145,7 @@ func _build_river(data: CityMapData) -> void:
 	var base_x := b.position.x + _cfg.extent_x * _cfg.river_x_fraction
 	var points: Array[Vector2] = []
 	var water_rects: Array[Rect2] = []
-	var step := 200.0
+	var step := 40.0
 	var z := b.position.y
 	var i := 0
 	while z <= b.end.y:
@@ -156,6 +156,13 @@ func _build_river(data: CityMapData) -> void:
 		points.append(Vector2(x, z))
 		z += step
 		i += 1
+	# Fecha exatamente no limite do mapa (o passo fixo pode parar antes),
+	# para o rio atravessar de ponta a ponta.
+	if points.size() > 0 and absf(points[points.size() - 1].y - b.end.y) > 0.01:
+		var t_end := float(i) * 0.55
+		var off_end := sin(t_end) * _cfg.river_meander \
+			+ sin(t_end * 2.3 + 1.7) * _cfg.river_meander * 0.35
+		points.append(Vector2(base_x + off_end, b.end.y))
 
 	# Retângulos aproximados por segmento (usados para exclusão e minimapa).
 	for k in range(1, points.size()):

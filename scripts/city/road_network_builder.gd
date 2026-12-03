@@ -15,7 +15,9 @@ class_name RoadNetworkBuilder
 ## Espaçamento entre ruas (m). Cidade brasileira: quarteirões compactos de
 ## ~120 m, que é o que dá a sensação de "cidade" (antes eram 400 m: quadras
 ## gigantes com miolo vazio).
-const STREET_STEP: float = 120.0
+## Espaçamento da malha viária (m). Numa cidade de 300 m, 120 m daria só
+## 2 quadras; 60 m gera uma malha de bairro legível com quadras habitáveis.
+const STREET_STEP: float = 36.0
 ## A cada N ruas, uma avenida (a cada 4 => 480 m).
 const AVENUE_EVERY: int = 4
 ## A cada N avenidas, uma via arterial (a cada 3 => ~1440 m).
@@ -251,22 +253,71 @@ func _name_for(cls: int, index: int, vertical: bool) -> String:
 # ------------------------------------------------------------ Pontes -----
 
 func _build_bridges() -> void:
-	# Toda via horizontal que cruza o leito do rio recebe uma ponte.
+	# Nem toda via que cruza o rio ganha ponte: numa malha de 36 m isso daria
+	# uma travessia a cada 36 m, e as pontes (largura ~6-10 m) se sobreporiam
+	# até cobrir o rio inteiro — o jogador nunca pisaria no leito.
+	#
+	# Estratégia: pontes nas vias mais importantes primeiro, respeitando um
+	# vão mínimo entre travessias. As demais vias param na margem.
 	_data.river["bridges"] = []
 	if _data.river.is_empty() or not bool(_data.river.get("enabled", false)):
 		return
+	const MIN_BRIDGE_GAP: float = 46.0
+	var candidates: Array[Dictionary] = []
 	for road in _data.roads:
 		var a: Vector2 = road["a"]
 		var b: Vector2 = road["b"]
 		if absf(b.y - a.y) > 0.5:
 			continue  # só vias no sentido X
-		if WaterBuilder.crosses_river(_data, a, b):
-			road["bridge"] = true
-			_data.river["bridges"].append({
-				"road": int(road["id"]),
-				"z": a.y,
-				"width": float(road["width"]),
-			})
+		if not WaterBuilder.crosses_river(_data, a, b):
+			continue
+		candidates.append(road)
+	# Via mais larga (mais importante) primeiro; empate pela posição no mapa.
+	candidates.sort_custom(func(x: Dictionary, y: Dictionary) -> bool:
+		if not is_equal_approx(float(x["width"]), float(y["width"])):
+			return float(x["width"]) > float(y["width"])
+		return float((x["a"] as Vector2).y) < float((y["a"] as Vector2).y))
+	var used_z: Array[float] = []
+	for road in candidates:
+		var z := float((road["a"] as Vector2).y)
+		var too_close := false
+		for uz in used_z:
+			if absf(uz - z) < MIN_BRIDGE_GAP:
+				too_close = true
+				break
+		if too_close:
+			# Sem ponte: a via NÃO pode seguir sobre a água (ficaria um
+			# tabuleiro flutuante). Ela termina na margem do rio.
+			_trim_at_river(road)
+			continue
+		used_z.append(z)
+		road["bridge"] = true
+		_data.river["bridges"].append({
+			"road": int(road["id"]),
+			"z": z,
+			"width": float(road["width"]),
+		})
+
+
+## Encurta uma via até a margem do rio (usada quando ela não recebe ponte).
+func _trim_at_river(road: Dictionary) -> void:
+	var a: Vector2 = road["a"]
+	var b: Vector2 = road["b"]
+	var half_w := float(road["width"]) * 0.5
+	var z := a.y
+	var river_left := INF
+	for water in _data.river.get("water_rects", []):
+		var r: Rect2 = water
+		if z >= r.position.y - 1.0 and z <= r.end.y + 1.0:
+			river_left = minf(river_left, r.position.x)
+	if river_left == INF:
+		return
+	var new_b_x := river_left - half_w - 1.0
+	if new_b_x <= a.x + 8.0:
+		# Via curta demais: encolhe a partir do outro lado também.
+		road["b"] = Vector2(a.x + 8.0, b.y)
+		return
+	road["b"] = Vector2(new_b_x, b.y)
 
 
 # ------------------------------------------------------ Cruzamentos ------
@@ -364,7 +415,9 @@ func _touches_water(rect: Rect2) -> bool:
 			return true
 	if _data.river.is_empty() or not bool(_data.river.get("enabled", false)):
 		return false
-	var grow := float(_data.river.get("width", 0.0)) * 0.5 + CityTypes.SIDEWALK_WIDTH
+	# Margem enxuta: numa malha de 36 m, uma margem generosa apagava 2-3
+	# colunas inteiras de quadras ao longo do rio.
+	var grow := float(_data.river.get("width", 0.0)) * 0.5 + 1.0
 	for water in _data.river.get("water_rects", []):
 		if rect.intersects((water as Rect2).grow(grow)):
 			return true
@@ -389,9 +442,9 @@ func _build_roundabout() -> void:
 	target = _data.intersections[best]["pos"]
 	_data.intersections[best]["roundabout"] = true
 	_data.intersections[best]["signal"] = false
-	_data.intersections[best]["radius"] = 20.0
+	_data.intersections[best]["radius"] = 11.0
 	_data.roundabout_center = target
-	_data.roundabout_radius = 20.0
+	_data.roundabout_radius = 11.0
 
 
 # ------------------------------------------------------------- Trevos -----
@@ -406,7 +459,7 @@ func _build_trevos() -> void:
 		Vector2(_land.end.x, _land.end.y),
 	]
 	for c in corners:
-		var inward := Vector2(-signf(c.x), -signf(c.y)) * 60.0
+		var inward := Vector2(-signf(c.x), -signf(c.y)) * 30.0
 		var a: Vector2 = c + Vector2(inward.x, 0.0)
 		var b: Vector2 = c + Vector2(0.0, inward.y)
 		_data.roads.append(_make_road(
@@ -422,21 +475,30 @@ func _build_trevos() -> void:
 
 func _build_viaduct_data() -> void:
 	_data.viaducts.clear()
+	# Viaduto sobre o eixo central. As rampas precisam caber INTEIRAS em terra:
+	# antes iam até x = 106 e a rampa invadia a praia e o mar, criando colisão
+	# em cima da faixa rasa (o jogador não conseguia molhar os pés).
+	var ramp := 24.0
+	var deck_end := _land.end.x - ramp - 6.0
+	var deck_start := maxf(_land.position.x + ramp + 6.0, -deck_end)
 	_data.viaducts.append({
-		"start": Vector2(-260.0, 0.0),
-		"end": Vector2(260.0, 0.0),
+		"start": Vector2(deck_start, 0.0),
+		"end": Vector2(deck_end, 0.0),
 		"width": CityTypes.road_width(CityTypes.RoadClass.AVENUE),
 		"height": 7.0,
-		"ramp_length": 60.0,
+		"ramp_length": ramp,
 	})
-	_data.viaduct_park_zone = Rect2(Vector2(-120.0, -60.0), Vector2(240.0, 120.0))
+	_data.viaduct_park_zone = Rect2(
+		Vector2(deck_start + 6.0, -18.0),
+		Vector2(maxf(10.0, deck_end - deck_start - 12.0), 36.0))
 
 
 # -------------------------------------------------------------- Spawn -----
 
 func _build_spawn() -> void:
-	# Nasce no tecido urbano (avenida perto do centro), onde há cidade de fato.
-	# Antes nascia na praia, longe de tudo: a primeira impressão era de vazio.
+	# Nasce sobre a PISTA, num cruzamento sinalizado próximo do centro.
+	# O bug anterior somava (+14, +14) a partir do cruzamento, o que caía
+	# DENTRO de um lote (e de um prédio de 78 m): o jogador nascia enterrado.
 	var center := _land.get_center()
 	var best := Vector3(center.x, 0.2, center.y)
 	var best_score := -INF
@@ -444,16 +506,43 @@ func _build_spawn() -> void:
 		var pos: Vector2 = node["pos"]
 		if _data.is_water(pos):
 			continue
-		# Prefere cruzamentos de avenida/arterial próximos do centro.
+		var spot := _roadside_point(pos)
+		if spot == Vector2.INF:
+			continue
 		var score := 0.0
 		if bool(node.get("signal", false)):
 			score += 100.0
-		score -= pos.distance_to(center) * 0.02
+		score -= spot.distance_to(center) * 0.02
 		if score > best_score:
 			best_score = score
-			best = Vector3(pos.x + 14.0, 0.2, pos.y + 14.0)
+			best = Vector3(spot.x, 0.2, spot.y)
 	_data.spawn_point = best
-	return
+
+
+## Ponto sobre a pista, a poucos metros de um cruzamento (nunca dentro de lote).
+func _roadside_point(node_pos: Vector2) -> Vector2:
+	for road in _data.roads:
+		if bool(road.get("elevated", false)) or bool(road.get("bridge", false)):
+			continue
+		if int(road["class"]) == CityTypes.RoadClass.ACCESS:
+			continue
+		var a: Vector2 = road["a"]
+		var b: Vector2 = road["b"]
+		var vertical := absf(b.x - a.x) < 0.01
+		if vertical:
+			if absf(a.x - node_pos.x) > 0.6:
+				continue
+			if node_pos.y < minf(a.y, b.y) or node_pos.y > maxf(a.y, b.y):
+				continue
+			# 12 m ao longo da via, no eixo da pista.
+			return Vector2(a.x, node_pos.y + 12.0)
+		if absf(a.y - node_pos.y) > 0.6:
+			continue
+		if node_pos.x < minf(a.x, b.x) or node_pos.x > maxf(a.x, b.x):
+			continue
+		return Vector2(node_pos.x + 12.0, a.y)
+	return Vector2.INF
+
 
 
 func _build_spawn_beach() -> void:

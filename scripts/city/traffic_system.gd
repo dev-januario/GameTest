@@ -11,9 +11,9 @@ class_name TrafficSystem
 ## sistema escolhe trechos e faz os veículos percorrerem as pistas na faixa
 ## correta (à direita do sentido de circulação).
 
-const MAX_VEHICLES: int = 48
-const DESPAWN_DISTANCE: float = 900.0
-const SPAWN_DISTANCE: float = 620.0
+const MAX_VEHICLES: int = 16
+const DESPAWN_DISTANCE: float = 260.0
+const SPAWN_DISTANCE: float = 170.0
 const CAR_COLORS: Array[Color] = [
 	Color(0.72, 0.74, 0.78), Color(0.16, 0.17, 0.20), Color(0.62, 0.16, 0.16),
 	Color(0.16, 0.30, 0.55), Color(0.20, 0.38, 0.24), Color(0.85, 0.82, 0.72),

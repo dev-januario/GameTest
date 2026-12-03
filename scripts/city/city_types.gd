@@ -28,16 +28,16 @@ enum DistrictKind {
 	EXPANSION,         # expansão urbana
 }
 
-## Largura total do leito carroçável (m). Nunca abaixo de 9,5 m para ruas
-## residenciais, garantindo duas faixas + espaço de manobra.
+## Largura total do leito carroçável (m). Numa malha de 300 m as vias
+## precisam ser estreitas: a soma das larguras não pode engolir a quadra.
 const ROAD_WIDTH := {
-	RoadClass.HIGHWAY: 30.0,
-	RoadClass.ARTERIAL: 26.0,
-	RoadClass.AVENUE: 18.0,
-	RoadClass.COMMERCIAL: 16.0,
-	RoadClass.STREET: 12.0,
-	RoadClass.RESIDENTIAL: 9.5,
-	RoadClass.ACCESS: 7.5,
+	RoadClass.HIGHWAY: 14.0,
+	RoadClass.ARTERIAL: 12.0,
+	RoadClass.AVENUE: 10.0,
+	RoadClass.COMMERCIAL: 9.0,
+	RoadClass.STREET: 7.0,
+	RoadClass.RESIDENTIAL: 6.0,
+	RoadClass.ACCESS: 5.0,
 }
 
 ## Número de faixas por sentido (usado pelo futuro sistema de tráfego).
@@ -64,7 +64,7 @@ const ROAD_SPEED := {
 }
 
 ## Largura da calçada (m).
-const SIDEWALK_WIDTH := 3.2
+const SIDEWALK_WIDTH := 1.6
 ## Altura do meio-fio (m).
 const CURB_HEIGHT := 0.15
 

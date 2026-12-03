@@ -66,6 +66,19 @@ godot --path . --script tools/capture_city_views.gd -- --out=/tmp/city
 
 ---
 
+## Câmera em terceira pessoa
+
+O braço de câmera existente mantém um enquadramento próximo durante a
+movimentação normal e recua gradualmente durante corrida, salto e parkour.
+O foco permanece cerca de 15% à esquerda da viewport, com espaço de visão
+livre à direita. Distâncias, alturas de foco, offset, velocidades de transição
+e distância mínima perante obstáculos são configuradas em `MovementConfig`.
+Corrida e natação rápida centralizam o personagem. Quando um sistema externo
+de veículo for integrado, ele deve chamar `set_camera_vehicle_mode(true)` ao
+entrar e `set_camera_vehicle_mode(false)` ao sair.
+
+---
+
 ## Módulo 02 — Ambiente Urbano
 
 ### Escala e identidade
@@ -414,6 +427,65 @@ nos dois, e verificado por teste: um ponto 100 m a frente projeta dy = -52
 cobertura construida > 25%, nenhuma quadra > 260 m, malha com > 1.500
 cruzamentos, quarteirao mediano entre 60 e 200 m, ao menos 6 estilos
 arquitetonicos e spawn cercado por cidade.
+
+---
+
+## Revisão 4 — Escala compacta 300 x 300 m (mapa resumido)
+
+### Por que mudar
+
+O mapa de 10.000 x 8.000 m (80 km²) era correto em escala metropolitana, mas
+inviável de percorrer e de avaliar a pé. A Revisão 4 reduz a cidade para
+**300 x 300 m (9 hectares)**, mantendo **todos** os sistemas já existentes em
+versão resumida — nada foi removido do código.
+
+### O que continua presente
+
+| Sistema | Como ficou na escala 300 m |
+|---|---|
+| Malha viária hierárquica | 7 classes (rodovia, arterial, avenida, comercial, rua, residencial, acesso), grade de **36 m** |
+| Litoral | praia de **7 m** + mar de **63 m** (proporção 9:1 preservada) |
+| Rio | 10 m de largura, sinuoso, cortando a cidade com **5 pontes** |
+| 9 tipos de bairro | todos os 9 garantidos (CBD, comercial, alto/médio/popular, industrial, lazer, subúrbio, expansão) |
+| Construções | ~160 prédios, 6 estilos arquitetônicos, lotes de 7–12 m |
+| Mobiliário urbano | postes, semáforos, placas, lixeiras (espaçamento 22–120 m) |
+| Viaduto, rotatória, trevos | presentes, redimensionados |
+| Tráfego e pedestres | 16 veículos, 22 pedestres |
+| Ciclo dia/noite | completo |
+| Minimapa + GPS | 3 níveis de zoom (120/300/420 m) e rotas reais |
+| Natação | preservada (mar fundo, faixa rasa, rio atravessável) |
+| Relevo | morros nas franjas e parques, escalados |
+
+### Como reverter para a metrópole
+
+Todos os números de escala vivem em `resources/city/city_config.tres` e nas
+constantes de layout de cada módulo (todas comentadas). Subir `extent_x` /
+`extent_z` e reescalar `STREET_STEP`, larguras de via, perfis de lote, litoral
+e rio devolve a cidade grande — a arquitetura não muda.
+
+### Bugs reais encontrados e corrigidos nesta revisão
+
+1. **Faixa rasa duplicada por chunk** — a faixa de água rasa era calculada a
+   partir do pedaço de mar de *cada* chunk, criando uma "prainha" com colisão
+   solta a cada 60 m no meio do oceano. Agora vem do retângulo global em
+   `data.coast`, recortado por chunk.
+2. **Rampas do viaduto invadiam a praia e o mar** — a rampa ia até x = 106
+   (mar começa em x = 87), bloqueando a faixa rasa. Agora o tabuleiro é
+   calculado a partir de `land_rect`, com as rampas inteiras em terra.
+3. **Pontes cobriam o rio inteiro** — com vias a cada 36 m, toda travessia
+   ganhava ponte e o leito nunca era alcançável. Agora há um vão mínimo de
+   46 m entre pontes, e as vias sem ponte são **aparadas na margem**.
+4. **Regiões raras desapareciam** — `_ensure_all_kinds_present` roubava a
+   única quadra de outro tipo raro e `_apply_viaduct_zone` rodava depois,
+   apagando CBD e Subúrbio. Ordem corrigida e proteção contra roubo.
+5. **Rio não chegava ao fim do mapa** — o passo fixo da linha d'água parava
+   antes da borda; agora há um ponto final forçado no limite.
+
+### Testes
+
+As 4 suítes continuam verdes: **25 + 67 + 82 + 59 = 233 verificações**. Os
+limiares que eram absolutos de metrópole passaram a ser derivados da
+`CityConfig`, então a mesma suíte valida qualquer escala.
 
 ---
 

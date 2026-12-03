@@ -14,7 +14,7 @@ class_name Minimap
 const SIZE_PX := 220.0
 ## Níveis de zoom do minimapa (largura do mundo visível, em metros).
 ## 0 = rua (detalhe), 1 = bairro, 2 = cidade (visão regional).
-const ZOOM_LEVELS: Array[float] = [420.0, 1100.0, 3000.0]
+const ZOOM_LEVELS: Array[float] = [120.0, 300.0, 420.0]
 const ZOOM_NAMES: Array[String] = ["Rua", "Bairro", "Cidade"]
 const UPDATE_HZ := 20.0
 const POI_COLOR := Color(0.62, 0.86, 1.0)

@@ -35,7 +35,7 @@ const WATER_BED_DEPTH: float = -0.25
 ## entrar e sair da água andando enquanto não houver natação.
 const RIVER_BED_DEPTH: float = 0.30
 ## Largura (m) da faixa rasa onde se pode entrar no mar a partir da praia.
-const WADE_WIDTH: float = 25.0
+const WADE_WIDTH: float = 6.0
 ## Altura (m) da barreira invisível no limite da faixa rasa.
 const WADE_BARRIER_HEIGHT: float = 6.0
 
@@ -118,14 +118,18 @@ func _build_coast() -> void:
 		add_child(_box_mesh(sea_patch, -3.4, 0.2, _kit.seabed))
 		_deep_sea_rects.append(sea_patch)
 		# Faixa rasa junto à praia: o jogador pode molhar os pés e sair
-		# andando. Além dela, uma barreira impede atravessar o oceano a pé
-		# (natação ainda não existe — ver limitações no README).
-		var wade := _wade_strip(sea_patch)
+		# andando. Além dela, uma barreira impede atravessar o oceano a pé.
+		#
+		# IMPORTANTE: a faixa e a barreira vêm do retângulo GLOBAL em
+		# data.coast e são recortadas por chunk. Calculá-las a partir do
+		# pedaço de mar DESTE chunk criava uma faixa rasa nova a cada 60 m
+		# (uma "prainha" no meio do oceano, com colisão solta).
+		var wade := (coast_wade_rect() as Rect2).intersection(_rect)
 		if wade.size.x > 0.1 and wade.size.y > 0.1:
 			add_child(_box_mesh(wade, WATER_BED_DEPTH - 0.2, 0.2, _kit.seabed))
 			_seabed_rects.append(wade)
-		var barrier := _wade_barrier(sea_patch)
-		if barrier.size.x > 0.01 or barrier.size.y > 0.01:
+		var barrier := (coast_barrier_rect() as Rect2).intersection(_rect)
+		if barrier.size.x > 0.01 and barrier.size.y > 0.01:
 			_sea_barriers.append(barrier)
 
 
@@ -140,6 +144,16 @@ func _add_river_bed(rect: Rect2) -> void:
 	var bed_y := -RIVER_BED_DEPTH - 0.2
 	add_child(_box_mesh(rect, bed_y, 0.2, _kit.riverbed))
 	_riverbed_rects.append(rect)
+
+
+## Faixa rasa global (vem de data.coast, recortada por chunk).
+func coast_wade_rect() -> Rect2:
+	return _data.coast.get("wade_rect", Rect2())
+
+
+## Barreira global no limite da faixa rasa (recortada por chunk).
+func coast_barrier_rect() -> Rect2:
+	return _data.coast.get("barrier_rect", Rect2())
 
 
 ## Faixa rasa (a partir da areia) onde o jogador pode entrar na água.

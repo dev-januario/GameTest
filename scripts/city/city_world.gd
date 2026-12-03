@@ -84,10 +84,14 @@ func generate() -> void:
 	_build_occluders()
 	_build_ambient_life()
 
-	# O jogador consulta a profundidade da água (natação).
+	# O jogador consulta a profundidade da água (natação) e nasce no ponto
+	# calculado pelo gerador — a cena não deve fixar coordenadas.
 	var player := get_tree().get_first_node_in_group("player")
-	if player != null and player.has_method("set_water_source"):
-		player.call("set_water_source", data)
+	if player != null:
+		if player.has_method("set_water_source"):
+			player.call("set_water_source", data)
+		if player is Node3D:
+			(player as Node3D).global_position = data.spawn_point + Vector3(0, 0.6, 0)
 
 	_report(1.0, "Pronto")
 	city_ready.emit(data)
@@ -205,14 +209,14 @@ func _build_occluders() -> void:
 	var center := data.bounds().get_center()
 	var count := 0
 	for b in data.buildings:
-		if float(b["height"]) < 30.0:
+		if float(b["height"]) < 18.0:
 			continue
 		var r: Rect2 = b["rect"]
-		if r.get_center().distance_to(center) > 1200.0:
+		if r.get_center().distance_to(center) > 400.0:
 			continue
 		_add_box_triangles(points, r, float(b["height"]))
 		count += 1
-		if count >= 260:
+		if count >= 120:
 			break
 	if points.is_empty():
 		return

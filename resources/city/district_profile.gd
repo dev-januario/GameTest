@@ -17,7 +17,7 @@ static func for_kind(kind: int, config: CityConfig) -> Dictionary:
 	match kind:
 		CityTypes.DistrictKind.CBD:
 			return {
-				"min_height": 34.0,
+					"min_height": 16.0,
 				"max_height": config.cbd_max_height,
 				"setback": 0.0,
 				"fill": 0.94,
@@ -28,14 +28,14 @@ static func for_kind(kind: int, config: CityConfig) -> Dictionary:
 				],
 				"roof": 2,
 				"glass": 0.78,
-				"lot_width": 30.0,
-				"height_curve": 0.55,
-				"lot_depth": 22.0,
+					"lot_width": 9.0,
+					"height_curve": 0.55,
+					"lot_depth": 9.0,
 			}
 		CityTypes.DistrictKind.COMMERCIAL:
 			return {
-				"min_height": 9.0,
-				"max_height": 27.0,
+					"min_height": 7.0,
+					"max_height": 18.0,
 				"setback": 0.0,
 				"fill": 0.92,
 				"colors": [
@@ -45,15 +45,15 @@ static func for_kind(kind: int, config: CityConfig) -> Dictionary:
 				],
 				"roof": 0,
 				"glass": 0.46,
-				"lot_width": 24.0,
-				"height_curve": 1.1,
-				"lot_depth": 18.0,
+					"lot_width": 8.0,
+					"height_curve": 1.1,
+					"lot_depth": 8.0,
 			}
 		CityTypes.DistrictKind.RESIDENTIAL_HIGH:
 			return {
-				"min_height": 16.0,
-				"max_height": config.high_end_max_height,
-				"setback": 5.0,
+					"min_height": 10.0,
+					"max_height": config.high_end_max_height,
+					"setback": 2.0,
 				"fill": 0.62,
 				"colors": [
 					Color(0.78, 0.74, 0.68), Color(0.70, 0.66, 0.60),
@@ -62,15 +62,15 @@ static func for_kind(kind: int, config: CityConfig) -> Dictionary:
 				],
 				"roof": 0,
 				"glass": 0.34,
-				"lot_width": 26.0,
-				"height_curve": 1.4,
-				"lot_depth": 20.0,
+					"lot_width": 9.0,
+					"height_curve": 1.4,
+					"lot_depth": 9.0,
 			}
 		CityTypes.DistrictKind.RESIDENTIAL_MID:
 			return {
-				"min_height": 7.0,
-				"max_height": config.mid_max_height,
-				"setback": 3.5,
+					"min_height": 5.0,
+					"max_height": config.mid_max_height,
+					"setback": 1.6,
 				"fill": 0.74,
 				"colors": [
 					Color(0.76, 0.70, 0.62), Color(0.68, 0.62, 0.56),
@@ -79,15 +79,15 @@ static func for_kind(kind: int, config: CityConfig) -> Dictionary:
 				],
 				"roof": 1,
 				"glass": 0.18,
-				"lot_width": 20.0,
-				"height_curve": 1.8,
-				"lot_depth": 16.0,
+					"lot_width": 8.0,
+					"height_curve": 1.8,
+					"lot_depth": 8.0,
 			}
 		CityTypes.DistrictKind.RESIDENTIAL_LOW:
 			return {
-				"min_height": 3.6,
-				"max_height": config.low_max_height,
-				"setback": 3.0,
+					"min_height": 3.2,
+					"max_height": config.low_max_height,
+					"setback": 1.4,
 				"fill": 0.70,
 				"colors": [
 					Color(0.74, 0.68, 0.56), Color(0.66, 0.58, 0.50),
@@ -96,15 +96,15 @@ static func for_kind(kind: int, config: CityConfig) -> Dictionary:
 				],
 				"roof": 1,
 				"glass": 0.10,
-				"lot_width": 14.0,
-				"height_curve": 2.2,
-				"lot_depth": 13.0,
+					"lot_width": 7.0,
+					"height_curve": 2.2,
+					"lot_depth": 7.0,
 			}
 		CityTypes.DistrictKind.INDUSTRIAL:
 			return {
-				"min_height": 5.0,
-				"max_height": 15.0,
-				"setback": 6.0,
+					"min_height": 4.5,
+					"max_height": 13.0,
+					"setback": 2.5,
 				"fill": 0.55,
 				"colors": [
 					Color(0.50, 0.52, 0.55), Color(0.44, 0.46, 0.48),
@@ -112,15 +112,15 @@ static func for_kind(kind: int, config: CityConfig) -> Dictionary:
 				],
 				"roof": 0,
 				"glass": 0.12,
-				"lot_width": 40.0,
-				"height_curve": 1.6,
-				"lot_depth": 26.0,
+					"lot_width": 12.0,
+					"height_curve": 1.6,
+					"lot_depth": 10.0,
 			}
 		CityTypes.DistrictKind.LEISURE:
 			return {
-				"min_height": 4.0,
-				"max_height": 12.0,
-				"setback": 8.0,
+					"min_height": 3.5,
+					"max_height": 10.0,
+					"setback": 3.0,
 				"fill": 0.22,
 				"colors": [
 					Color(0.80, 0.72, 0.60), Color(0.70, 0.68, 0.64),
@@ -128,15 +128,15 @@ static func for_kind(kind: int, config: CityConfig) -> Dictionary:
 				],
 				"roof": 0,
 				"glass": 0.30,
-				"lot_width": 30.0,
-				"height_curve": 2.0,
-				"lot_depth": 22.0,
+					"lot_width": 10.0,
+					"height_curve": 2.0,
+					"lot_depth": 10.0,
 			}
 		CityTypes.DistrictKind.SUBURBAN:
 			return {
-				"min_height": 3.4,
-				"max_height": 8.0,
-				"setback": 6.0,
+					"min_height": 3.2,
+					"max_height": 8.0,
+					"setback": 2.5,
 				"fill": 0.42,
 				"colors": [
 					Color(0.78, 0.72, 0.60), Color(0.70, 0.62, 0.52),
@@ -144,16 +144,16 @@ static func for_kind(kind: int, config: CityConfig) -> Dictionary:
 				],
 				"roof": 1,
 				"glass": 0.08,
-				"lot_width": 18.0,
-				"height_curve": 2.2,
-				"lot_depth": 15.0,
+					"lot_width": 8.0,
+					"height_curve": 2.2,
+					"lot_depth": 8.0,
 			}
 		_:
 			# EXPANSION
 			return {
-				"min_height": 3.4,
-				"max_height": 10.0,
-				"setback": 7.0,
+					"min_height": 3.2,
+					"max_height": 10.0,
+					"setback": 3.0,
 				"fill": 0.30,
 				"colors": [
 					Color(0.76, 0.70, 0.62), Color(0.68, 0.64, 0.58),
@@ -161,7 +161,7 @@ static func for_kind(kind: int, config: CityConfig) -> Dictionary:
 				],
 				"roof": 1,
 				"glass": 0.08,
-				"lot_width": 20.0,
-				"height_curve": 2.2,
-				"lot_depth": 16.0,
+					"lot_width": 9.0,
+					"height_curve": 2.2,
+					"lot_depth": 9.0,
 			}

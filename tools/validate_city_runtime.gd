@@ -299,7 +299,19 @@ func _test_water() -> void:
 	# 3) Rio raso: atravessável a pé (sem nadar).
 	var river_rects: Array = _city.data.river.get("water_rects", [])
 	if not river_rects.is_empty():
+		# Escolhe um trecho SEM ponte: sobre a ponte o jogador está
+		# no tabuleiro (y ~ 0,45), não no leito do rio.
 		var mid: Rect2 = river_rects[river_rects.size() / 2]
+		for candidate in river_rects:
+			var cr: Rect2 = candidate
+			var under_bridge := false
+			for br in _city.data.river.get("bridges", []):
+				if absf(float(br.get("z", 0.0)) - cr.get_center().y) < cr.size.y * 0.5 + 6.0:
+					under_bridge = true
+					break
+			if not under_bridge:
+				mid = cr
+				break
 		var c := mid.get_center()
 		_player.global_position = Vector3(c.x, 1.0, c.y)
 		_player.velocity = Vector3.ZERO
@@ -431,8 +443,11 @@ func _test_minimap_zoom() -> void:
 	_check(_minimap.zoom_name() != start_zoom,
 		"10. Zoom do minimapa alterna (%s → %s)" % [start_zoom, _minimap.zoom_name()])
 	var cam := _minimap.get_node_or_null("MinimapViewport/Camera3D") as Camera3D
-	_check(cam != null and cam.size > 420.0,
-		"10b. Câmera do minimapa amplia a visão (%.0f m)" % (cam.size if cam else 0.0))
+	# O zoom "Bairro" precisa enxergar mais longe que o nível "Rua".
+	var zoom_rua: float = Minimap.ZOOM_LEVELS[0]
+	_check(cam != null and cam.size > zoom_rua,
+		"10b. Câmera do minimapa amplia a visão (%.0f m > %.0f m)" % [
+			cam.size if cam else 0.0, zoom_rua])
 	# Volta ao nível de rua.
 	for i in 3:
 		if _minimap.zoom_name() == start_zoom:

@@ -31,9 +31,10 @@ shape = SubResource("Shape_body")
 script = ExtResource("9_rig")
 
 [node name="SpringArm" type="SpringArm3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.62, 0)
-spring_length = 3.2
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.42, 0)
+spring_length = 0.95
 margin = 0.25
+collision_mask = 1
 
 [node name="Camera3D" type="Camera3D" parent="SpringArm"]
 fov = 70.0

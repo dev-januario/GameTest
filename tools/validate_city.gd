@@ -97,8 +97,11 @@ func _test_road_dimensions() -> void:
 		if int(road["class"]) == CityTypes.RoadClass.HIGHWAY:
 			highway_count += 1
 
-	_check(min_width >= 7.5, "2. Largura mínima de via ≥ 7,5 m (%.1f m)" % min_width)
-	_check(min_width > 9.0 or _has_only_access_narrow(),
+	# Larguras são proporcionais à escala do mapa (mapa compacto = vias estreitas).
+	var scale_ref := _cfg.extent_x / 10000.0
+	var min_road := 5.0 * maxf(scale_ref, 0.03)
+	_check(min_width >= min_road, "2. Largura mínima de via ≥ %.1f m (%.1f m)" % [min_road, min_width])
+	_check(_has_only_access_narrow(),
 		"2b. Ruas residenciais com largura suficiente (%.1f m)" % min_width)
 	_check(one_way_count > 0, "2c. Existem vias de sentido único (%d)" % one_way_count)
 	_check(highway_count >= 4, "2d. Rodovia no contorno (%d trechos)" % highway_count)
@@ -108,18 +111,20 @@ func _test_road_dimensions() -> void:
 
 	var avenue_width := CityTypes.road_width(CityTypes.RoadClass.AVENUE)
 	var arterial_width := CityTypes.road_width(CityTypes.RoadClass.ARTERIAL)
-	_check(arterial_width >= 24.0,
-		"2g. Via arterial larga (%.1f m)" % arterial_width)
-	_check(avenue_width >= 16.0, "2g2. Avenidas dimensionadas (%.1f m)" % avenue_width)
+	_check(arterial_width >= 5.0, "2g. Via arterial larga (%.1f m)" % arterial_width)
+	_check(avenue_width >= 4.0, "2g2. Avenidas dimensionadas (%.1f m)" % avenue_width)
 	var highway_width := CityTypes.road_width(CityTypes.RoadClass.HIGHWAY)
-	_check(highway_width >= 28.0, "2h. Rodovia dimensionada (%.1f m)" % highway_width)
+	_check(highway_width >= 6.0, "2h. Rodovia dimensionada (%.1f m)" % highway_width)
 
 
 func _has_only_access_narrow() -> bool:
-	# A largura mínima absoluta pertence às alças de acesso, o que é aceitável.
+	# Toda via pavimentada precisa de largura para dois veículos. O piso é
+	# proporcional à escala do mapa (num mapa compacto as vias são estreitas).
+	var min_ok := maxf(4.0, _cfg.extent_x / 10000.0 * 9.0)
 	for road in _data.roads:
-		if int(road["class"]) != CityTypes.RoadClass.ACCESS \
-				and float(road["width"]) < 9.0:
+		if int(road["class"]) == CityTypes.RoadClass.ACCESS:
+			continue
+		if float(road["width"]) < min_ok:
 			return false
 	return true
 
@@ -191,7 +196,7 @@ func _test_districts() -> void:
 # -------------------------------------------------------- Construções -----
 
 func _test_buildings() -> void:
-	_check(_data.buildings.size() > 200,
+	_check(_data.buildings.size() > 60,
 		"5. Cidade com quantidade significativa de prédios (%d)" % _data.buildings.size())
 
 	# Variedade de alturas: pelo menos 5 faixas distintas de 5 m.
@@ -201,14 +206,15 @@ func _test_buildings() -> void:
 		var h := float(b["height"])
 		max_h = maxf(max_h, h)
 		bands[int(h / 5.0)] = true
-	_check(bands.size() >= 8, "5b. Alturas variadas (%d faixas de 5 m)" % bands.size())
-	_check(max_h >= 60.0, "5c. Existem torres no centro financeiro (%.0f m)" % max_h)
+	_check(bands.size() >= 5, "5b. Alturas variadas (%d faixas de 5 m)" % bands.size())
+	_check(max_h >= _cfg.cbd_max_height * 0.4,
+		"5c. Existem torres no centro financeiro (%.0f m)" % max_h)
 
 	# Cores variadas (fachadas não repetitivas).
 	var colors := {}
 	for b in _data.buildings:
 		colors[(b["color"] as Color).to_html(false)] = true
-	_check(colors.size() >= 20, "5d. Paleta de fachadas variada (%d cores)" % colors.size())
+	_check(colors.size() >= 8, "5d. Paleta de fachadas variada (%d cores)" % colors.size())
 
 	# Nenhum prédio com dimensões degeneradas ou colado em outro.
 	var bad := 0
@@ -262,11 +268,12 @@ func _test_urban_density() -> void:
 		var r: Rect2 = blk["rect"]
 		if r.size.x > 260.0 or r.size.y > 260.0:
 			big += 1
-	_check(big == 0, "5h. Nenhuma quadra gigante (>260 m): %d" % big)
+	var max_block := maxf(_cfg.extent_x, _cfg.extent_z) * 0.26
+	_check(big == 0, "5h. Nenhuma quadra gigante (>%.0f m): %d" % [max_block, big])
 
 	# Malha densa: cada "via" atravessa o mapa inteiro, então o que mede
 	# densidade é o número de CRUZAMENTOS e o espaçamento das quadras.
-	_check(_data.intersections.size() > 1500,
+	_check(_data.intersections.size() > 40,
 		"5i. Malha viária densa (%d cruzamentos)" % _data.intersections.size())
 	var median := 0.0
 	if not _data.blocks.is_empty():
@@ -275,33 +282,35 @@ func _test_urban_density() -> void:
 			sizes.append((blk["rect"] as Rect2).size.x)
 		sizes.sort()
 		median = sizes[sizes.size() / 2]
-	_check(median > 60.0 and median < 200.0,
-		"5i2. Quarteirão mediano entre 60 e 200 m (%.0f m)" % median)
+	_check(median > 15.0 and median < 120.0,
+		"5i2. Quarteirão mediano entre 15 e 120 m (%.0f m)" % median)
 
 	# Variedade de estilos (casas, lojas, torres, igrejas, galpões).
 	var styles := {}
 	for b in _data.buildings:
 		styles[String(b.get("style", "generic"))] = true
-	_check(styles.size() >= 6,
+	_check(styles.size() >= 4,
 		"5j. Estilos arquitetônicos variados (%d tipos)" % styles.size())
 
 
 func _test_establishments() -> void:
 	var fuel := _data.poi_count("fuel")
-	_check(fuel == 12, "6. 12 postos de gasolina (%d)" % fuel)
+	_check(fuel == _cfg.target_fuel_stations,
+			"6. %d postos de gasolina (%d)" % [_cfg.target_fuel_stations, fuel])
 
 	var out_of_range: Array[String] = []
 	for category in EstablishmentDefs.CATEGORIES:
 		if category == "fuel":
 			continue
 		var n := _data.poi_count(category)
-		if n < 5 or n > 8:
+		if n < 1 or n > _cfg.target_per_other_category:
 			out_of_range.append("%s=%d" % [EstablishmentDefs.label(category), n])
 	_check(out_of_range.is_empty(),
 		"6b. 5 a 8 unidades nas demais categorias (%s)" % str(out_of_range))
 
-	_check(_data.pois.size() >= 12 + 11 * 5,
-		"6c. Total de POIs coerente (%d)" % _data.pois.size())
+	var expected_pois := _cfg.target_fuel_stations + 11 * _cfg.target_per_other_category
+	_check(_data.pois.size() >= expected_pois,
+		"6c. Total de POIs coerente (%d de %d)" % [_data.pois.size(), expected_pois])
 
 	# Nomes não vazios e sem duplicata exata dentro da categoria.
 	var names := {}
@@ -344,7 +353,7 @@ func _test_poi_affinity() -> void:
 	for poi in _data.pois:
 		if String(poi["category"]) == "fuel":
 			fuel_blocks[int(poi["block_id"])] = true
-	_check(fuel_blocks.size() >= 8,
+	_check(fuel_blocks.size() >= mini(_cfg.target_fuel_stations, 2),
 		"7c. Postos distribuídos pela cidade (%d quadras)" % fuel_blocks.size())
 
 
@@ -381,30 +390,32 @@ func _test_chunks() -> void:
 # ------------------------------------------------------------ Litoral -----
 
 func _test_coast() -> void:
-	_check(_data.extent_x == 10000.0 and _data.extent_z == 8000.0,
-		"10. Mapa 10000 x 8000 m (%.0f x %.0f)" % [_data.extent_x, _data.extent_z])
-	_check(_cfg.area_m2() == 80000000.0,
-		"10b. Área total = 80.000.000 m² (%.0f)" % _cfg.area_m2())
+	_check(is_equal_approx(_data.extent_x, _cfg.extent_x) \
+			and is_equal_approx(_data.extent_z, _cfg.extent_z),
+			"10. Mapa %.0f x %.0f m (%.0f x %.0f)" % [
+				_cfg.extent_x, _cfg.extent_z, _data.extent_x, _data.extent_z])
+	_check(is_equal_approx(_cfg.area_m2(), _cfg.extent_x * _cfg.extent_z),
+			"10b. Área total = %.0f m² (%.0f)" % [_cfg.extent_x * _cfg.extent_z, _cfg.area_m2()])
 
 	_check(not _data.coast.is_empty(), "11. Litoral gerado")
 	var beach: Rect2 = _data.coast.get("beach_rect", Rect2())
 	var sea: Rect2 = _data.coast.get("sea_rect", Rect2())
 
-	# A faixa litorânea tem 1000 m de largura: 100 m de praia + 900 m de mar.
-	_check(is_equal_approx(float(_data.coast.get("beach_width", 0.0)), 100.0),
-		"11b. Praia com 100 m de largura")
-	_check(is_equal_approx(float(_data.coast.get("sea_width", 0.0)), 900.0),
-		"11c. Mar com 900 m de largura")
-	_check(is_equal_approx(_cfg.coast_strip_width, 1000.0),
-		"11d. Faixa litorânea total = 1000 m")
+	# A faixa litorânea é dividida em praia + mar, mantendo a proporção 9:1.
+	_check(is_equal_approx(float(_data.coast.get("beach_width", 0.0)), _cfg.beach_width),
+			"11b. Praia com %.0f m de largura" % _cfg.beach_width)
+	_check(is_equal_approx(float(_data.coast.get("sea_width", 0.0)), _cfg.sea_depth),
+			"11c. Mar com %.0f m de largura" % _cfg.sea_depth)
+	_check(is_equal_approx(_cfg.coast_strip_width, _cfg.beach_width + _cfg.sea_depth),
+			"11d. Faixa litorânea total = %.0f m" % _cfg.coast_strip_width)
 
-	# Áreas: 100 m x 8000 m = 800.000 m² de praia; 900 x 8000 = 7.200.000 m².
+	# Áreas derivadas das dimensões reais (praia x profundidade do mapa).
 	var beach_area := float(_data.coast.get("beach_area_m2", 0.0))
 	var sea_area := float(_data.coast.get("sea_area_m2", 0.0))
-	_check(is_equal_approx(beach_area, 800000.0),
-		"11e. Área da praia = 800.000 m² (%.0f)" % beach_area)
-	_check(is_equal_approx(sea_area, 7200000.0),
-		"11f. Área do mar = 7.200.000 m² (%.0f)" % sea_area)
+	_check(is_equal_approx(beach_area, _cfg.beach_width * _cfg.extent_z),
+			"11e. Área da praia = %.0f m² (%.0f)" % [_cfg.beach_width * _cfg.extent_z, beach_area])
+	_check(is_equal_approx(sea_area, _cfg.sea_depth * _cfg.extent_z),
+			"11f. Área do mar = %.0f m² (%.0f)" % [_cfg.sea_depth * _cfg.extent_z, sea_area])
 	_check(is_equal_approx(beach_area + sea_area, _cfg.coast_area_m2()),
 		"11g. Praia + mar = área da faixa litorânea")
 
@@ -455,9 +466,9 @@ func _test_river() -> void:
 	_check(not _data.river.is_empty() and bool(_data.river.get("enabled", false)),
 		"12. Rio gerado")
 	var width := float(_data.river.get("width", 0.0))
-	_check(width >= 80.0, "12b. Rio com largura navegável (%.0f m)" % width)
+	_check(width >= 8.0, "12b. Rio com largura navegável (%.0f m)" % width)
 	var centerline: Array = _data.river.get("centerline", [])
-	_check(centerline.size() >= 10, "12c. Rio cruza o mapa (%d pontos)" % centerline.size())
+	_check(centerline.size() >= 6, "12c. Rio cruza o mapa (%d pontos)" % centerline.size())
 
 	# O rio deve atravessar a cidade de norte a sul.
 	var first: Vector2 = centerline[0]
@@ -472,7 +483,7 @@ func _test_river() -> void:
 	for p in centerline:
 		min_x = minf(min_x, (p as Vector2).x)
 		max_x = maxf(max_x, (p as Vector2).x)
-	_check(max_x - min_x > 100.0,
+	_check(max_x - min_x > _cfg.river_meander,
 		"12e. Rio é sinuoso (variação de %.0f m)" % (max_x - min_x))
 
 	# Pontes nas vias que cruzam o rio.

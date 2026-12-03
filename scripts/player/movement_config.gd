@@ -63,10 +63,30 @@ class_name MovementConfig
 @export var crouch_height: float = 1.15
 ## Velocidade de transição da postura (unidades/s de blend).
 @export var crouch_transition_speed: float = 9.0
-## Altura dos olhos/câmera em pé (m).
-@export var camera_height_stand: float = 1.62
-## Altura dos olhos/câmera agachado (m).
+
+@export_group("Câmera")
+## Altura do pivô e ponto de foco no peito/ombros durante movimentação normal (m).
+@export var camera_height_stand: float = 1.42
+## Altura do pivô e ponto de foco da câmera agachado (m).
 @export var camera_height_crouch: float = 0.98
+## Distância do braço da câmera durante movimentação normal (m).
+@export var camera_distance_walk: float = 0.95
+## Distância do braço da câmera durante corrida, salto ou transposição (m).
+@export var camera_distance_run: float = 4.6
+## Altura do ponto de foco durante corrida, salto ou transposição (m).
+@export var camera_focus_height_run: float = 1.35
+## Posição horizontal desejada do personagem, relativa à largura da viewport.
+@export_range(0.0, 0.30, 0.01) var camera_subject_horizontal_offset: float = 0.15
+## Velocidade de transição entre os perfis horizontais (fração da viewport/s).
+@export var camera_profile_transition_speed: float = 0.25
+## Velocidade máxima ao aproximar a câmera do personagem (m/s).
+@export var camera_approach_speed: float = 8.0
+## Velocidade máxima ao afastar a câmera do personagem (m/s).
+@export var camera_retreat_speed: float = 3.0
+## Tempo de amortecimento exponencial das transições da câmera (s).
+@export var camera_transition_smoothing: float = 0.20
+## Distância mínima da câmera ao pivô quando um obstáculo está muito próximo (m).
+@export var camera_collision_min_distance: float = 0.45
 
 @export_group("Física")
 ## Gravidade aplicada ao personagem (m/s²).
