@@ -41,8 +41,8 @@ Os scripts procuram o Godot em `$GODOT`, no `PATH` ou no binário local.
 godot --headless --path . --editor --quit                            # importa/valida
 godot --headless --path . --script tools/validate_project.gd         # fundação
 godot --headless --path . --script tools/validate_movement.gd        # movimentação (198 checagens)
-godot --headless --path . --script tools/validate_scenario.gd        # cenário: dados + geometria (46)
-godot --headless --path . --script tools/validate_scenario_runtime.gd # física do cenário (22)
+godot --headless --path . --script tools/validate_scenario.gd        # cenário: dados + geometria (47)
+godot --headless --path . --script tools/validate_scenario_runtime.gd # física do cenário (25)
 godot --headless --path . --script tools/validate_time.gd            # escala de tempo (22)
 godot --path .                                                       # roda o jogo
 ```
@@ -102,8 +102,13 @@ calçada │ estacion. │ circ. │ circ. │ ciclovia │ canteiro │ ciclovi
 - **8 placas verticais** de referência brasileira: 2× **R-1 PARE** (só nas
   aproximações da rua), 2× orientação de via, 2× travessia de pedestres
   (A-32b) e 2× velocidade máxima (R-19).
-- **20 postes** de iluminação LED (avenida e rua), com braço e luminária
-  sobre a via.
+- **20 postes** de iluminação padronizados (avenida e rua): base tronco-cônica
+  com plinto, mastro esbelto com anéis, **braço curvo tipo "cobra"** e
+  luminária afilada com **difusor amarelo-âmbar**. O braço aponta **sempre para
+  o eixo da via**, nunca para a calçada.
+- **Iluminação real dos postes**: um pool de até 10 `OmniLight3D` quentes
+  reatribuídas aos postes mais próximos do jogador — acende ao anoitecer e
+  apaga de dia (custo constante no renderer Compatibility).
 
 ### Residências
 
@@ -130,6 +135,7 @@ O cenário é modular e separado por responsabilidade:
 | `scripts/scenario/scenario_kit.gd` | Materiais compartilhados (reaproveita `TextureFactory` e o shader de fachada). |
 | `scripts/scenario/scenario_builder.gd` | Constrói asfalto, calçadas, canteiro, ciclovias, marcações, casas, vegetação, postes, semáforos, placas e paredão; gera a colisão. |
 | `scripts/scenario/scenario_world.gd` | `extends CityWorld`; preenche `CityMapData` (vias, cruzamentos, quadras, POIs) e monta o grafo/GPS, o ciclo dia/noite e o ponto de nascimento. |
+| `scripts/scenario/scenario_lights.gd` | Pool de `OmniLight3D` quentes reatribuídas aos postes mais próximos do jogador; acende à noite e apaga de dia. |
 
 ### Desempenho
 
@@ -177,8 +183,8 @@ retornam 0 (não há tráfego nem pedestres).
 |---|---|
 | `validate_project.gd` | Cena principal, renderer, jogador, câmera, HUD, colisão e física básica. |
 | `validate_movement.gd` | Módulo de movimentação completo (198 checagens na arena). |
-| `validate_scenario.gd` | Dimensões, seções das vias, sinalização, residências, ausência de agentes, limites e integridade geométrica (46 checagens). |
-| `validate_scenario_runtime.gd` | Física do jogador sobre as superfícies, colisão de casas, contenção do paredão, travessia pela faixa, canteiro caminhável (22 checagens). |
+| `validate_scenario.gd` | Dimensões, seções das vias, sinalização, residências, ausência de agentes, limites, integridade geométrica e orientação dos postes (47 checagens). |
+| `validate_scenario_runtime.gd` | Física do jogador sobre as superfícies, colisão de casas, contenção do paredão, travessia pela faixa, canteiro caminhável e iluminação dos postes (25 checagens). |
 | `validate_time.gd` | Escala de tempo e ciclo dia/noite (22 checagens). |
 
 Os testes do gerador antigo de 25 km² foram preservados em

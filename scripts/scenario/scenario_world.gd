@@ -62,6 +62,12 @@ func generate() -> void:
 	var we := get_node_or_null("../WorldEnvironment") as WorldEnvironment
 	day_night.bind(sun, we.environment if we != null else null)
 
+	# 4b) Iluminação real dos postes (pool de luzes quentes à noite).
+	var lights := ScenarioLights.new()
+	lights.name = "ScenarioLights"
+	add_child(lights)
+	lights.setup(day_night)
+
 	# 5) Posiciona o jogador no ponto de nascimento do cenário.
 	var player := get_tree().get_first_node_in_group("player")
 	if player != null:

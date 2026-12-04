@@ -196,15 +196,33 @@ static func plaza_tree_positions() -> Array[Vector2]:
 	return out
 
 
-## Postes de iluminação pública (plano XZ).
+## Postes de iluminação pública (plano XZ) — compatibilidade.
 static func lamp_positions() -> Array[Vector2]:
 	var out: Array[Vector2] = []
+	for spec in lamp_specs():
+		out.append(spec["pos"])
+	return out
+
+
+## Postes de iluminação com a DIREÇÃO do braço.
+##
+## `dir` é o vetor unitário (plano XZ) para onde o braço/luminária aponta —
+## SEMPRE para o meio da via, nunca para a calçada. A posição fica na calçada,
+## afastada da guia, e o braço se estende sobre o asfalto.
+static func lamp_specs() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	# --- Avenida (eixo X): calçadas externas em z = ±14.85 ---
 	for xv in [-45.0, -31.0, -17.0, 17.0, 31.0, 45.0]:
-		out.append(Vector2(float(xv), 14.85))
-		out.append(Vector2(float(xv), -14.85))
+		# Lado sul (z positivo): braço aponta para -z (para o eixo da avenida).
+		out.append({"pos": Vector2(float(xv), 14.85), "dir": Vector2(0.0, -1.0)})
+		# Lado norte (z negativo): braço aponta para +z.
+		out.append({"pos": Vector2(float(xv), -14.85), "dir": Vector2(0.0, 1.0)})
+	# --- Rua residencial (eixo Z): calçadas em x = ±7.7 ---
 	for zv in [-38.0, -26.0, 26.0, 38.0]:
-		out.append(Vector2(7.7, float(zv)))
-		out.append(Vector2(-7.7, float(zv)))
+		# Calçada leste (x positivo): braço aponta para -x (para o eixo da rua).
+		out.append({"pos": Vector2(7.7, float(zv)), "dir": Vector2(-1.0, 0.0)})
+		# Calçada oeste (x negativo): braço aponta para +x.
+		out.append({"pos": Vector2(-7.7, float(zv)), "dir": Vector2(1.0, 0.0)})
 	return out
 
 

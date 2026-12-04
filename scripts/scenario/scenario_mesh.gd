@@ -153,7 +153,6 @@ func cylinder(center: Vector3, radius: float, height: float, segments: int = 8,
 ## Esfera achatada (copas de árvore), baixa contagem de polígonos.
 func blob(center: Vector3, radius: float, scale: Vector3, segments: int = 8,
 		rings: int = 5) -> void:
-	# Gera a grade de vértices em espaço local e emite os triângulos em ordem.
 	var grid: Array[PackedVector3Array] = []
 	for r in range(rings + 1):
 		var v := float(r) / float(rings)
@@ -173,6 +172,55 @@ func blob(center: Vector3, radius: float, scale: Vector3, segments: int = 8,
 			var s2 := (s + 1) % segments
 			tri(top[s], bot[s], bot[s2])
 			tri(top[s], bot[s2], top[s2])
+
+
+## Tubo ao longo de uma curva (braço curvo do poste, canos, cabos).
+##
+## `points` é a linha central no espaço LOCAL; `radius_fn` devolve o raio numa
+## fração 0..1 ao longo da curva (permite afinar a ponta). Gera anéis ligados
+## por quads, com tampas nas duas pontas.
+func tube(points: PackedVector3Array, radius_fn: Callable, segments: int = 6) -> void:
+	var n := points.size()
+	if n < 2:
+		return
+	# Referência "para cima" para orientar o anel (evita torção quando a curva
+	# é quase vertical).
+	var up := Vector3.UP
+	# Tangente inicial para escolher um vetor lateral estável.
+	var t0 := (points[1] - points[0]).normalized()
+	var ref := Vector3.RIGHT if absf(t0.dot(Vector3.RIGHT)) < 0.9 else Vector3.FORWARD
+	var rings: Array[PackedVector3Array] = []
+	for i in n:
+		var t: Vector3
+		if i == 0:
+			t = (points[1] - points[0]).normalized()
+		elif i == n - 1:
+			t = (points[n - 1] - points[n - 2]).normalized()
+		else:
+			t = (points[i + 1] - points[i - 1]).normalized()
+		var side := t.cross(ref)
+		if side.length_squared() < 0.0001:
+			side = t.cross(up)
+		side = side.normalized()
+		var up2 := side.cross(t).normalized()
+		var r := float(radius_fn.call(float(i) / float(n - 1)))
+		var ring := PackedVector3Array()
+		for s in segments:
+			var a := TAU * float(s) / float(segments)
+			ring.append(points[i] + side * (cos(a) * r) + up2 * (sin(a) * r))
+		rings.append(ring)
+	# Lateral do tubo.
+	for i in range(n - 1):
+		var ra := rings[i]
+		var rb := rings[i + 1]
+		for s in segments:
+			var s2 := (s + 1) % segments
+			quad(ra[s], ra[s2], rb[s2], rb[s])
+	# Tampas.
+	for s in segments:
+		var s2 := (s + 1) % segments
+		tri(points[0], rings[0][s2], rings[0][s])
+		tri(points[n - 1], rings[n - 1][s], rings[n - 1][s2])
 
 
 # ---------------------------------------------------------------- Commit --

@@ -229,11 +229,26 @@ func _test_geometry_integrity() -> void:
 				below += 1
 	_check(below == 0, "39. Nenhuma malha enterrada abaixo do chão")
 	# Escala coerente: postes entre 5 e 9 m, casas entre 2,5 e 8 m de altura.
-	var poles := _world.scenario_root.get_node_or_null("M_pole") as MeshInstance3D
+	var poles := _world.scenario_root.get_node_or_null("M_lamp_pole") as MeshInstance3D
 	if poles != null:
 		var pa := poles.mesh.get_aabb()
 		_check(pa.size.y >= 5.0 and pa.size.y <= 9.0,
 			"40. Postes com altura coerente (%.1f m)" % pa.size.y)
+	# Orientação dos postes: o braço aponta SEMPRE para o eixo da via.
+	var lamps_ok := true
+	for spec in ScenarioPlan.lamp_specs():
+		var p: Vector2 = spec["pos"]
+		var dir: Vector2 = (spec["dir"] as Vector2).normalized()
+		# Postes da RUA ficam em |x|≈7.7 (coordenada fixa); os da AVENIDA em
+		# |z|≈14.85 (x varia ao longo da avenida).
+		var expected: Vector2
+		if absf(p.x) <= 8.0:
+			expected = Vector2(-signf(p.x), 0.0)     # braço para o eixo da rua
+		else:
+			expected = Vector2(0.0, -signf(p.y))     # braço para o eixo da avenida
+		if dir.dot(expected) < 0.99:
+			lamps_ok = false
+	_check(lamps_ok, "40b. Postes com braço voltado para a via (%d)" % ScenarioPlan.lamp_specs().size())
 	# Orçamento de desenho: poucas dezenas de nós (organização modular).
 	_check(int(_builder.stats.get("draw_nodes", 0)) <= 60,
 		"41. Geometria organizada em poucos nós (%d draw nodes)" % int(_builder.stats.get("draw_nodes", 0)))

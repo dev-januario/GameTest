@@ -569,29 +569,95 @@ func _add_tree(trunk: ScenarioMesh, crown: ScenarioMesh, p: Vector2, ground_y: f
 
 # --------------------------------------------------------- Iluminação -----
 
+## Poste de iluminação padronizado (modelo de referência): base tronco-cônica
+## com plinto, poste esbelto com anéis, braço curvo (tipo "cobra") e luminária
+## afilada com difusor amarelo. SEMPRE com o braço voltado para a via.
+##
+## O modelo é autorado em espaço LOCAL com o braço apontando para -Z; o `yaw`
+## gira o conjunto para que -Z aponte na direção `dir` (do poste para a pista).
 func _build_lamps() -> void:
-	var pole := _m("pole", kit.pole)
-	var head := _m("lamp", kit.lamp_led)
-	for p in ScenarioPlan.lamp_positions():
+	var metal := _m("lamp_pole", kit.lamp_pole)
+	var lens := _m("lamp_lens", kit.lamp_lens)
+	for spec in ScenarioPlan.lamp_specs():
+		var p: Vector2 = spec["pos"]
+		var dir: Vector2 = (spec["dir"] as Vector2).normalized()
 		var gy := _lamp_ground_y(p)
-		var h := 7.2
-		pole.cylinder(Vector3(p.x, gy + h * 0.5, p.y), 0.13, h, 6, 0.10)
-		# Braço da luminária apontando para a via (para o eixo mais próximo).
-		var to_road := Vector2(-p.x, -p.y)
-		if absf(p.y) > 13.0 and absf(p.x) < 13.0:
-			to_road = Vector2(0.0, -signf(p.y))
-		elif absf(p.x) > 6.0 and absf(p.y) > 20.0:
-			to_road = Vector2(-signf(p.x), 0.0)
-		to_road = to_road.normalized() if to_road.length_squared() > 0.001 else Vector2(0, 1)
-		var arm_len := 1.6
-		var arm_end := Vector3(p.x + to_road.x * arm_len, gy + h, p.y + to_road.y * arm_len)
-		pole.box(Vector3(p.x + to_road.x * arm_len * 0.5, gy + h,
-			p.y + to_road.y * arm_len * 0.5),
-			Vector3(absf(to_road.x) * arm_len + 0.1, 0.1, absf(to_road.y) * arm_len + 0.1))
-		head.box(arm_end + Vector3(0, -0.12, 0), Vector3(0.55, 0.16, 0.34))
-		# Colisão do poste.
-		_add_collision_box(Vector2(p.x, p.y), Vector2(0.3, 0.3), gy + h, gy)
+		# yaw para que -Z local aponte em `dir` (mesma convenção das casas).
+		var yaw := atan2(-dir.x, -dir.y)
+		var xf := Transform3D(Basis(Vector3.UP, yaw), Vector3(p.x, gy, p.y))
+		metal.push_transform(xf)
+		lens.push_transform(xf)
+		_lamp_local(metal, lens)
+		metal.pop_transform()
+		lens.pop_transform()
+		# Colisão do poste (só o mastro; a luminária fica alta).
+		_add_collision_box(Vector2(p.x, p.y), Vector2(0.34, 0.34), gy + 6.8, gy)
 		stats["lamps"] += 1
+
+
+## Geometria do poste em espaço LOCAL (braço em -Z). Altura total ≈ 7,6 m.
+func _lamp_local(metal: ScenarioMesh, lens: ScenarioMesh) -> void:
+	# --- Base tronco-cônica + plinto ---
+	metal.cylinder(Vector3(0, 0.06, 0), 0.30, 0.12, 8)            # plinto
+	metal.cylinder(Vector3(0, 0.36, 0), 0.30, 0.48, 8, 0.15)     # tronco da base
+	metal.cylinder(Vector3(0, 0.60, 0), 0.17, 0.10, 8)           # colar da base
+	# --- Mastro esbelto (duas seções + anéis de emenda) ---
+	metal.cylinder(Vector3(0, 2.80, 0), 0.082, 4.3, 7)           # seção inferior
+	metal.cylinder(Vector3(0, 2.80, 0), 0.105, 0.09, 7)          # anel de emenda
+	metal.cylinder(Vector3(0, 6.00, 0), 0.070, 2.1, 7)           # seção superior
+	metal.cylinder(Vector3(0, 4.95, 0), 0.092, 0.09, 7)          # anel de emenda
+	metal.cylinder(Vector3(0, 6.95, 0), 0.11, 0.16, 7)           # topo (tampão)
+	# --- Braço curvo tipo "cobra" (sai do topo e dobra sobre a via) ---
+	var top := Vector3(0, 6.78, 0)
+	var arm := PackedVector3Array([
+		top,
+		Vector3(0, 7.16, -0.30),
+		Vector3(0, 7.34, -0.95),
+		Vector3(0, 7.36, -1.70),
+		Vector3(0, 7.32, -2.35),
+	])
+	metal.tube(arm, func(t: float) -> float: return lerpf(0.072, 0.050, t), 6)
+	# --- Luminária afilada na ponta do braço ---
+	_lamp_head(metal, lens, Vector3(0, 7.30, -2.62))
+
+
+## Luminária: corpo afilado (mais alto/estreito atrás, achatado na frente) e
+## difusor amarelo na face inferior voltada à pista.
+func _lamp_head(metal: ScenarioMesh, lens: ScenarioMesh, c: Vector3) -> void:
+	var y0 := c.y - 0.10
+	var y1 := c.y + 0.12
+	var back_z := c.z + 0.34
+	var front_z := c.z - 0.36
+	var hw_back := 0.11
+	var hw_front := 0.19
+	# Topo (levemente inclinado para baixo na frente).
+	metal.quad(
+		Vector3(-hw_back, y1, back_z), Vector3(hw_back, y1, back_z),
+		Vector3(hw_front, y1 - 0.02, front_z), Vector3(-hw_front, y1 - 0.02, front_z))
+	# Traseira (fecha o corpo).
+	metal.quad(
+		Vector3(-hw_back, y0, back_z), Vector3(hw_back, y0, back_z),
+		Vector3(hw_back, y1, back_z), Vector3(-hw_back, y1, back_z))
+	# Laterais.
+	metal.quad(
+		Vector3(-hw_back, y0, back_z), Vector3(-hw_front, y0 + 0.02, front_z),
+		Vector3(-hw_front, y1 - 0.02, front_z), Vector3(-hw_back, y1, back_z))
+	metal.quad(
+		Vector3(hw_front, y0 + 0.02, front_z), Vector3(hw_back, y0, back_z),
+		Vector3(hw_back, y1, back_z), Vector3(hw_front, y1 - 0.02, front_z))
+	# Frente.
+	metal.quad(
+		Vector3(-hw_front, y0 + 0.02, front_z), Vector3(hw_front, y0 + 0.02, front_z),
+		Vector3(hw_front, y1 - 0.02, front_z), Vector3(-hw_front, y1 - 0.02, front_z))
+	# Difusor amarelo (face inferior), recuado um pouco da borda.
+	var ly := y0 + 0.03
+	var lz0 := front_z + 0.05
+	var lz1 := back_z - 0.06
+	var lw_b := hw_back - 0.02
+	var lw_f := hw_front - 0.03
+	lens.quad(
+		Vector3(-lw_b, ly, lz1), Vector3(-lw_f, ly + 0.01, lz0),
+		Vector3(lw_f, ly + 0.01, lz0), Vector3(lw_b, ly, lz1))
 
 
 func _lamp_ground_y(p: Vector2) -> float:

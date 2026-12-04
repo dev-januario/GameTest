@@ -192,6 +192,23 @@ func _test_hud_integration() -> void:
 	# Relógio do ciclo dia/noite funcionando.
 	_check(_world.day_night != null and _world.time_of_day_label() != "",
 		"20. Relógio dia/noite ativo (%s)" % _world.time_of_day_label())
+	# Iluminação dos postes: pool criado e acende à noite (apaga de dia).
+	var lights := _world.get_node_or_null("ScenarioLights") as ScenarioLights
+	_check(lights != null and lights.head_count() == ScenarioPlan.lamp_specs().size(),
+		"21. Pool de luzes dos postes (%d luminárias)" % (lights.head_count() if lights else 0))
+	if lights != null:
+		_world.day_night.auto_advance = false
+		_world.day_night.set_hour(21.0)
+		for i in 40:
+			await process_frame
+		_check(lights.active_light_count() > 0,
+			"22. Postes iluminam à noite (%d luzes ativas)" % lights.active_light_count())
+		_world.day_night.set_hour(12.0)
+		for i in 40:
+			await process_frame
+		_check(lights.active_light_count() == 0,
+			"23. Luzes apagadas de dia (%d)" % lights.active_light_count())
+		_world.day_night.auto_advance = true
 
 
 # ------------------------------------------------------------- Helpers ----

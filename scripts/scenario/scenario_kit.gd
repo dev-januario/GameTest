@@ -44,6 +44,10 @@ var sign_blue: StandardMaterial3D
 var sign_green: StandardMaterial3D
 var sign_yellow: StandardMaterial3D
 var lamp_led: StandardMaterial3D
+## Poste padronizado: metal claro (cinza-prata), como no modelo de referência.
+var lamp_pole: StandardMaterial3D
+## Difusor da luminária: amarelo-âmbar quente (cara de poste de rua real).
+var lamp_lens: StandardMaterial3D
 var signal_red: StandardMaterial3D
 var signal_amber: StandardMaterial3D
 var signal_green: StandardMaterial3D
@@ -108,6 +112,10 @@ func ensure_built() -> void:
 	signal_green = _emissive(Color(0.10, 0.85, 0.35), 0.15)
 
 	lamp_led = _emissive(Color(0.930, 0.960, 1.0), 2.4)
+	# Poste de iluminação padrão: metal claro + difusor amarelo-âmbar quente.
+	lamp_pole = _tex(Color(0.640, 0.650, 0.670), 0.52, TextureFactory.metal(), 0.7, 0.55)
+	lamp_lens = _emissive(Color(1.0, 0.86, 0.42), 3.2)
+	lamp_lens.roughness = 0.35
 
 	# Fachadas: o shader já desenha janelas/porta/telhado por matemática.
 	facade_material = ShaderMaterial.new()
