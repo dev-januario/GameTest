@@ -1,11 +1,12 @@
 extends SceneTree
-## Validação automatizada da fundação do projeto.
+## Validação automatizada da fundação do projeto (v0.7.0).
 ##
 ## Uso:
 ##   godot --headless --path . --script tools/validate_project.gd
 ##
-## Verifica que a cena principal, o renderer, o jogador, o mundo urbano, a
-## água e a HUD estão íntegros e que o personagem anda e colide de verdade.
+## Verifica que a cena principal, o renderer, o jogador, o mundo do cenário, a
+## HUD e a física básica estão íntegros — sem depender de nenhum gerador antigo
+## de 25 km².
 
 const MAIN_SCENE := "res://scenes/main/Main.tscn"
 
@@ -42,60 +43,41 @@ func _initialize() -> void:
 	_check(world.get_node_or_null("WorldEnvironment") != null, "World tem ambiente")
 	_check(world.get_node_or_null("Sun") != null, "World tem luz direcional")
 
-	# --- Mundo urbano -----------------------------------------------------
-	var city := world.get_node_or_null("CityWorld") as CityWorld
-	_check(city != null, "World contém CityWorld")
+	# --- Mundo do cenário --------------------------------------------------
+	var city := world.get_node_or_null("CityWorld") as ScenarioWorld
+	_check(city != null, "World contém ScenarioWorld")
 	if city == null:
 		_finish()
 		return
-	# A geração agora é incremental (para a tela de carregamento mostrar
-	# progresso real), então esperamos o sinal em vez de assumir instantânea.
+	# A geração é incremental (progresso real na tela de carregamento).
+	var guard := 0
+	while (city.data == null or city.day_night == null) and guard < 900:
+		await process_frame
+		guard += 1
+	_check(city.data != null, "Cenário foi gerado")
 	if city.data == null:
-		var guard := 0
-		while city.data == null and guard < 600:
-			await process_frame
-			guard += 1
-	_check(city.data != null, "Cidade foi gerada")
-	var node_count := city.road_graph.nodes.size() if city.road_graph != null else 0
-	_check(city.road_graph != null and node_count > 0,
-		"Cidade tem grafo viário (%d nós)" % node_count)
-	var poi_count := city.poi_registry.count() if city.poi_registry != null else 0
-	_check(city.poi_registry != null and poi_count > 0,
-		"Cidade tem pontos de interesse (%d)" % poi_count)
+		_finish()
+		return
+
+	_check(city.road_graph != null and city.road_graph.nodes.size() > 0,
+		"Cenário tem grafo viário (%d nós)" % (city.road_graph.nodes.size() if city.road_graph else 0))
+	_check(city.poi_registry != null and city.poi_registry.count() > 0,
+		"Cenário tem pontos de interesse (%d)" % (city.poi_registry.count() if city.poi_registry else 0))
 
 	var cfg := city.config
-	_check(is_equal_approx(city.data.extent_x, cfg.extent_x)
-			and is_equal_approx(city.data.extent_z, cfg.extent_z),
-		"Mapa %.0f x %.0f m" % [city.data.extent_x, city.data.extent_z])
-	_check(not city.data.coast.is_empty(), "Cidade tem litoral")
-	if not city.data.coast.is_empty():
-		var beach_area := float(city.data.coast.get("beach_area_m2", 0.0))
-		var sea_area := float(city.data.coast.get("sea_area_m2", 0.0))
-		_check(is_equal_approx(sea_area / maxf(1.0, beach_area), 9.0),
-			"Praia:mar = 1:9 (%.0f / %.0f m²)" % [beach_area, sea_area])
-		_check(city.data.coast.has("wall_rect"), "Existe limite no fim do mar")
-	_check(not city.data.river.is_empty() and bool(city.data.river.get("enabled", false)),
-		"Cidade tem rio")
+	_check(cfg != null and is_equal_approx(city.data.extent_x, 100.0)
+			and is_equal_approx(city.data.extent_z, 100.0),
+		"Mapa de 100 × 100 m")
 
-	var ground := city.get_node_or_null("Ground") as StaticBody3D
-	_check(ground != null, "Mundo tem chão de terra firme")
-	var ground_shape := ground.get_node_or_null("CollisionShape3D") as CollisionShape3D
-	_check(ground_shape != null and ground_shape.shape != null, "Chão tem colisão")
+	# A geometria do cenário existe e é um nó filho do mundo.
+	var scenario := city.get_node_or_null("Scenario")
+	_check(scenario != null and scenario.get_child_count() > 10,
+		"Geometria do cenário construída (%d nós)" % (scenario.get_child_count() if scenario else 0))
 
-	# --- Streaming --------------------------------------------------------
-	var rm := city.region_manager
-	_check(rm != null, "Cidade tem RegionManager")
-	var spawn := city.spawn_point()
-	player.global_position = spawn + Vector3(0, 1.0, 0)
-	for i in 120:
-		await physics_frame
-	_check(rm.active_count() > 0, "Streaming carregou chunks (%d)" % rm.active_count())
-	_check(rm.active_count() < rm.total_chunks(),
-		"Streaming NÃO carrega a cidade inteira (%d de %d)"
-		% [rm.active_count(), rm.total_chunks()])
-	var stats := rm.stats()
-	_check(int(stats.get("buildings", 0)) > 0,
-		"Chunks ativos têm prédios (%d)" % int(stats.get("buildings", 0)))
+	# Corpo de colisão real.
+	var ground_col := city.get_node_or_null("Scenario/ScenarioCollision") as StaticBody3D
+	_check(ground_col != null, "Cenário tem corpo de colisão")
+	_check(ground_col != null and ground_col.get_child_count() > 0, "Colisão tem formas")
 
 	# --- HUD e minimapa ---------------------------------------------------
 	var hud := main.get_node_or_null("HUD")
@@ -111,15 +93,13 @@ func _initialize() -> void:
 			"Minimapa tem SubViewport próprio")
 
 	# --- Física real ------------------------------------------------------
+	var spawn := city.spawn_point()
 	player.global_position = spawn + Vector3(0, 1.0, 0)
 	for i in 90:
 		await physics_frame
 	var resting_y := player.global_position.y
-	# O relevo tem colinas: o jogador repousa na altitude do terreno local, não
-	# em y=0. O que importa é que ele parou de cair (apoiado no chão).
-	var spawn_ground := city.data.height_at(Vector2(spawn.x, spawn.z))
-	_check(resting_y > -2.0 and absf(resting_y - spawn_ground) < 3.0,
-		"Jogador repousa no chão (y=%.3f, terreno=%.1f)" % [resting_y, spawn_ground])
+	_check(resting_y > -2.0 and resting_y < 1.0,
+		"Jogador repousa no chão (y=%.3f)" % resting_y)
 	_check(player.is_on_floor(), "Jogador detecta o chão (is_on_floor)")
 
 	var before := player.global_position
@@ -132,36 +112,34 @@ func _initialize() -> void:
 	var moved := player.global_position.distance_to(before)
 	_check(moved > 0.5, "Jogador se desloca com W (%.2f m)" % moved)
 
-	var building_center := _find_building_center(rm)
-	if building_center != Vector2.ZERO:
-		player.global_position = Vector3(building_center.x, 1.0, building_center.y + 14.0)
+	# Colisão com casa: empurra o jogador contra uma fachada e confirma bloqueio.
+	var house_center := _find_house_center()
+	if house_center != Vector2.ZERO:
+		player.global_position = Vector3(house_center.x - 10.0, 1.0, house_center.y)
 		for i in 20:
 			await physics_frame
-		Input.action_press("move_forward")
+		Input.action_press("move_right")
 		for i in 90:
 			await physics_frame
-		Input.action_release("move_forward")
+		Input.action_release("move_right")
 		for i in 5:
 			await physics_frame
-		var gap := player.global_position.z - building_center.y
-		_check(gap > 2.0, "Prédio bloqueia o jogador (distância final %.2f m)" % gap)
+		_check(player.global_position.x < house_center.x,
+			"Casa bloqueia o jogador (x=%.1f < %.1f)" % [player.global_position.x, house_center.x])
 	else:
-		_check(false, "Encontrou prédio carregado para teste de colisão")
+		_check(false, "Encontrou casa para teste de colisão")
 
 	_finish()
 
 
-## Centro de um prédio dentro de um chunk ativo (para o teste de colisão).
-func _find_building_center(rm: RegionManager) -> Vector2:
-	if rm == null or rm.data == null:
-		return Vector2.ZERO
-	var loaded := {}
-	for idx in rm.active_indices():
-		loaded[idx] = true
-	for b in rm.data.buildings:
-		var c: Vector2 = (b["rect"] as Rect2).get_center()
-		if loaded.has(rm.data.chunk_index_at(c)):
-			return c
+## Centro de uma casa do quadrante NE (para o teste de colisão).
+func _find_house_center() -> Vector2:
+	var lots := ScenarioPlan.lot_layout()
+	for lot in lots:
+		if int(lot["quadrant"]) == 0 and String(lot["kind"]) == "house":
+			var frame := ScenarioPlan.house_frame(lot)
+			var c: Vector3 = frame["center"]
+			return Vector2(c.x, c.z)
 	return Vector2.ZERO
 
 

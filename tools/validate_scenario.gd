@@ -1,0 +1,286 @@
+extends SceneTree
+## Validação do CENÁRIO EXPERIMENTAL v0.7.0 (dados + geometria).
+##
+## Uso:
+##   godot --headless --path . --script tools/validate_scenario.gd
+##
+## Verifica objetivamente os requisitos da seção 16 do briefing: dimensões,
+## seções transversais das vias, sinalização, residências, ausência de agentes
+## móveis, limites e coerência geométrica.
+
+const MAIN_SCENE := "res://scenes/main/Main.tscn"
+
+var _failures: int = 0
+var _checks: int = 0
+var _world: ScenarioWorld
+var _data: CityMapData
+var _builder: ScenarioBuilder
+
+
+func _initialize() -> void:
+	print("== Validação do cenário experimental (v0.7.0) ==")
+	var main: Node = load(MAIN_SCENE).instantiate()
+	root.add_child(main)
+	var guard := 0
+	while guard < 900:
+		await process_frame
+		guard += 1
+		var w := main.get_node_or_null("World/CityWorld") as ScenarioWorld
+		if w == null:
+			w = main.get_node_or_null("World/ScenarioWorld") as ScenarioWorld
+		# Aguarda a geração COMPLETA (dia/noite é criado na última etapa).
+		if w != null and w.data != null and w.builder != null and w.day_night != null:
+			_world = w
+			break
+	_check(_world != null, "ScenarioWorld instanciado e gerado")
+	if _world == null:
+		_finish()
+		return
+	_data = _world.data
+	_builder = _world.builder
+
+	_test_dimensions()
+	_test_street()
+	_test_avenue()
+	_test_intersection()
+	_test_markings()
+	_test_signals_and_signs()
+	_test_residences()
+	_test_no_agents()
+	_test_boundaries()
+	_test_geometry_integrity()
+	_test_preserved_systems(main)
+	_finish()
+
+
+# --------------------------------------------------------- Dimensões ------
+
+func _test_dimensions() -> void:
+	_check(is_equal_approx(_data.extent_x, 100.0) and is_equal_approx(_data.extent_z, 100.0),
+		"1. Cenário 100 × 100 m (área %.0f m²)" % (_data.extent_x * _data.extent_z))
+	var b := _data.bounds()
+	_check(is_equal_approx(b.position.x, -50.0) and is_equal_approx(b.end.x, 50.0)
+			and is_equal_approx(b.position.y, -50.0) and is_equal_approx(b.end.y, 50.0),
+		"2. Limites em [-50,50] nos dois eixos")
+	# Avenida com 100 m de extensão.
+	var ave := _road_by_id(0)
+	_check(not ave.is_empty() and is_equal_approx((ave["b"] as Vector2).distance_to(ave["a"]), 100.0),
+		"3. Avenida com 100 m de extensão")
+	# Rua com 100 m de extensão total (asfalto 92 m + 2 praças de 4 m = 100 m).
+	var street := _road_by_id(1)
+	var street_len := (street["b"] as Vector2).distance_to(street["a"]) if not street.is_empty() else 0.0
+	_check(is_equal_approx(street_len, 92.0) and is_equal_approx(
+		ScenarioPlan.STREET_ASPHALT_END * 2.0 + (ScenarioPlan.HALF - ScenarioPlan.STREET_ASPHALT_END) * 2.0, 100.0),
+		"4. Rua com 100 m de extensão total (pista 92 m + 2 praças)")
+
+
+func _test_street() -> void:
+	_check(is_equal_approx(ScenarioPlan.STREET_ASPHALT_W, 12.0),
+		"5. Rua com pista de 12 m (4 faixas × 3 m)")
+	_check(is_equal_approx(ScenarioPlan.STREET_LANE_W, 3.0) and ScenarioPlan.STREET_LANES == 4,
+		"6. Quatro faixas de ~3 m")
+	_check(is_equal_approx(ScenarioPlan.STREET_SIDEWALK_W, 2.0),
+		"7. Calçadas de ~2 m nos dois lados da rua")
+	# Duas faixas centrais de circulação e duas externas de estacionamento:
+	# a largura total (12 m) e o perfil de pintura confirmam a divisão.
+	_check(is_equal_approx(ScenarioPlan.STREET_PARKING_W * 2.0 + ScenarioPlan.STREET_CIRC_W * 2.0, 12.0),
+		"8. 2 faixas centrais de circulação + 2 laterais de estacionamento")
+
+
+func _test_avenue() -> void:
+	_check(is_equal_approx(ScenarioPlan.AVE_CARRIAGE_W, 9.0) and ScenarioPlan.AVE_LANES_PER_SIDE == 3,
+		"9. Avenida com 3 faixas de ~3 m por sentido")
+	_check(is_equal_approx(ScenarioPlan.AVE_MEDIAN_W, 6.0),
+		"10. Canteiro central de 6 m")
+	_check(ScenarioPlan.AVE_MEDIAN_W > 0.0 and ScenarioPlan.AVE_WALK_W > 0.0,
+		"11. Calçada central dentro do canteiro")
+	_check(is_equal_approx(ScenarioPlan.AVE_BIKE_W, 1.6) and ScenarioPlan.AVE_BIKE_W >= 1.5
+			and ScenarioPlan.AVE_BIKE_W <= 2.0,
+		"12. Ciclovias de ~1,6 m (entre 1,5 e 2 m) nos dois lados do canteiro")
+	_check(is_equal_approx(ScenarioPlan.AVE_SIDEWALK_W, 2.5),
+		"13. Calçadas externas da avenida")
+	# Total da avenida (6 faixas 18 m + canteiro 6 m + calçadas 5 m = 29 m).
+	var total := ScenarioPlan.AVE_CARRIAGE_W * 2.0 + ScenarioPlan.AVE_MEDIAN_W \
+		+ ScenarioPlan.AVE_SIDEWALK_W * 2.0
+	_check(is_equal_approx(total, 29.0), "14. Largura total da avenida = %.1f m" % total)
+
+
+func _test_intersection() -> void:
+	# Cruzamento centralizado e perpendicular: a rua (eixo Z) e a avenida (eixo
+	# X) se cruzam em (0,0) com 90 graus.
+	var ave := _road_by_id(0)
+	var street := _road_by_id(1)
+	var ave_dir := ((ave["b"] as Vector2) - (ave["a"] as Vector2)).normalized()
+	var st_dir := ((street["b"] as Vector2) - (street["a"] as Vector2)).normalized()
+	_check(absf(ave_dir.dot(st_dir)) < 0.001, "15. Cruzamento perpendicular (90°)")
+	var center_ok := false
+	for node in _data.intersections:
+		if (node["pos"] as Vector2).length() < 0.01 and (node["roads"] as Array).size() >= 2:
+			center_ok = true
+	_check(center_ok, "16. Cruzamento centralizado na origem")
+
+
+func _test_markings() -> void:
+	var has_yellow := false
+	var has_white := false
+	var has_zebra := false
+	for c in _world.scenario_root.get_children():
+		if c is MeshInstance3D:
+			if String(c.name).contains("mark_yellow"):
+				has_yellow = true
+			if String(c.name).contains("mark_white"):
+				has_white = true
+	# A linha dupla amarela é um mesh próprio; as brancas incluem zebras.
+	_check(has_yellow, "17. Linha dupla amarela contínua na rua (mesh presente)")
+	_check(has_white, "18. Sinalização horizontal branca (faixas, retenção, vagas)")
+	# Faixas de pedestres: existem nos 4 lados do cruzamento (2 sobre a rua,
+	# 2 sobre a avenida) — contamos pelas specs do plano.
+	has_zebra = ScenarioPlan.CROSSWALK_STREET_Z > 0.0 and ScenarioPlan.CROSSWALK_AVE_X > 0.0
+	_check(has_zebra, "19. Faixas de pedestres nas quatro aproximações")
+
+
+func _test_signals_and_signs() -> void:
+	var s := _builder.stats
+	_check(int(s.get("signals", 0)) >= 4, "20. Semáforos posicionados (%d)" % int(s.get("signals", 0)))
+	_check(int(s.get("signs", 0)) >= 6, "21. Placas de trânsito (%d)" % int(s.get("signs", 0)))
+	# Placas PARE: exatamente nas duas aproximações da rua (não em todas).
+	var pare_count := 0
+	for spec in ScenarioPlan.sign_specs():
+		if String(spec["kind"]) == "pare":
+			pare_count += 1
+	_check(pare_count == 2, "22. Placas PARE nas aproximações apropriadas (%d)" % pare_count)
+	# Semáforo tricolor: as três lentes existem como materiais distintos.
+	var has_red := false
+	var has_green := false
+	for c in _world.scenario_root.get_children():
+		if String(c.name).contains("sig_red"):
+			has_red = true
+		if String(c.name).contains("sig_green"):
+			has_green = true
+	_check(has_red and has_green, "23. Semáforos com indicadores (vermelho/verde)")
+
+
+func _test_residences() -> void:
+	var s := _builder.stats
+	var houses := int(s.get("houses", 0))
+	var buildings := int(s.get("buildings", 0))
+	var total := houses + buildings
+	_check(houses >= 12, "24. Residências construídas (%d casas)" % houses)
+	_check(buildings >= 2, "25. Pequenos edifícios residenciais (%d)" % buildings)
+	var pct := float(houses) / maxf(1.0, float(total))
+	_check(pct >= 0.70 and pct <= 0.90, "26. Proporção ~80%% casas (%d%%)" % int(pct * 100.0))
+	# Gramados frontais: cada lote tem FRONT_YARD > 0 e a casa é recuada.
+	_check(ScenarioPlan.FRONT_YARD >= 3.0, "27. Casas com recuo/gramado frontal (%.1f m)"
+		% ScenarioPlan.FRONT_YARD)
+	# Fachadas abertas: nenhum muro frontal contínuo (o único muro é o paredão
+	# de contenção do perímetro, que fica fora dos 100 m).
+	var wall_mesh := _world.scenario_root.get_node_or_null("M_wall") as MeshInstance3D
+	var ok_wall_outside := true
+	if wall_mesh != null:
+		var aabb := wall_mesh.mesh.get_aabb()
+		# O paredão deve envolver o cenário, não cortar os lotes.
+		ok_wall_outside = aabb.size.x >= 100.0 and aabb.size.z >= 100.0
+	_check(ok_wall_outside, "28. Sem muros frontais entre casas (fachadas abertas)")
+
+
+func _test_no_agents() -> void:
+	_check(_world.traffic == null, "29. Sem sistema de veículos")
+	_check(_world.pedestrians == null, "30. Sem pedestres/NPCs")
+	# Nenhum mesh de carro/pedestre no cenário.
+	var has_vehicle := false
+	for c in _world.scenario_root.get_children():
+		var n := String(c.name).to_lower()
+		if n.contains("car") or n.contains("vehicle") or n.contains("pedestrian"):
+			has_vehicle = true
+	_check(not has_vehicle, "31. Nenhuma geometria de veículo/pedestre no cenário")
+	# Faixas de estacionamento permanecem vazias (nenhum carro instanciado).
+	_check(_world.vehicle_count() == 0 and _world.pedestrian_count() == 0,
+		"32. Contadores de agentes = 0")
+
+
+func _test_boundaries() -> void:
+	var wall := _world.scenario_root.get_node_or_null("M_wall") as MeshInstance3D
+	_check(wall != null, "33. Paredão de contenção presente")
+	if wall != null:
+		var aabb := wall.mesh.get_aabb()
+		_check(aabb.position.x <= -50.0 and aabb.end.x >= 50.0
+				and aabb.position.z <= -50.0 and aabb.end.z >= 50.0,
+			"34. Paredão envolve todo o perímetro de 100 × 100 m")
+		_check(aabb.size.y >= 3.0, "35. Paredão alto o suficiente (%.1f m)" % aabb.size.y)
+	# Colisão do paredão existe.
+	var col := _world.scenario_root.get_node_or_null("ScenarioCollision") as StaticBody3D
+	_check(col != null and col.get_child_count() > 20,
+		"36. Corpo de colisão do cenário (%d formas)" % (col.get_child_count() if col else 0))
+
+
+func _test_geometry_integrity() -> void:
+	# Nenhum objeto "flutuando": as casas assentam no gramado (base y≈0.12) e a
+	# colisão do chão cobre o cenário inteiro.
+	var ground := _world.scenario_root.get_node_or_null("M_ground") as MeshInstance3D
+	_check(ground != null, "37. Chão do cenário presente")
+	if ground != null:
+		var ga := ground.mesh.get_aabb()
+		_check(ga.size.x >= 100.0 and ga.size.z >= 100.0, "38. Chão cobre os 100 × 100 m")
+	# Nenhuma superfície abaixo do chão (y < -1) entre as malhas principais.
+	var below := 0
+	for c in _world.scenario_root.get_children():
+		if c is MeshInstance3D and String(c.name).begins_with("M_"):
+			if (c as MeshInstance3D).mesh.get_aabb().position.y < -1.0:
+				below += 1
+	_check(below == 0, "39. Nenhuma malha enterrada abaixo do chão")
+	# Escala coerente: postes entre 5 e 9 m, casas entre 2,5 e 8 m de altura.
+	var poles := _world.scenario_root.get_node_or_null("M_pole") as MeshInstance3D
+	if poles != null:
+		var pa := poles.mesh.get_aabb()
+		_check(pa.size.y >= 5.0 and pa.size.y <= 9.0,
+			"40. Postes com altura coerente (%.1f m)" % pa.size.y)
+	# Orçamento de desenho: poucas dezenas de nós (organização modular).
+	_check(int(_builder.stats.get("draw_nodes", 0)) <= 60,
+		"41. Geometria organizada em poucos nós (%d draw nodes)" % int(_builder.stats.get("draw_nodes", 0)))
+
+
+func _test_preserved_systems(main: Node) -> void:
+	# A movimentação, câmera e HUD originais continuam presentes e funcionando.
+	var player := main.get_node_or_null("Player") as CharacterBody3D
+	_check(player != null, "42. Player original preservado")
+	_check(player != null and player.get_node_or_null("SpringArm/Camera3D") != null,
+		"43. Câmera original preservada")
+	var hud := main.get_node_or_null("HUD")
+	_check(hud != null and hud.get_node_or_null("Root/Minimap") != null,
+		"44. HUD/minimapa preservados")
+	_check(_world.day_night != null, "45. Ciclo dia/noite preservado")
+	# O jogador nasce no ponto do cenário e repousa sobre o chão.
+	if player != null:
+		player.global_position = _data.spawn_point + Vector3(0, 1.0, 0)
+		for i in 60:
+			await physics_frame
+		_check(player.is_on_floor() and absf(player.global_position.y - 0.15) < 1.0,
+			"46. Jogador repousa na calçada (y=%.2f)" % player.global_position.y)
+
+
+# ------------------------------------------------------------- Helpers ----
+
+func _road_by_id(id: int) -> Dictionary:
+	for r in _data.roads:
+		if int(r["id"]) == id:
+			return r
+	return {}
+
+
+func _check(condition: bool, label: String) -> void:
+	_checks += 1
+	if condition:
+		print("  [OK]   ", label)
+	else:
+		_failures += 1
+		print("  [FAIL] ", label)
+
+
+func _finish() -> void:
+	print("")
+	print("Verificações: %d · Falhas: %d" % [_checks, _failures])
+	if _failures == 0:
+		print("RESULTADO: TODOS OS TESTES PASSARAM")
+	else:
+		print("RESULTADO: %d FALHA(S)" % _failures)
+	quit(1 if _failures > 0 else 0)

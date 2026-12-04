@@ -1,0 +1,154 @@
+extends CityWorld
+class_name ScenarioWorld
+## Raiz do mundo da v0.7.0 — CENÁRIO EXPERIMENTAL de 100 × 100 m.
+##
+## Substitui o gerador de 25 km² do módulo antigo por um bairro pequeno,
+## desenhado à mão, mas MANTÉM a mesma "API de mundo" que o resto do jogo já
+## consome (HUD, minimapa, mapa completo, GPS, ciclo dia/noite, tela de
+## carregamento). Assim nada de movimentação, câmera, animação ou HUD muda.
+##
+## Tudo o que os consumidores esperam de `CityMapData` (vias, cruzamentos,
+## quadras, POIs, chão) é preenchido aqui a partir de `ScenarioPlan`, e a
+## geometria real é construída por `ScenarioBuilder`.
+
+var scenario_root: Node3D
+var builder: ScenarioBuilder
+var kit: ScenarioKit
+
+
+func generate() -> void:
+	_report(0.05, "Preparando o bairro…")
+	await get_tree().process_frame
+
+	kit = ScenarioKit.new()
+	kit.ensure_built()
+
+	_report(0.20, "Construindo vias e calçadas…")
+	await get_tree().process_frame
+
+	# 1) Dados mínimos que o resto do jogo lê (mapa, GPS, minimapa).
+	data = _build_data()
+
+	_report(0.45, "Erguendo residências…")
+	await get_tree().process_frame
+
+	# 2) Geometria do cenário (asfalto, calçadas, casas, sinalização…).
+	builder = ScenarioBuilder.new()
+	builder.build(self, kit, data.city_seed)
+	scenario_root = builder.root
+
+	_report(0.72, "Instalando semáforos e sinalização…")
+	await get_tree().process_frame
+
+	# 3) Grafo viário e POIs (GPS + mapa) a partir dos mesmos dados.
+	road_graph = RoadGraph.new()
+	road_graph.build(data)
+	poi_registry = PoiRegistry.new()
+	poi_registry.build(data)
+	data.build_spatial_index()
+
+	_report(0.86, "Ajustando iluminação…")
+	await get_tree().process_frame
+
+	# 4) Ciclo dia/noite (Sol + ambiente), como no mundo antigo.
+	day_night = DayNightCycle.new()
+	day_night.name = "DayNight"
+	if time_config == null:
+		time_config = load("res://resources/time_config.tres") as TimeConfig
+	if time_config != null:
+		day_night.config = time_config
+	add_child(day_night)
+	var sun := get_node_or_null("../Sun") as DirectionalLight3D
+	var we := get_node_or_null("../WorldEnvironment") as WorldEnvironment
+	day_night.bind(sun, we.environment if we != null else null)
+
+	# 5) Posiciona o jogador no ponto de nascimento do cenário.
+	var player := get_tree().get_first_node_in_group("player")
+	if player != null:
+		if player.has_method("set_water_source"):
+			player.call("set_water_source", data)
+		if player is Node3D:
+			(player as Node3D).global_position = data.spawn_point
+
+	_report(1.0, "Pronto")
+	city_ready.emit(data)
+
+
+## Preenche `CityMapData` com a malha viária e os POIs do cenário.
+##
+## As vias são duas (avenida e rua) e os cruzamentos incluem o centro e as
+## pontas, para o grafo do GPS ter arestas reais (rota por ruas).
+func _build_data() -> CityMapData:
+	var d := CityMapData.new()
+	d.city_name = "Bairro Experimental"
+	d.city_seed = 20261202
+	d.extent_x = ScenarioPlan.SIZE
+	d.extent_z = ScenarioPlan.SIZE
+	d.chunk_size = ScenarioPlan.SIZE
+	d.spawn_point = ScenarioPlan.SPAWN
+	d.terrain = null   # relevo plano: height_at() = 0 em todo o mapa.
+
+	# --- Vias ---
+	var ave_w := ScenarioPlan.AVE_CARRIAGE_OUTER * 2.0 + ScenarioPlan.AVE_MEDIAN_W
+	d.roads.append({
+		"id": 0, "a": Vector2(-ScenarioPlan.HALF, 0.0),
+		"b": Vector2(ScenarioPlan.HALF, 0.0),
+		"class": CityTypes.RoadClass.AVENUE, "width": ave_w,
+		"one_way": false, "dir": Vector2.RIGHT, "name": "Avenida Principal",
+		"lanes": 6, "elevated": false, "bridge": false, "tunnel": false,
+		"viaduct": false, "ya": 0.0, "yb": 0.0,
+	})
+	d.roads.append({
+		"id": 1, "a": Vector2(0.0, -ScenarioPlan.STREET_ASPHALT_END),
+		"b": Vector2(0.0, ScenarioPlan.STREET_ASPHALT_END),
+		"class": CityTypes.RoadClass.STREET, "width": ScenarioPlan.STREET_ASPHALT_W,
+		"one_way": false, "dir": Vector2.DOWN, "name": "Rua Residencial",
+		"lanes": 4, "elevated": false, "bridge": false, "tunnel": false,
+		"viaduct": false, "ya": 0.0, "yb": 0.0,
+	})
+
+	# --- Cruzamentos (nós do grafo) ---
+	d.intersections.append({"id": 0, "pos": Vector2.ZERO, "roads": [0, 1],
+		"district": 0, "signal": true, "roundabout": false})
+	d.intersections.append({"id": 1, "pos": Vector2(-ScenarioPlan.HALF, 0.0),
+		"roads": [0], "district": 0, "signal": false, "roundabout": false})
+	d.intersections.append({"id": 2, "pos": Vector2(ScenarioPlan.HALF, 0.0),
+		"roads": [0], "district": 0, "signal": false, "roundabout": false})
+	d.intersections.append({"id": 3,
+		"pos": Vector2(0.0, -ScenarioPlan.STREET_ASPHALT_END), "roads": [1],
+		"district": 0, "signal": false, "roundabout": false})
+	d.intersections.append({"id": 4,
+		"pos": Vector2(0.0, ScenarioPlan.STREET_ASPHALT_END), "roads": [1],
+		"district": 0, "signal": false, "roundabout": false})
+
+	# --- Quadras (leitura do mapa): os 4 quadrantes + as praças internas ---
+	for i in ScenarioPlan.quadrant_rects().size():
+		d.blocks.append({"id": i, "rect": ScenarioPlan.quadrant_rects()[i],
+			"raw_rect": ScenarioPlan.quadrant_rects()[i], "district": 0,
+			"park": false, "parking": false, "park_kind": "", "roads": []})
+	var bid := d.blocks.size()
+	for pr in ScenarioPlan.park_rects():
+		d.blocks.append({"id": bid, "rect": pr, "raw_rect": pr, "district": 0,
+			"park": true, "parking": false, "park_kind": "plaza", "roads": []})
+		bid += 1
+
+	# --- POIs (naturais, sem comércio): as duas praças de encerramento ---
+	d.pois.append({"id": 0, "category": "park", "name": "Praça Norte",
+		"pos": Vector3(0.0, 0.2, ScenarioPlan.STREET_ASPHALT_END + 2.0),
+		"district": 0, "block_id": -1, "building_id": -1})
+	d.pois.append({"id": 1, "category": "park", "name": "Praça Sul",
+		"pos": Vector3(0.0, 0.2, -(ScenarioPlan.STREET_ASPHALT_END + 2.0)),
+		"district": 0, "block_id": -1, "building_id": -1})
+
+	return d
+
+
+## Resumo textual para a HUD de depuração.
+func scenario_summary() -> String:
+	if builder == null:
+		return ""
+	var s := builder.stats
+	return "%d casas · %d edifícios · %d árvores · %d semáforos · %d placas · %d nós" % [
+		int(s.get("houses", 0)), int(s.get("buildings", 0)),
+		int(s.get("trees", 0)), int(s.get("signals", 0)),
+		int(s.get("signs", 0)), int(s.get("draw_nodes", 0))]

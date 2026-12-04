@@ -1,0 +1,797 @@
+extends RefCounted
+class_name ScenarioBuilder
+## Construtor do cenário experimental v0.7.0.
+##
+## Recebe a planta (`ScenarioPlan`) e monta a geometria em UM `Node3D`,
+## agrupando tudo por material: cada material vira UMA `MeshInstance3D`
+## (poucas draw calls). A colisão é um `StaticBody3D` com caixas.
+##
+## Nada aqui depende do gerador antigo de 25 km²: é um cenário fechado,
+## controlado e desenhado à mão a partir das medidas do plano.
+
+var kit: ScenarioKit
+var root: Node3D
+var collision: StaticBody3D
+
+var _meshes: Dictionary = {}      # key -> ScenarioMesh
+var _mats: Dictionary = {}        # key -> Material
+var _facade_keys: Array[String] = []
+
+## Contadores para validação/teste.
+var stats: Dictionary = {
+	"houses": 0, "buildings": 0, "trees": 0, "lamps": 0, "signals": 0,
+	"signs": 0, "draw_nodes": 0, "collision_boxes": 0, "triangles": 0,
+}
+
+var _rng := RandomNumberGenerator.new()
+
+
+func build(parent: Node3D, scenario_kit: ScenarioKit, seed_value: int = 20261202) -> void:
+	kit = scenario_kit
+	kit.ensure_built()
+	_rng.seed = seed_value
+
+	root = Node3D.new()
+	root.name = "Scenario"
+	parent.add_child(root)
+
+	collision = StaticBody3D.new()
+	collision.name = "ScenarioCollision"
+	collision.collision_layer = 1
+	collision.collision_mask = 0
+	root.add_child(collision)
+
+	_prepare_facade_keys()
+	_build_ground()
+	_build_asphalt()
+	_build_sidewalks()
+	_build_median()
+	_build_markings()
+	_build_plazas()
+	_build_houses()
+	_build_vegetation()
+	_build_lamps()
+	_build_signals()
+	_build_signs()
+	_build_boundary()
+	_commit_meshes()
+
+
+# -------------------------------------------------------- Infraestrutura ---
+
+func _prepare_facade_keys() -> void:
+	for i in kit.facade_tints.size():
+		var key := "facade_%d" % i
+		_facade_keys.append(key)
+		_mats[key] = kit.facade_variant(kit.facade_tints[i])
+
+
+func _m(key: String, mat: Material = null) -> ScenarioMesh:
+	if not _meshes.has(key):
+		_meshes[key] = ScenarioMesh.new()
+		if mat != null:
+			_mats[key] = mat
+	return _meshes[key]
+
+
+## Chão de grama do cenário inteiro (100 × 100 m) + colisão.
+func _build_ground() -> void:
+	var m := _m("ground", kit.grass)
+	var b := ScenarioPlan.bounds_rect()
+	m.quad_up(b.position.x, b.position.y, b.end.x, b.end.y, ScenarioPlan.GROUND_Y)
+	_add_collision_box(Vector2.ZERO, Vector2(ScenarioPlan.SIZE, ScenarioPlan.SIZE),
+		ScenarioPlan.GROUND_Y, -2.0)
+
+
+## Lajes de asfalto: rua (eixo Z) e avenida (eixo X), evitando sobreposição.
+func _build_asphalt() -> void:
+	var street := _m("asphalt", kit.asphalt)
+	var y := ScenarioPlan.ROAD_Y
+	var sh := ScenarioPlan.STREET_ASPHALT_HALF
+	var se := ScenarioPlan.STREET_ASPHALT_END
+	# Rua: faixa contínua no eixo Z (atravessa o cruzamento; a mediana é
+	# interrompida aqui, então o miolo do cruzamento fica todo asfaltado).
+	street.quad_up(-sh, -se, sh, se, y)
+
+	var ave := _m("asphalt_avenue", kit.asphalt_avenue)
+	var half := ScenarioPlan.HALF
+	var n_out := ScenarioPlan.AVE_CARRIAGE_OUTER
+	var n_in := ScenarioPlan.AVE_CARRIAGE_INNER
+	# Dois sentidos (faixas z[4.6,13.6] e z[-13.6,-4.6]); a mediana e as
+	# ciclovias ocupam z[-4.6,4.6] e NÃO são asfalto.
+	for sxv in [1.0, -1.0]:
+		var sx := float(sxv)
+		var xa := sh * sx
+		var xb := half * sx
+		var x0 := minf(xa, xb)
+		var x1 := maxf(xa, xb)
+		ave.quad_up(x0, n_in, x1, n_out, y)
+		ave.quad_up(x0, -n_out, x1, -n_in, y)
+
+	# Caixa do cruzamento: preenche x[-8,8] × z[-16.1,16.1] com asfalto, para
+	# que as esquinas não fiquem com grama aparecendo entre a rua e a avenida.
+	# As calçadas de esquina (pads) são desenhadas por cima em _build_sidewalks.
+	var cross := _m("asphalt", kit.asphalt)
+	cross.quad_up(-ScenarioPlan.STREET_HALF, -ScenarioPlan.AVE_HALF,
+		ScenarioPlan.STREET_HALF, ScenarioPlan.AVE_HALF, y)
+
+
+## Calçadas (topo a CURB_H) com meio-fio. Desenha laje + faces laterais.
+func _build_sidewalks() -> void:
+	var sw := _m("sidewalk", kit.sidewalk)
+	var curb := _m("curb", kit.curb)
+	var top := ScenarioPlan.CURB_H
+	var half := ScenarioPlan.HALF
+	var sw_w := ScenarioPlan.STREET_SIDEWALK_W
+	var sh := ScenarioPlan.STREET_HALF
+	var se := ScenarioPlan.STREET_ASPHALT_END
+	var ave_out := ScenarioPlan.AVE_CARRIAGE_OUTER
+	var ave_half := ScenarioPlan.AVE_HALF
+
+	# Calçadas da RUA (x=±[6,8]), interrompidas pela avenida.
+	var ash := ScenarioPlan.STREET_ASPHALT_HALF   # borda do asfalto (6.0)
+	for sxv in [1.0, -1.0]:
+		var sx := float(sxv)
+		var x0 := minf(sx * ash, sx * (ash + sw_w))
+		# Trecho norte e sul (fora da faixa da avenida).
+		_slab(sw, Rect2(Vector2(x0, ave_half), Vector2(sw_w, se - ave_half)), top)
+		_slab(sw, Rect2(Vector2(x0, -se), Vector2(sw_w, se - ave_half)), top)
+		# Colisão das duas lajes.
+		_add_collision_box(Vector2(x0 + sw_w * 0.5, (ave_half + se) * 0.5),
+			Vector2(sw_w, se - ave_half), top, 0.0)
+		_add_collision_box(Vector2(x0 + sw_w * 0.5, -(ave_half + se) * 0.5),
+			Vector2(sw_w, se - ave_half), top, 0.0)
+
+	# Calçadas EXTERNAS da AVENIDA (z=±[13.6,16.1]), a partir de |x|=8.
+	for szv in [1.0, -1.0]:
+		var sz := float(szv)
+		for sxv in [1.0, -1.0]:
+			var sx := float(sxv)
+			var xa := sh * sx
+			var xb := half * sx
+			var x0 := minf(xa, xb)
+			var z0 := minf(sz * ave_out, sz * ave_half)
+			_slab(sw, Rect2(Vector2(x0, z0),
+				Vector2(absf(xb - xa), ScenarioPlan.AVE_SIDEWALK_W)), top)
+			_add_collision_box(Vector2(x0 + absf(xb - xa) * 0.5,
+				z0 + ScenarioPlan.AVE_SIDEWALK_W * 0.5),
+				Vector2(absf(xb - xa), ScenarioPlan.AVE_SIDEWALK_W), top, 0.0)
+
+	# Pads de esquina: fecham o encontro rua×avenida (x[6,8] × z[13.6,16.1]).
+	for sxv in [1.0, -1.0]:
+		for szv in [1.0, -1.0]:
+			var sx := float(sxv)
+			var sz := float(szv)
+			var cx0 := minf(sx * ash, sx * (ash + sw_w))
+			var cz0 := minf(sz * ave_out, sz * ave_half)
+			_slab(sw, Rect2(Vector2(cx0, cz0), Vector2(sw_w, ScenarioPlan.AVE_SIDEWALK_W)), top)
+			_add_collision_box(Vector2(cx0 + sw_w * 0.5, cz0 + ScenarioPlan.AVE_SIDEWALK_W * 0.5),
+				Vector2(sw_w, ScenarioPlan.AVE_SIDEWALK_W), top, 0.0)
+			# Rampa de acessibilidade rebaixada no canto (cunha suave).
+			_access_ramp(sw, Vector2(cx0 + sw_w * 0.5, cz0 + ScenarioPlan.AVE_SIDEWALK_W * 0.5),
+				sx, sz)
+
+	# Meio-fio da rua: face vertical na borda do asfalto (x=±6).
+	for sxv in [1.0, -1.0]:
+		var sx := float(sxv)
+		for zr in [Vector2(ave_half, se), Vector2(-se, -ave_half)]:
+			_curb_face(curb, Vector2(sx * sh, zr.x), Vector2(sx * sh, zr.y), sx, top)
+	# Meio-fio externo da avenida (z=±13.6).
+	for szv in [1.0, -1.0]:
+		var sz := float(szv)
+		for xr in [Vector2(8.0, half), Vector2(-half, -8.0)]:
+			_curb_face_axis(curb, Vector2(xr.x, sz * ave_out), Vector2(xr.y, sz * ave_out),
+				sz, top)
+
+
+## Rampa de acessibilidade (rebaixamento de calçada) numa esquina.
+func _access_ramp(m: ScenarioMesh, center: Vector2, sx: float, sz: float) -> void:
+	var top := ScenarioPlan.CURB_H
+	var s := 1.2
+	var x0 := center.x - s * 0.5
+	var x1 := center.x + s * 0.5
+	var z0 := center.y - s * 0.5
+	var z1 := center.y + s * 0.5
+	# Cunha: sobe do nível da pista (0) no lado da esquina ao topo da calçada.
+	var low_x := x0 if sx > 0.0 else x1
+	var low_z := z0 if sz > 0.0 else z1
+	m.quad(
+		Vector3(low_x, 0.0, z0), Vector3(low_x, 0.0, z1),
+		Vector3(center.x, top, z1), Vector3(center.x, top, z0))
+
+
+## Canteiro central elevado (grama + calçada central), interrompido no cruzamento.
+func _build_median() -> void:
+	var median := _m("median", kit.median_grass)
+	var walk := _m("median_walk", kit.sidewalk)
+	var curb := _m("curb", kit.curb)
+	var top := ScenarioPlan.CURB_H
+	var half := ScenarioPlan.HALF
+	var mh := ScenarioPlan.AVE_MEDIAN_HALF
+	var sh := ScenarioPlan.STREET_HALF
+	var walk_w := ScenarioPlan.AVE_WALK_W
+
+	for sxv in [1.0, -1.0]:
+		var sx := float(sxv)
+		var xa := sh * sx
+		var xb := half * sx
+		var x0 := minf(xa, xb)
+		var x1 := maxf(xa, xb)
+		# Corpo de grama do canteiro.
+		_slab(median, Rect2(Vector2(x0, -mh), Vector2(x1 - x0, mh * 2.0)), top)
+		# Calçada central (passarela) no meio do canteiro.
+		_slab(walk, Rect2(Vector2(x0, -walk_w * 0.5), Vector2(x1 - x0, walk_w)), top + 0.01)
+		# Meio-fio nas duas bordas do canteiro.
+		for szv in [1.0, -1.0]:
+			var sz := float(szv)
+			_curb_face_axis(curb, Vector2(x0, sz * mh), Vector2(x1, sz * mh), sz, top)
+		# Colisão do canteiro (bloco elevado, caminhável — topo a CURB_H).
+		_add_collision_box(Vector2((x0 + x1) * 0.5, 0.0), Vector2(x1 - x0, mh * 2.0),
+			top, 0.0)
+		# Nariz arredondado (rampa) na ponta do canteiro junto ao cruzamento.
+		var nose_x := sh * sx
+		_median_nose(median, nose_x, sx)
+
+	# Ciclovias vermelhas dos dois lados do canteiro.
+	var bike := _m("bike", kit.bike_lane)
+	var bi := ScenarioPlan.AVE_BIKE_INNER
+	var bo := ScenarioPlan.AVE_BIKE_OUTER
+	for sxv in [1.0, -1.0]:
+		var sx := float(sxv)
+		var xa := sh * sx
+		var xb := half * sx
+		var x0 := minf(xa, xb)
+		var x1 := maxf(xa, xb)
+		for szv in [1.0, -1.0]:
+			var sz := float(szv)
+			_bike_strip(bike, x0, x1, sz * bi, sz * bo)
+
+
+## Desenha a ciclovia (faixa vermelha) e seu meio-fio baixo.
+func _bike_strip(m: ScenarioMesh, x0: float, x1: float, z0: float, z1: float) -> void:
+	var y := ScenarioPlan.ROAD_Y + 0.006
+	var za := minf(z0, z1)
+	var zb := maxf(z0, z1)
+	m.quad_up(x0, za, x1, zb, y)
+
+
+## "Nariz" do canteiro: um bloco triangular/arredondado na ponta.
+func _median_nose(m: ScenarioMesh, nose_x: float, sx: float) -> void:
+	var top := ScenarioPlan.CURB_H
+	var mh := ScenarioPlan.AVE_MEDIAN_HALF
+	var depth := 2.4
+	var x_out := nose_x + depth * sx
+	# Triângulo no plano (topo) aproximando a ponta.
+	m.quad_up(minf(nose_x, x_out), -mh, maxf(nose_x, x_out), mh, top)
+	# Pequenas faces laterais para não "flutuar".
+	m.quad(
+		Vector3(nose_x, 0.0, -mh), Vector3(x_out, 0.0, 0.0),
+		Vector3(x_out, top, 0.0), Vector3(nose_x, top, -mh))
+	m.quad(
+		Vector3(x_out, 0.0, 0.0), Vector3(nose_x, 0.0, mh),
+		Vector3(nose_x, top, mh), Vector3(x_out, top, 0.0))
+
+
+# ------------------------------------------------------------ Marcações ----
+
+func _build_markings() -> void:
+	var yellow := _m("mark_yellow", kit.marking_yellow)
+	var white := _m("mark_white", kit.marking_white)
+	var y := ScenarioPlan.MARK_Y
+	var sh := ScenarioPlan.STREET_ASPHALT_HALF
+	var se := ScenarioPlan.STREET_ASPHALT_END
+	var ave_half := ScenarioPlan.AVE_HALF
+
+	# --- RUA: linha dupla amarela contínua no centro (fora do cruzamento) ---
+	for zr in [Vector2(ave_half + 0.5, se), Vector2(-se, -ave_half - 0.5)]:
+		_strip_z(yellow, -0.20, -0.06, zr.x, zr.y, y)
+		_strip_z(yellow, 0.06, 0.20, zr.x, zr.y, y)
+
+	# --- RUA: linha branca contínua delimitando a faixa de estacionamento ---
+	for sxv in [1.0, -1.0]:
+		var sx := float(sxv)
+		for zr in [Vector2(ave_half + 0.5, se), Vector2(-se, -ave_half - 0.5)]:
+			_strip_z(white, sx * 2.94, sx * 3.06, zr.x, zr.y, y)
+
+	# --- RUA: divisórias tracejadas (estacionamento/circulação) ---
+	for sxv in [1.0, -1.0]:
+		var sx := float(sxv)
+		_dashes_z(white, sx * 4.5, ave_half + 2.0, se - 1.0, y, 3.0, 4.0)
+
+	# --- RUA: demarcação individual das vagas de estacionamento ---
+	for sxv in [1.0, -1.0]:
+		var sx := float(sxv)
+		var z := ave_half + 2.5
+		while z < se - 2.0:
+			_strip_x(white, sx * 3.2, sx * 5.9, z - 0.06, z + 0.06, y)
+			z += 5.6
+
+	# --- RUA: linhas de retenção antes do cruzamento ---
+	for zr in [ave_half + 1.2, -ave_half - 1.2]:
+		_strip_x(white, -sh, sh, float(zr) - 0.18, float(zr) + 0.18, y)
+
+	# --- RUA: faixas de pedestres (zebras) ---
+	_add_zebra_across_x(white, ScenarioPlan.CROSSWALK_STREET_Z, -sh + 0.3, sh - 0.3, y)
+	_add_zebra_across_x(white, -ScenarioPlan.CROSSWALK_STREET_Z, -sh + 0.3, sh - 0.3, y)
+
+	# --- AVENIDA: divisórias tracejadas das 3 faixas por sentido ---
+	var ci := ScenarioPlan.AVE_CARRIAGE_INNER
+	for szv in [1.0, -1.0]:
+		var sz := float(szv)
+		for lane in [1, 2]:
+			var zc := sz * (ci + ScenarioPlan.AVE_LANE_W * float(lane))
+			for xr in [Vector2(8.5, ScenarioPlan.HALF), Vector2(-ScenarioPlan.HALF, -8.5)]:
+				_dashes_x(white, xr.x, xr.y, zc, y, 3.0, 5.0)
+		# Linha sólida separando a ciclovia da faixa de veículos.
+		_strip_x(white, 8.5, ScenarioPlan.HALF, sz * ci - 0.06, sz * ci + 0.06, y)
+		_strip_x(white, -ScenarioPlan.HALF, -8.5, sz * ci - 0.06, sz * ci + 0.06, y)
+
+	# --- AVENIDA: linhas de retenção ---
+	for sxv in [1.0, -1.0]:
+		var sx := float(sxv)
+		_strip_z(white, sx * 8.0 - 0.18, sx * 8.0 + 0.18,
+			-ci, -ScenarioPlan.AVE_CARRIAGE_OUTER, y)
+		_strip_z(white, sx * 8.0 - 0.18, sx * 8.0 + 0.18,
+			ScenarioPlan.AVE_CARRIAGE_OUTER, ci, y)
+
+	# --- AVENIDA: faixas de pedestres ---
+	for szv in [1.0, -1.0]:
+		var sz := float(szv)
+		_add_zebra_across_z(white, sz * ScenarioPlan.CROSSWALK_AVE_X, -13.4, 13.4, y)
+
+
+## Faixa horizontal (ao longo de Z) com largura em X.
+func _strip_z(m: ScenarioMesh, x0: float, x1: float, z0: float, z1: float, y: float) -> void:
+	m.quad_up(minf(x0, x1), minf(z0, z1), maxf(x0, x1), maxf(z0, z1), y)
+
+
+## Faixa ao longo de X com largura em Z.
+func _strip_x(m: ScenarioMesh, x0: float, x1: float, z0: float, z1: float, y: float) -> void:
+	m.quad_up(minf(x0, x1), minf(z0, z1), maxf(x0, x1), maxf(z0, z1), y)
+
+
+func _dashes_z(m: ScenarioMesh, x: float, z0: float, z1: float, y: float,
+		dash: float, gap: float) -> void:
+	var z := z0
+	while z < z1 - dash:
+		_strip_z(m, x - 0.06, x + 0.06, z, z + dash, y)
+		z += dash + gap
+
+
+func _dashes_x(m: ScenarioMesh, x0: float, x1: float, z: float, y: float,
+		dash: float, gap: float) -> void:
+	var x := x0
+	while x < x1 - dash:
+		_strip_x(m, x, x + dash, z - 0.06, z + 0.06, y)
+		x += dash + gap
+
+
+## Zebra para pedestres atravessando a RUA (barras ao longo de Z).
+func _add_zebra_across_x(m: ScenarioMesh, center_z: float, x0: float, x1: float,
+		y: float) -> void:
+	var depth := ScenarioPlan.CROSSWALK_DEPTH
+	var z0 := center_z - depth * 0.5
+	var z1 := center_z + depth * 0.5
+	var x := x0
+	while x < x1:
+		_strip_x(m, x, minf(x + 0.45, x1), z0, z1, y)
+		x += 0.45 + 0.5
+
+
+## Zebra para pedestres atravessando a AVENIDA (barras ao longo de X).
+func _add_zebra_across_z(m: ScenarioMesh, center_x: float, z0: float, z1: float,
+		y: float) -> void:
+	var depth := ScenarioPlan.CROSSWALK_DEPTH
+	var x0 := center_x - depth * 0.5
+	var x1 := center_x + depth * 0.5
+	var z := z0
+	while z < z1:
+		_strip_z(m, x0, x1, z, minf(z + 0.45, z1), y)
+		z += 0.45 + 0.5
+
+
+# ------------------------------------------------------------- Praças -----
+
+## Encerramento das extremidades da rua: praça elevada com árvores.
+func _build_plazas() -> void:
+	var plaza := _m("plaza", kit.grass)
+	var curb := _m("curb", kit.curb)
+	var top := ScenarioPlan.CURB_H
+	var sh := ScenarioPlan.STREET_HALF
+	var se := ScenarioPlan.STREET_ASPHALT_END
+	var half := ScenarioPlan.HALF
+	for szv in [1.0, -1.0]:
+		var sz := float(szv)
+		var za := se * sz
+		var zb := half * sz
+		_slab(plaza, Rect2(Vector2(-sh, minf(za, zb)), Vector2(sh * 2.0, absf(zb - za))), top)
+		_curb_face(curb, Vector2(-sh, za), Vector2(sh, za), -sz, top)
+		_add_collision_box(Vector2(0.0, (za + zb) * 0.5),
+			Vector2(sh * 2.0, absf(zb - za)), top, 0.0)
+
+
+# ------------------------------------------------------------- Casas ------
+
+func _build_houses() -> void:
+	var lots := ScenarioPlan.lot_layout()
+	for lot in lots:
+		var frame := ScenarioPlan.house_frame(lot)
+		var idx := int(lot["index"])
+		_rng.seed = 20261202 + idx * 7919
+		if String(lot["kind"]) == "building":
+			_build_small_building(frame, idx)
+			stats["buildings"] += 1
+		else:
+			_build_house(frame, idx)
+			stats["houses"] += 1
+
+
+## Casa independente estilo subúrbio norte-americano (fachada aberta, gramado).
+func _build_house(frame: Dictionary, idx: int) -> void:
+	var tint_i := idx % _facade_keys.size()
+	var body := _m(_facade_keys[tint_i])
+	var roof_key := "roof_tile" if _rng.randf() < 0.62 else "roof_dark"
+	var roof_mat := kit.roof_tile if roof_key == "roof_tile" else kit.roof_dark
+	var roof := _m(roof_key, roof_mat)
+	var trim := _m("trim", kit.concrete)
+	var door := _m("door", kit.door)
+	var garage := _m("garage", kit.garage)
+	var glass := _m("glass", kit.glass)
+
+	var w := float(frame["width"])
+	var d := float(frame["depth"])
+	var stories := 1 if _rng.randf() < 0.62 else 2
+	var floor_h := _rng.randf_range(2.8, 3.2)
+	var h := floor_h * float(stories)
+	var base := 0.12
+	var yaw := float(frame["yaw"])
+	var center := frame["center"] as Vector3
+
+	body.push_transform(Transform3D(Basis(Vector3.UP, yaw), center))
+
+	# Fundação (evita "casa flutuando" sobre o gramado).
+	trim.box_on_ground(Vector2.ZERO, Vector3(w + 0.3, 0.12, d + 0.3), 0.0)
+	# Corpo principal (o shader de fachada desenha janelas por matemática).
+	body.box(Vector3(0, base + h * 0.5, 0), Vector3(w, h, d))
+
+	# Telhado: duas águas ou quatro águas.
+	var roof_h := _rng.randf_range(1.3, 2.1)
+	var roof_center := Vector3(0, base + h, 0)
+	if _rng.randf() < 0.55:
+		roof.gable_roof(roof_center, Vector3(w, roof_h, d), 0.4)
+	else:
+		roof.hip_roof(roof_center, Vector3(w, roof_h, d), 0.4)
+
+	# Porta de entrada (frente = -Z local), deslocada para um lado.
+	var door_x := (-w * 0.5 + 1.2) if _rng.randf() < 0.5 else (w * 0.5 - 1.2)
+	door.box(Vector3(door_x, base + 1.05, -d * 0.5 - 0.03), Vector3(0.95, 2.1, 0.1))
+	# Soleira / degrau da porta.
+	trim.box(Vector3(door_x, 0.09, -d * 0.5 - 0.35), Vector3(1.4, 0.18, 0.7))
+
+	# Garagem (algumas casas) com porta de garagem.
+	if _rng.randf() < 0.55:
+		var gx := (w * 0.5 - 1.8) if door_x < 0.0 else (-w * 0.5 + 1.8)
+		garage.box(Vector3(gx, base + 1.15, -d * 0.5 - 0.04), Vector3(2.7, 2.3, 0.1))
+		# Caminho de entrada da garagem até a calçada (gramado recortado).
+		_m("path", kit.concrete).push_transform(
+			Transform3D(Basis(Vector3.UP, yaw), center))
+		_m("path").box(Vector3(gx, 0.03, -d * 0.5 - ScenarioPlan.FRONT_YARD * 0.5),
+			Vector3(2.6, 0.05, ScenarioPlan.FRONT_YARD))
+		_m("path").pop_transform()
+
+	# Janela de sacada (casas de 2 andares) — detalhe de fachada.
+	if stories == 2 and _rng.randf() < 0.5:
+		trim.box(Vector3(0, base + floor_h + 1.4, -d * 0.5 - 0.15),
+			Vector3(1.6, 0.12, 0.5))
+
+	body.pop_transform()
+	# Colisão do corpo da casa (caixa girada). O jogador não atravessa paredes.
+	_add_collision_rot(Vector2(center.x, center.z), Vector2(w, d), yaw,
+		base + h, 0.0)
+
+
+## Pequeno edifício residencial (20% da composição) — 3 pavimentos, mais alto.
+func _build_small_building(frame: Dictionary, idx: int) -> void:
+	var tint_i := idx % _facade_keys.size()
+	var body := _m(_facade_keys[tint_i])
+	var trim := _m("trim", kit.concrete)
+	var glass := _m("glass", kit.glass)
+	var roof := _m("roof_dark", kit.roof_dark)
+
+	var w := float(frame["width"]) * 0.92
+	var d := float(frame["depth"]) * 0.92
+	var stories := 3
+	var h := 3.1 * float(stories)
+	var base := 0.12
+	var yaw := float(frame["yaw"])
+	var center := frame["center"] as Vector3
+
+	body.push_transform(Transform3D(Basis(Vector3.UP, yaw), center))
+	trim.box_on_ground(Vector2.ZERO, Vector3(w + 0.4, 0.14, d + 0.4), 0.0)
+	body.box(Vector3(0, base + h * 0.5, 0), Vector3(w, h, d))
+	# Platibanda (borda no topo) em vez de telhado inclinado.
+	roof.box(Vector3(0, base + h + 0.18, 0), Vector3(w + 0.3, 0.36, d + 0.3))
+	# Entrada com dossel.
+	trim.box(Vector3(0, base + 2.5, -d * 0.5 - 0.9), Vector3(2.4, 0.16, 1.8))
+	glass.box(Vector3(0, base + 1.2, -d * 0.5 - 0.04), Vector3(1.6, 2.2, 0.08))
+	body.pop_transform()
+	_add_collision_rot(Vector2(center.x, center.z), Vector2(w, d), yaw,
+		base + h + 0.36, 0.0)
+
+
+# --------------------------------------------------------- Vegetação ------
+
+func _build_vegetation() -> void:
+	var trunk := _m("trunk", kit.trunk)
+	var crown := _m("foliage", kit.foliage)
+	# Árvores do canteiro central.
+	for p in ScenarioPlan.median_tree_positions():
+		_add_tree(trunk, crown, p, ScenarioPlan.CURB_H, 1.0)
+	# Árvores das praças de encerramento.
+	for p in ScenarioPlan.plaza_tree_positions():
+		_add_tree(trunk, crown, p, ScenarioPlan.CURB_H, 1.05)
+	# Árvores ornamentais nos gramados frontais e nas praças dos quadrantes.
+	for lot in ScenarioPlan.lot_layout():
+		if String(lot["kind"]) != "house":
+			continue
+		var frame := ScenarioPlan.house_frame(lot)
+		var center := frame["center"] as Vector3
+		var front := Vector2(lot["front"].x, lot["front"].y)
+		# Uma árvore ornamental no canteiro frontal, deslocada do caminho.
+		var side := Vector2(-front.y, front.x)
+		var off := side * (_rng.randf_range(2.2, 3.4) * (1.0 if _rng.randf() < 0.5 else -1.0))
+		var p := Vector2(center.x, center.z) + front * (ScenarioPlan.FRONT_YARD * 0.55) + off
+		_add_tree(trunk, crown, p, 0.0, _rng.randf_range(0.72, 0.95))
+	# Vegetação de porte nas praças dos quadrantes.
+	for pr in ScenarioPlan.park_rects():
+		for i in 6:
+			var p := Vector2(
+				_rng.randf_range(pr.position.x + 2.0, pr.end.x - 2.0),
+				_rng.randf_range(pr.position.y + 2.0, pr.end.y - 2.0))
+			_add_tree(trunk, crown, p, 0.0, _rng.randf_range(0.85, 1.2))
+
+
+func _add_tree(trunk: ScenarioMesh, crown: ScenarioMesh, p: Vector2, ground_y: float,
+		scale_f: float) -> void:
+	var th := _rng.randf_range(2.3, 3.0) * scale_f
+	var cr := _rng.randf_range(1.6, 2.1) * scale_f
+	var base := ground_y
+	trunk.cylinder(Vector3(p.x, base + th * 0.5, p.y), 0.16 * scale_f, th, 6, 0.11 * scale_f)
+	# Copa: 3 esferas achatadas sobrepostas.
+	crown.blob(Vector3(p.x, base + th + cr * 0.55, p.y), cr,
+		Vector3(1.0, 0.9, 1.0), 7, 4)
+	crown.blob(Vector3(p.x - cr * 0.4, base + th + cr * 0.3, p.y + cr * 0.25), cr * 0.66,
+		Vector3(1.0, 0.9, 1.0), 6, 3)
+	crown.blob(Vector3(p.x + cr * 0.35, base + th + cr * 0.35, p.y - cr * 0.3), cr * 0.6,
+		Vector3(1.0, 0.9, 1.0), 6, 3)
+	stats["trees"] += 1
+
+
+# --------------------------------------------------------- Iluminação -----
+
+func _build_lamps() -> void:
+	var pole := _m("pole", kit.pole)
+	var head := _m("lamp", kit.lamp_led)
+	for p in ScenarioPlan.lamp_positions():
+		var gy := _lamp_ground_y(p)
+		var h := 7.2
+		pole.cylinder(Vector3(p.x, gy + h * 0.5, p.y), 0.13, h, 6, 0.10)
+		# Braço da luminária apontando para a via (para o eixo mais próximo).
+		var to_road := Vector2(-p.x, -p.y)
+		if absf(p.y) > 13.0 and absf(p.x) < 13.0:
+			to_road = Vector2(0.0, -signf(p.y))
+		elif absf(p.x) > 6.0 and absf(p.y) > 20.0:
+			to_road = Vector2(-signf(p.x), 0.0)
+		to_road = to_road.normalized() if to_road.length_squared() > 0.001 else Vector2(0, 1)
+		var arm_len := 1.6
+		var arm_end := Vector3(p.x + to_road.x * arm_len, gy + h, p.y + to_road.y * arm_len)
+		pole.box(Vector3(p.x + to_road.x * arm_len * 0.5, gy + h,
+			p.y + to_road.y * arm_len * 0.5),
+			Vector3(absf(to_road.x) * arm_len + 0.1, 0.1, absf(to_road.y) * arm_len + 0.1))
+		head.box(arm_end + Vector3(0, -0.12, 0), Vector3(0.55, 0.16, 0.34))
+		# Colisão do poste.
+		_add_collision_box(Vector2(p.x, p.y), Vector2(0.3, 0.3), gy + h, gy)
+		stats["lamps"] += 1
+
+
+func _lamp_ground_y(p: Vector2) -> float:
+	# Postes na calçada (avenida: |z|≈14.85; rua: |x|≈7.7) estão sobre a laje.
+	var ax := absf(p.x)
+	var az := absf(p.y)
+	if az >= ScenarioPlan.AVE_CARRIAGE_OUTER and az <= ScenarioPlan.AVE_HALF:
+		return ScenarioPlan.CURB_H
+	if ax >= 6.0 and ax <= 8.0 and az >= ScenarioPlan.AVE_HALF:
+		return ScenarioPlan.CURB_H
+	return 0.0
+
+
+# ----------------------------------------------------------- Semáforos ----
+
+func _build_signals() -> void:
+	var body := _m("signal_body", kit.signal_body)
+	var pole := _m("pole", kit.pole)
+	var red := _m("sig_red", kit.signal_red)
+	var amber := _m("sig_amber", kit.signal_amber)
+	var green := _m("sig_green", kit.signal_green)
+
+	for spec in ScenarioPlan.signal_specs():
+		var p: Vector2 = spec["pos"]
+		var arm: Vector2 = spec["arm"]
+		var face: Vector2 = spec["face"]
+		var arm_len: float = spec["arm_len"]
+		var gy := ScenarioPlan.CURB_H
+		var pole_h := 5.4
+		# Mastro.
+		pole.cylinder(Vector3(p.x, gy + pole_h * 0.5, p.y), 0.15, pole_h, 6, 0.12)
+		# Braço horizontal sobre a pista.
+		var arm_mid := Vector3(p.x + arm.x * arm_len * 0.5, gy + pole_h - 0.1,
+			p.y + arm.y * arm_len * 0.5)
+		pole.box(arm_mid, Vector3(absf(arm.x) * arm_len + 0.14, 0.14,
+			absf(arm.y) * arm_len + 0.14))
+		# Caixa do semáforo pendurada na ponta do braço.
+		var head_pos := Vector3(p.x + arm.x * (arm_len - 0.5), gy + pole_h - 0.9,
+			p.y + arm.y * (arm_len - 0.5))
+		body.box(head_pos, Vector3(0.42, 1.25, 0.42))
+		# Três lentes na face voltada ao condutor.
+		var f3 := Vector3(face.x, 0, face.y).normalized()
+		var lens_center := head_pos + f3 * 0.22
+		red.disc(lens_center + Vector3(0, 0.38, 0), 0.13, face, 12)
+		amber.disc(lens_center + Vector3(0, 0.0, 0), 0.13, face, 12)
+		green.disc(lens_center + Vector3(0, -0.38, 0), 0.13, face, 12)
+		_add_collision_box(p, Vector2(0.32, 0.32), gy + pole_h, gy)
+		stats["signals"] += 1
+
+
+# -------------------------------------------------------------- Placas ----
+
+func _build_signs() -> void:
+	var pole := _m("sign_pole", kit.sign_pole)
+	for spec in ScenarioPlan.sign_specs():
+		var p: Vector2 = spec["pos"]
+		var face: Vector2 = spec["face"]
+		var kind := String(spec["kind"])
+		var gy := _sign_ground_y(p)
+		var pole_h := 2.4
+		pole.cylinder(Vector3(p.x, gy + pole_h * 0.5, p.y), 0.045, pole_h, 5)
+		var plate_y := gy + pole_h - 0.05
+		match kind:
+			"pare":
+				# R-1: octógono vermelho (aproximado por disco) + tarja branca.
+				var red := _m("sign_red", kit.sign_red)
+				var white := _m("sign_white", kit.sign_white)
+				red.disc(Vector3(p.x, plate_y, p.y), 0.42, face, 8)
+				white.plate(Vector3(p.x, plate_y, p.y) + Vector3(face.x, 0, face.y) * 0.03,
+					Vector2(0.62, 0.13), face, 0.02)
+			"orientation":
+				var blue := _m("sign_blue", kit.sign_blue)
+				var white2 := _m("sign_white", kit.sign_white)
+				blue.plate(Vector3(p.x, plate_y, p.y), Vector2(1.7, 0.42), face, 0.05)
+				white2.plate(Vector3(p.x, plate_y, p.y) + Vector3(face.x, 0, face.y) * 0.04,
+					Vector2(1.35, 0.1), face, 0.02)
+			"pedestrian":
+				var yellow := _m("sign_yellow", kit.sign_yellow)
+				yellow.triangle_sign(Vector3(p.x, plate_y, p.y), 0.45, face)
+			"speed30":
+				var red2 := _m("sign_red", kit.sign_red)
+				var white3 := _m("sign_white", kit.sign_white)
+				red2.disc(Vector3(p.x, plate_y, p.y), 0.4, face, 16)
+				white3.disc(Vector3(p.x, plate_y, p.y) + Vector3(face.x, 0, face.y) * 0.02,
+					0.31, face, 16)
+		_add_collision_box(p, Vector2(0.16, 0.16), gy + pole_h, gy)
+		stats["signs"] += 1
+
+
+## Altura do solo onde a placa é plantada: calçada (CURB_H) quando o ponto cai
+## sobre uma laje elevada; gramado (0) caso contrário.
+func _sign_ground_y(p: Vector2) -> float:
+	var ax := absf(p.x)
+	var az := absf(p.y)
+	# Calçada da rua: |x| em [6,8] e fora da faixa da avenida.
+	if ax >= 6.0 and ax <= 8.0 and az >= ScenarioPlan.AVE_HALF:
+		return ScenarioPlan.CURB_H
+	# Calçada externa da avenida: |z| em [13.6,16.1].
+	if az >= ScenarioPlan.AVE_CARRIAGE_OUTER and az <= ScenarioPlan.AVE_HALF:
+		return ScenarioPlan.CURB_H
+	return 0.0
+
+
+# ---------------------------------------------------------- Paredão -------
+
+## Paredão de contenção ao redor de todo o perímetro (fora da área jogável).
+func _build_boundary() -> void:
+	var wall := _m("wall", kit.wall)
+	var half := ScenarioPlan.HALF
+	var h := ScenarioPlan.WALL_H
+	var t := ScenarioPlan.WALL_T
+	var outer := half + t * 0.5
+	# Quatro lados, centrados FORA do limite de 100 m (face interna em ±50).
+	var sides := [
+		[Vector2(0.0, -outer), Vector2(ScenarioPlan.SIZE + t * 2.0, t)],
+		[Vector2(0.0, outer), Vector2(ScenarioPlan.SIZE + t * 2.0, t)],
+		[Vector2(-outer, 0.0), Vector2(t, ScenarioPlan.SIZE)],
+		[Vector2(outer, 0.0), Vector2(t, ScenarioPlan.SIZE)],
+	]
+	for s in sides:
+		var c: Vector2 = s[0]
+		var size: Vector2 = s[1]
+		wall.box(Vector3(c.x, h * 0.5, c.y), Vector3(size.x, h, size.y))
+		_add_collision_box(c, size, h, 0.0)
+		# Faixa de topo mais escura (acabamento).
+		_m("wall_cap", kit.concrete_dark).box(
+			Vector3(c.x, h + 0.06, c.y), Vector3(size.x + 0.1, 0.12, size.y + 0.1))
+
+
+# ------------------------------------------------------- Helpers vários ----
+
+## Laje elevada (topo em `top`, faces laterais até y=0).
+func _slab(m: ScenarioMesh, rect: Rect2, top: float) -> void:
+	var x0 := rect.position.x
+	var z0 := rect.position.y
+	var x1 := rect.end.x
+	var z1 := rect.end.y
+	m.quad_up(x0, z0, x1, z1, top)
+	# Faces laterais (fecham a espessura até o solo).
+	m.quad(Vector3(x0, 0.0, z1), Vector3(x1, 0.0, z1), Vector3(x1, top, z1), Vector3(x0, top, z1))
+	m.quad(Vector3(x1, 0.0, z0), Vector3(x0, 0.0, z0), Vector3(x0, top, z0), Vector3(x1, top, z0))
+	m.quad(Vector3(x0, 0.0, z0), Vector3(x0, 0.0, z1), Vector3(x0, top, z1), Vector3(x0, top, z0))
+	m.quad(Vector3(x1, 0.0, z1), Vector3(x1, 0.0, z0), Vector3(x1, top, z0), Vector3(x1, top, z1))
+
+
+## Face vertical de meio-fio entre o asfalto (y=0) e o topo da calçada, ao
+## longo de Z. `side` aponta para fora da pista (direção da normal).
+func _curb_face(m: ScenarioMesh, a: Vector2, b: Vector2, side: float, top: float) -> void:
+	# a, b em XZ; a face fica no plano x constante.
+	var nx := side * 0.0
+	var x := a.x
+	var z0 := minf(a.y, b.y)
+	var z1 := maxf(a.y, b.y)
+	m.quad(Vector3(x, 0.0, z0), Vector3(x, 0.0, z1), Vector3(x, top, z1), Vector3(x, top, z0))
+
+
+## Face vertical de meio-fio ao longo de X (z constante).
+func _curb_face_axis(m: ScenarioMesh, a: Vector2, b: Vector2, side: float, top: float) -> void:
+	var z := a.y
+	var x0 := minf(a.x, b.x)
+	var x1 := maxf(a.x, b.x)
+	m.quad(Vector3(x0, 0.0, z), Vector3(x1, 0.0, z), Vector3(x1, top, z), Vector3(x0, top, z))
+
+
+## Colisão: caixa estática com topo em `top` e base em `bottom`.
+func _add_collision_box(center_xz: Vector2, size_xz: Vector2, top: float,
+		bottom: float) -> void:
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(maxf(0.05, size_xz.x), maxf(0.05, top - bottom), maxf(0.05, size_xz.y))
+	shape.shape = box
+	shape.position = Vector3(center_xz.x, (top + bottom) * 0.5, center_xz.y)
+	collision.add_child(shape)
+	stats["collision_boxes"] += 1
+
+
+## Colisão girada (casas orientadas para a via).
+func _add_collision_rot(center_xz: Vector2, size_xz: Vector2, yaw: float,
+		top: float, bottom: float) -> void:
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(maxf(0.05, size_xz.x), maxf(0.05, top - bottom), maxf(0.05, size_xz.y))
+	shape.shape = box
+	shape.transform = Transform3D(Basis(Vector3.UP, yaw),
+		Vector3(center_xz.x, (top + bottom) * 0.5, center_xz.y))
+	collision.add_child(shape)
+	stats["collision_boxes"] += 1
+
+
+## Converte cada acumulador em uma MeshInstance3D pendurada na raiz.
+func _commit_meshes() -> void:
+	for key in _meshes.keys():
+		var sm: ScenarioMesh = _meshes[key]
+		if sm.is_empty():
+			continue
+		var mesh := sm.commit()
+		var mi := MeshInstance3D.new()
+		mi.name = "M_" + String(key)
+		mi.mesh = mesh
+		mi.material_override = _mats.get(key, null)
+		root.add_child(mi)
+		stats["draw_nodes"] += 1
+		stats["triangles"] += mesh.get_faces().size() / 3

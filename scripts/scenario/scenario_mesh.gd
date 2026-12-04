@@ -1,0 +1,290 @@
+extends RefCounted
+class_name ScenarioMesh
+## Acumulador de geometria do cenário experimental.
+##
+## Junta triângulos de vários primitivos em UMA `ArrayMesh` por material, o que
+## mantém o número de draw calls baixo (objetivo de desempenho do projeto).
+##
+## Diferenças em relação ao `MeshBuilder` antigo:
+##  - trabalho em ESPAÇO DE MUNDO, com PILHA DE TRANSFORMAÇÃO (as casas são
+##    autoradas em espaço local e giradas para a frente do lote);
+##  - normais planas por triângulo (aspecto low-poly coerente com o jogo);
+##  - UVs derivados da posição (os materiais usam mapeamento triplanar de mundo,
+##    então o UV só evita avisos do compilador de shader).
+##
+## Não cria nós: quem constrói decide em qual Node3D pendurar o resultado.
+
+var _pos := PackedVector3Array()
+var _uv := PackedVector2Array()
+
+var _stack: Array[Transform3D] = [Transform3D.IDENTITY]
+var _xform: Transform3D = Transform3D.IDENTITY
+
+
+# --------------------------------------------------------- Transformações --
+
+func push_transform(xform: Transform3D) -> void:
+	_stack.append(_xform)
+	_xform = _xform * xform
+
+
+func pop_transform() -> void:
+	if _stack.size() > 1:
+		_xform = _stack.pop_back()
+
+
+func set_transform(xform: Transform3D) -> void:
+	_xform = xform
+
+
+# ------------------------------------------------------------- Primitivas --
+
+## Triângulo em espaço LOCAL (transformado pela pilha).
+func tri(a: Vector3, b: Vector3, c: Vector3) -> void:
+	_add_tri(_xform * a, _xform * b, _xform * c)
+
+
+## Quadrilátero (a,b,c,d em ordem, anti-horário visto de fora) em espaço LOCAL.
+func quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+	tri(a, b, c)
+	tri(a, c, d)
+
+
+## Quadrilátero horizontal voltado para cima, dado o retângulo XZ e a altura y.
+func quad_up(x0: float, z0: float, x1: float, z1: float, y: float) -> void:
+	var p00 := Vector3(x0, y, z0)
+	var p10 := Vector3(x1, y, z0)
+	var p11 := Vector3(x1, y, z1)
+	var p01 := Vector3(x0, y, z1)
+	quad(p00, p10, p11, p01)
+
+
+## Quadrilátero horizontal voltado para BAIXO (teto visto de baixo).
+func quad_down(x0: float, z0: float, x1: float, z1: float, y: float) -> void:
+	var p00 := Vector3(x0, y, z0)
+	var p10 := Vector3(x1, y, z0)
+	var p11 := Vector3(x1, y, z1)
+	var p01 := Vector3(x0, y, z1)
+	quad(p01, p11, p10, p00)
+
+
+## Caixa alinhada aos eixos (6 faces), centrada em `center` com `size` total.
+func box(center: Vector3, size: Vector3) -> void:
+	var h := size * 0.5
+	var x0 := center.x - h.x
+	var x1 := center.x + h.x
+	var y0 := center.y - h.y
+	var y1 := center.y + h.y
+	var z0 := center.z - h.z
+	var z1 := center.z + h.z
+	# +Y (topo) e -Y (fundo)
+	quad(Vector3(x0, y1, z0), Vector3(x1, y1, z0), Vector3(x1, y1, z1), Vector3(x0, y1, z1))
+	quad(Vector3(x0, y0, z1), Vector3(x1, y0, z1), Vector3(x1, y0, z0), Vector3(x0, y0, z0))
+	# -Z e +Z
+	quad(Vector3(x0, y0, z0), Vector3(x1, y0, z0), Vector3(x1, y1, z0), Vector3(x0, y1, z0))
+	quad(Vector3(x1, y0, z1), Vector3(x0, y0, z1), Vector3(x0, y1, z1), Vector3(x1, y1, z1))
+	# -X e +X
+	quad(Vector3(x0, y0, z1), Vector3(x0, y0, z0), Vector3(x0, y1, z0), Vector3(x0, y1, z1))
+	quad(Vector3(x1, y0, z0), Vector3(x1, y0, z1), Vector3(x1, y1, z1), Vector3(x1, y1, z0))
+
+
+## Caixa com base assentada em `base_y` (mais prática para muros e paredes).
+func box_on_ground(center_xz: Vector2, size: Vector3, base_y: float) -> void:
+	box(Vector3(center_xz.x, base_y + size.y * 0.5, center_xz.y), size)
+
+
+## Telhado de duas águas. `size` = (largura X, altura beiral→cume, comprimento Z).
+## Base em `center.y` (ou seja, o beiral fica em center.y).
+func gable_roof(center: Vector3, size: Vector3, overhang: float = 0.35) -> void:
+	var hx := size.x * 0.5 + overhang
+	var hz := size.z * 0.5 + overhang
+	var base := center.y
+	var top := center.y + size.y
+	var ridge_z := center.z
+	var x0 := center.x - hx
+	var x1 := center.x + hx
+	var z0 := center.z - hz
+	var z1 := center.z + hz
+	# Água voltada para -X e para +X.
+	quad(Vector3(x0, base, z0), Vector3(x0, base, z1), Vector3(center.x, top, z1), Vector3(center.x, top, z0))
+	quad(Vector3(center.x, top, z0), Vector3(center.x, top, z1), Vector3(x1, base, z1), Vector3(x1, base, z0))
+	# Empenas triangulares (-Z e +Z).
+	tri(Vector3(x0, base, z0), Vector3(center.x, top, ridge_z), Vector3(x1, base, z0))
+	tri(Vector3(x1, base, z1), Vector3(center.x, top, ridge_z), Vector3(x0, base, z1))
+
+
+## Telhado de quatro águas (pirâmide truncada a um cume curto) — variação.
+func hip_roof(center: Vector3, size: Vector3, overhang: float = 0.35) -> void:
+	var hx := size.x * 0.5 + overhang
+	var hz := size.z * 0.5 + overhang
+	var base := center.y
+	var top := center.y + size.y
+	var r := minf(hx, hz) * 0.18
+	var x0 := center.x - hx
+	var x1 := center.x + hx
+	var z0 := center.z - hz
+	var z1 := center.z + hz
+	var rc := Vector3(center.x, top, center.z)
+	# Quatro águas (trapézios), aproximadas por dois triângulos cada.
+	quad(Vector3(x0, base, z0), Vector3(x0, base, z1), rc + Vector3(0, 0, r), rc + Vector3(0, 0, -r))
+	quad(Vector3(x1, base, z1), Vector3(x1, base, z0), rc + Vector3(0, 0, -r), rc + Vector3(0, 0, r))
+	quad(Vector3(x0, base, z1), Vector3(x1, base, z1), rc + Vector3(r, 0, 0), rc + Vector3(-r, 0, 0))
+	quad(Vector3(x1, base, z0), Vector3(x0, base, z0), rc + Vector3(-r, 0, 0), rc + Vector3(r, 0, 0))
+
+
+## Cilindro vertical (postes, troncos). `segments` baixo para estilo low-poly.
+func cylinder(center: Vector3, radius: float, height: float, segments: int = 8,
+		radius_top: float = -1.0) -> void:
+	var rt := radius if radius_top < 0.0 else radius_top
+	var y0 := center.y - height * 0.5
+	var y1 := center.y + height * 0.5
+	for s in segments:
+		var a0 := TAU * float(s) / float(segments)
+		var a1 := TAU * float(s + 1) / float(segments)
+		var b0 := Vector3(center.x + cos(a0) * radius, y0, center.z + sin(a0) * radius)
+		var b1 := Vector3(center.x + cos(a1) * radius, y0, center.z + sin(a1) * radius)
+		var t0 := Vector3(center.x + cos(a0) * rt, y1, center.z + sin(a0) * rt)
+		var t1 := Vector3(center.x + cos(a1) * rt, y1, center.z + sin(a1) * rt)
+		quad(b0, b1, t1, t0)
+		# Tampa superior.
+		tri(Vector3(center.x, y1, center.z), t0, t1)
+
+
+## Esfera achatada (copas de árvore), baixa contagem de polígonos.
+func blob(center: Vector3, radius: float, scale: Vector3, segments: int = 8,
+		rings: int = 5) -> void:
+	# Gera a grade de vértices em espaço local e emite os triângulos em ordem.
+	var grid: Array[PackedVector3Array] = []
+	for r in range(rings + 1):
+		var v := float(r) / float(rings)
+		var phi := v * PI
+		var ry := cos(phi)
+		var rr := sin(phi)
+		var ring := PackedVector3Array()
+		for s in segments:
+			var a := TAU * float(s) / float(segments)
+			var p := Vector3(cos(a) * rr, ry, sin(a) * rr) * radius
+			ring.append(center + Vector3(p.x * scale.x, p.y * scale.y, p.z * scale.z))
+		grid.append(ring)
+	for r in rings:
+		var top := grid[r]
+		var bot := grid[r + 1]
+		for s in segments:
+			var s2 := (s + 1) % segments
+			tri(top[s], bot[s], bot[s2])
+			tri(top[s], bot[s2], top[s2])
+
+
+# ---------------------------------------------------------------- Commit --
+
+func is_empty() -> bool:
+	return _pos.is_empty()
+
+
+## Finaliza a malha (normais planas por triângulo).
+##
+## IMPORTANTE: o Godot considera FRONT FACE o triângulo com enrolamento
+## horário visto pela câmera, então a normal "para fora" é o NEGATIVO do
+## produto vetorial da regra da mão direita. Usar o produto "direto" deixava
+## todas as superfícies viradas para baixo (escuras ao sol). Negamos aqui.
+func commit() -> ArrayMesh:
+	var am := ArrayMesh.new()
+	if _pos.is_empty():
+		return am
+	var normals := PackedVector3Array()
+	normals.resize(_pos.size())
+	for i in range(0, _pos.size(), 3):
+		var a := _pos[i]
+		var b := _pos[i + 1]
+		var c := _pos[i + 2]
+		var n := (c - a).cross(b - a)
+		n = n.normalized() if n.length_squared() > 0.0000001 else Vector3.UP
+		normals[i] = n
+		normals[i + 1] = n
+		normals[i + 2] = n
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = _pos
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TEX_UV] = _uv
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return am
+
+
+## Faces para colisão trimesh (as mesmas posições, em triângulos simples).
+func collision_faces() -> PackedVector3Array:
+	return _pos
+
+
+# --------------------------------------------------------- Placas/sinais ---
+
+## Placa retangular vertical, centrada em `center`, com a FACE normal em
+## `facing` (direção para onde a chapa olha). `size` = (largura, altura).
+## Espessura `thick`; a placa é dupla-face (frente e verso).
+func plate(center: Vector3, size: Vector2, facing: Vector2, thick: float = 0.05) -> void:
+	var f := Vector2(facing.x, facing.y)
+	f = f.normalized() if f.length_squared() > 0.0001 else Vector2(0.0, 1.0)
+	var right := Vector2(-f.y, f.x)
+	var hw := size.x * 0.5
+	var hh := size.y * 0.5
+	var ht := thick * 0.5
+	var n3 := Vector3(f.x, 0.0, f.y)
+	var r3 := Vector3(right.x, 0.0, right.y)
+	var c := center
+	# Vértices da face frontal (deslocados +n3*ht) e traseira (-n3*ht).
+	var fl := c - r3 * hw - Vector3(0, hh, 0) + n3 * ht
+	var fr := c + r3 * hw - Vector3(0, hh, 0) + n3 * ht
+	var frt := c + r3 * hw + Vector3(0, hh, 0) + n3 * ht
+	var flt := c - r3 * hw + Vector3(0, hh, 0) + n3 * ht
+	quad(fl, fr, frt, flt)
+	var bl := c - r3 * hw - Vector3(0, hh, 0) - n3 * ht
+	var br := c + r3 * hw - Vector3(0, hh, 0) - n3 * ht
+	var brt := c + r3 * hw + Vector3(0, hh, 0) - n3 * ht
+	var blt := c - r3 * hw + Vector3(0, hh, 0) - n3 * ht
+	quad(br, bl, blt, brt)
+	# Bordas (fecha a espessura).
+	quad(bl, fl, flt, blt)
+	quad(fr, br, brt, frt)
+	quad(flt, frt, brt, blt)
+	quad(br, bl, fl, fr)
+
+
+## Círculo (disco) vertical virado para `facing`, usado nas placas circulares.
+func disc(center: Vector3, radius: float, facing: Vector2, segments: int = 16) -> void:
+	var f := Vector2(facing.x, facing.y)
+	f = f.normalized() if f.length_squared() > 0.0001 else Vector2(0.0, 1.0)
+	var right := Vector2(-f.y, f.x)
+	var up := Vector3(0, 1, 0)
+	var r3 := Vector3(right.x, 0.0, right.y)
+	for s in segments:
+		var a0 := TAU * float(s) / float(segments)
+		var a1 := TAU * float(s + 1) / float(segments)
+		var p0 := center + r3 * (cos(a0) * radius) + up * (sin(a0) * radius)
+		var p1 := center + r3 * (cos(a1) * radius) + up * (sin(a1) * radius)
+		tri(center, p0, p1)
+
+
+## Triângulo equilátero vertical (placa de advertência), apontando para cima.
+## `center` é o centro geométrico; `facing` = direção da face.
+func triangle_sign(center: Vector3, radius: float, facing: Vector2) -> void:
+	var f := Vector2(facing.x, facing.y)
+	f = f.normalized() if f.length_squared() > 0.0001 else Vector2(0.0, 1.0)
+	var right := Vector2(-f.y, f.x)
+	var r3 := Vector3(right.x, 0.0, right.y)
+	var up := Vector3(0, 1, 0)
+	# Vértices: topo, base-direita, base-esquerda.
+	var top := center + up * radius
+	var br := center + r3 * (radius * 0.866) - up * (radius * 0.5)
+	var bl := center - r3 * (radius * 0.866) - up * (radius * 0.5)
+	tri(top, br, bl)
+
+
+# -------------------------------------------------------------- Internos --
+
+func _add_tri(a: Vector3, b: Vector3, c: Vector3) -> void:
+	_pos.append(a)
+	_pos.append(b)
+	_pos.append(c)
+	_uv.append(Vector2(a.x, a.z) * 0.25)
+	_uv.append(Vector2(b.x, b.z) * 0.25)
+	_uv.append(Vector2(c.x, c.z) * 0.25)

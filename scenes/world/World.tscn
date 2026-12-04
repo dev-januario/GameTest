@@ -1,6 +1,6 @@
 [gd_scene load_steps=7 format=3]
 
-[ext_resource type="Script" path="res://scripts/city/city_world.gd" id="1_city"]
+[ext_resource type="Script" path="res://scripts/scenario/scenario_world.gd" id="1_city"]
 [ext_resource type="Resource" path="res://resources/city/city_config.tres" id="2_config"]
 [ext_resource type="Resource" path="res://resources/time_config.tres" id="3_time"]
 

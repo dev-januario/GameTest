@@ -223,17 +223,26 @@ func _apply() -> void:
 		phase_changed.emit(_phase)
 
 
-## Ajusta a emissão das janelas no material de fachada compartilhado.
+## Ajusta a emissão das janelas em TODOS os materiais de fachada.
+##
+## O cenário experimental usa um material de fachada por tom de tinta (as casas
+## são geometria mesclada), então percorremos a árvore uma vez e atualizamos
+## todos. No mundo antigo havia um único material compartilhado; o resultado é
+## o mesmo e continua compatível.
 func _set_facade_lit(value: float) -> void:
-	if _facade_material == null:
-		_facade_material = _find_facade_material()
-	if _facade_material != null:
-		_facade_material.set_shader_parameter("lit_ratio", value)
+	if _facade_materials.is_empty():
+		_collect_facade_materials()
+	for sm in _facade_materials:
+		sm.set_shader_parameter("lit_ratio", value)
 
 
-func _find_facade_material() -> ShaderMaterial:
+var _facade_materials: Array[ShaderMaterial] = []
+
+
+func _collect_facade_materials() -> void:
+	_facade_materials.clear()
 	if get_tree() == null:
-		return null
+		return
 	var stack: Array[Node] = [get_tree().root]
 	while not stack.is_empty():
 		var node: Node = stack.pop_back()
@@ -242,7 +251,13 @@ func _find_facade_material() -> ShaderMaterial:
 			if mi.material_override is ShaderMaterial:
 				var sm := mi.material_override as ShaderMaterial
 				if sm.shader != null and String(sm.shader.resource_path).ends_with("facade.gdshader"):
-					return sm
+					_facade_materials.append(sm)
 		for child in node.get_children():
 			stack.append(child)
-	return null
+	if not _facade_materials.is_empty():
+		_facade_material = _facade_materials[0]
+
+
+func _find_facade_material() -> ShaderMaterial:
+	_collect_facade_materials()
+	return _facade_materials[0] if not _facade_materials.is_empty() else null

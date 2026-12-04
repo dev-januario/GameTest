@@ -1,0 +1,260 @@
+extends RefCounted
+class_name ScenarioPlan
+## Planta do cenário experimental da v0.7.0 — FONTE ÚNICA das medidas.
+##
+## Este arquivo não desenha nada: só descreve a geometria em números, para que
+## o construtor (`ScenarioBuilder`), os testes (`validate_scenario`) e qualquer
+## consulta futura concordem exatamente sobre onde fica cada coisa.
+##
+## ESCALA: 1 unidade Godot = 1 metro. O cenário ocupa exatamente 100 × 100 m
+## (x e z de -50 a +50). A avenida principal corre no eixo X (leste-oeste) e a
+## rua residencial no eixo Z (norte-sul), cruzando-se em (0,0).
+##
+## SEÇÃO TRANSVERSAL DA RUA (4 faixas × 3 m = 12 m de pista + 2 calçadas × 2 m):
+##   calçada | estacion. | circulação | circulação | estacion. | calçada
+##   x: [-8,-6] | [-6,-3] | [-3,0] | [0,3] | [3,6] | [6,8]
+##
+## SEÇÃO TRANSVERSAL DA AVENIDA (6 faixas × 3 m = 18 m + canteiro + ciclovias):
+##   calçada | estacion. | circ. | circ. | ciclovia | canteiro | ciclovia | ...
+##   z: 16.1 ← 13.6 ← 4.6 ← 3.0 → 0 → 3.0 → 4.6 → 13.6 → 16.1
+
+# ---------------------------------------------------------------- Escala ---
+
+const SIZE := 100.0
+const HALF := SIZE * 0.5
+
+## Ponto de nascimento do jogador (calçada leste da rua, olhando ao cruzamento).
+const SPAWN := Vector3(7.0, 0.75, 26.0)
+
+# ------------------------------------------------- Rua residencial (eixo Z) --
+
+const STREET_LANE_W := 3.0
+const STREET_LANES := 4
+const STREET_ASPHALT_W := 12.0            # 4 × 3 m
+const STREET_ASPHALT_HALF := 6.0
+const STREET_SIDEWALK_W := 2.0
+const STREET_HALF := 8.0                  # pista + calçada de um lado
+## O asfalto reto vai até aqui; além disso começa a praça de encerramento.
+const STREET_ASPHALT_END := 46.0
+const STREET_PARKING_W := 3.0
+const STREET_CIRC_W := 3.0
+
+# ------------------------------------------------- Avenida principal (eixo X) --
+
+const AVE_LANE_W := 3.0
+const AVE_LANES_PER_SIDE := 3
+const AVE_CARRIAGE_W := 9.0               # 3 × 3 m por sentido
+const AVE_MEDIAN_W := 6.0
+const AVE_MEDIAN_HALF := AVE_MEDIAN_W * 0.5           # 3.0
+const AVE_BIKE_W := 1.6
+const AVE_SIDEWALK_W := 2.5
+const AVE_WALK_W := 2.4                   # calçada central dentro do canteiro
+const AVE_BIKE_INNER := AVE_MEDIAN_HALF                # 3.0
+const AVE_BIKE_OUTER := AVE_MEDIAN_HALF + AVE_BIKE_W   # 4.6
+const AVE_CARRIAGE_INNER := AVE_BIKE_OUTER             # 4.6
+const AVE_CARRIAGE_OUTER := AVE_BIKE_OUTER + AVE_CARRIAGE_W  # 13.6
+const AVE_HALF := AVE_CARRIAGE_OUTER + AVE_SIDEWALK_W        # 16.1
+const AVE_END := HALF
+
+# ------------------------------------------------------------- Alturas -----
+
+const GROUND_Y := 0.0
+const ROAD_Y := 0.02          # topo do asfalto (acima da grama)
+const MARK_Y := 0.045         # pintura sobre o asfalto
+const CURB_H := 0.15          # altura do meio-fio / calçada / canteiro
+const WALL_H := 4.0           # altura do paredão de contenção
+const WALL_T := 1.0           # espessura do paredão
+
+# ----------------------------------------------------- Cruzamento / faixas --
+
+const CROSSWALK_STREET_Z := 15.0     # centro das faixas sobre a RUA (±z)
+const CROSSWALK_AVE_X := 7.0         # centro das faixas sobre a AVENIDA (±x)
+const CROSSWALK_DEPTH := 3.0
+
+# ------------------------------------------------------------ Lotes --------
+
+const HOUSE_DEPTH := 8.0
+const FRONT_YARD := 4.0
+const LOT_BACK_YARD := 2.0
+const LOT_DEPTH := FRONT_YARD + HOUSE_DEPTH + LOT_BACK_YARD   # 14.0
+
+const STREET_ROW_INNER := STREET_HALF                 # 8.0
+const STREET_ROW_OUTER := STREET_HALF + LOT_DEPTH     # 22.0
+const AVE_ROW_INNER := AVE_HALF                       # 16.1
+const AVE_ROW_OUTER := AVE_HALF + LOT_DEPTH           # 30.1
+
+# ------------------------------------------------------------ API ----------
+
+static func bounds_rect() -> Rect2:
+	return Rect2(Vector2(-HALF, -HALF), Vector2(SIZE, SIZE))
+
+
+## Layout de todos os lotes residenciais.
+static func lot_layout() -> Array[Dictionary]:
+	var lots: Array[Dictionary] = []
+	var qi := 0
+	for sxv in [1.0, -1.0]:
+		for szv in [1.0, -1.0]:
+			var sx := float(sxv)
+			var sz := float(szv)
+			# --- Fileira da RUA RESIDENCIAL (frente voltada para x=0) ---
+			var z_start := AVE_HALF
+			var z_end := HALF
+			var n_street := 3
+			var w_street := (z_end - z_start) / float(n_street)
+			for i in n_street:
+				var zc := sz * (z_start + w_street * (float(i) + 0.5))
+				var x_in := sx * STREET_ROW_INNER
+				var x_out := sx * STREET_ROW_OUTER
+				var rect := Rect2(
+					Vector2(minf(x_in, x_out), zc - w_street * 0.5),
+					Vector2(LOT_DEPTH, w_street))
+				lots.append({
+					"rect": rect,
+					"front": Vector2(-sx, 0.0),
+					"front_edge": Vector2(x_in, zc),
+					"width": w_street,
+					"kind": "house",
+					"quadrant": qi,
+					"index": lots.size(),
+				})
+			# --- Fileira da AVENIDA (frente voltada para z=0) ---
+			var x_start := STREET_ROW_OUTER
+			var x_end := HALF
+			var n_ave := 2
+			var w_ave := (x_end - x_start) / float(n_ave)
+			for i in n_ave:
+				var xc := sx * (x_start + w_ave * (float(i) + 0.5))
+				var z_in := sz * AVE_ROW_INNER
+				var z_out := sz * AVE_ROW_OUTER
+				var rect2 := Rect2(
+					Vector2(xc - w_ave * 0.5, minf(z_in, z_out)),
+					Vector2(w_ave, LOT_DEPTH))
+				lots.append({
+					"rect": rect2,
+					"front": Vector2(0.0, -sz),
+					"front_edge": Vector2(xc, z_in),
+					"width": w_ave,
+					"kind": ("building" if i == 1 else "house"),
+					"quadrant": qi,
+					"index": lots.size(),
+				})
+			qi += 1
+	return lots
+
+
+## Praça verde no miolo de cada quadrante (sem frente de rua).
+static func park_rects() -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	for sxv in [1.0, -1.0]:
+		for szv in [1.0, -1.0]:
+			var sx := float(sxv)
+			var sz := float(szv)
+			var x0 := sx * STREET_ROW_OUTER
+			var x1 := sx * HALF
+			var z0 := sz * AVE_ROW_OUTER
+			var z1 := sz * HALF
+			out.append(Rect2(
+				Vector2(minf(x0, x1), minf(z0, z1)),
+				Vector2(absf(x1 - x0), absf(z1 - z0))))
+	return out
+
+
+## Transformação (centro + yaw) de uma casa a partir do lote.
+## A casa é autorada com a FRENTE em -Z local; `yaw` gira -Z para a via.
+static func house_frame(lot: Dictionary) -> Dictionary:
+	var front: Vector2 = lot["front"]
+	var edge: Vector2 = lot["front_edge"]
+	var center2: Vector2 = edge - front * (FRONT_YARD + HOUSE_DEPTH * 0.5)
+	var yaw := atan2(-front.x, -front.y)
+	var width: float = maxf(4.0, float(lot["width"]) - 1.6)
+	return {
+		"center": Vector3(center2.x, 0.0, center2.y),
+		"yaw": yaw,
+		"width": width,
+		"depth": HOUSE_DEPTH,
+	}
+
+
+## Árvores do canteiro central (z = 0, |x| ≥ 12).
+static func median_tree_positions() -> Array[Vector2]:
+	var out: Array[Vector2] = []
+	for sxv in [1.0, -1.0]:
+		var sx := float(sxv)
+		for xv in [12.0, 21.0, 30.0, 39.0, 47.0]:
+			out.append(Vector2(sx * float(xv), 0.0))
+	return out
+
+
+## Árvores das praças de encerramento (extremidades da rua).
+static func plaza_tree_positions() -> Array[Vector2]:
+	var out: Array[Vector2] = []
+	for szv in [1.0, -1.0]:
+		var sz := float(szv)
+		for xv in [-3.6, 0.0, 3.6]:
+			out.append(Vector2(float(xv), sz * 48.4))
+	return out
+
+
+## Postes de iluminação pública (plano XZ).
+static func lamp_positions() -> Array[Vector2]:
+	var out: Array[Vector2] = []
+	for xv in [-45.0, -31.0, -17.0, 17.0, 31.0, 45.0]:
+		out.append(Vector2(float(xv), 14.85))
+		out.append(Vector2(float(xv), -14.85))
+	for zv in [-38.0, -26.0, 26.0, 38.0]:
+		out.append(Vector2(7.7, float(zv)))
+		out.append(Vector2(-7.7, float(zv)))
+	return out
+
+
+## Semáforos: mastro na esquina (calçada da avenida), braço sobre a pista,
+## lentes voltadas ao condutor. `face` é a direção para onde as lentes olham.
+static func signal_specs() -> Array[Dictionary]:
+	return [
+		# Avenida sentido +X (leste), do oeste: mastro NE, braço sobre a pista sul.
+		{"pos": Vector2(9.0, 15.0), "arm": Vector2(0.0, -1.0), "face": Vector2(-1.0, 0.0),
+			"arm_len": 7.0},
+		# Avenida sentido -X (oeste), do leste: mastro SW, braço sobre a pista norte.
+		{"pos": Vector2(-9.0, -15.0), "arm": Vector2(0.0, 1.0), "face": Vector2(1.0, 0.0),
+			"arm_len": 7.0},
+		# Rua sentido +Z (norte), do sul: mastro NW, braço sobre a rua.
+		{"pos": Vector2(-9.0, 15.0), "arm": Vector2(1.0, 0.0), "face": Vector2(0.0, -1.0),
+			"arm_len": 6.0},
+		# Rua sentido -Z (sul), do norte: mastro SE, braço sobre a rua.
+		{"pos": Vector2(9.0, -15.0), "arm": Vector2(-1.0, 0.0), "face": Vector2(0.0, 1.0),
+			"arm_len": 6.0},
+	]
+
+
+## Placas verticais (referência brasileira). `kind` escolhe a arte no construtor.
+static func sign_specs() -> Array[Dictionary]:
+	return [
+		{"kind": "pare", "pos": Vector2(-7.3, 18.0), "face": Vector2(0.0, 1.0)},
+		{"kind": "pare", "pos": Vector2(7.3, -18.0), "face": Vector2(0.0, -1.0)},
+		{"kind": "orientation", "pos": Vector2(-18.0, 15.2), "face": Vector2(0.0, 1.0),
+			"text": "AV. PRINCIPAL"},
+		{"kind": "orientation", "pos": Vector2(18.0, -15.2), "face": Vector2(0.0, -1.0),
+			"text": "AV. PRINCIPAL"},
+		{"kind": "pedestrian", "pos": Vector2(-10.6, 14.9), "face": Vector2(0.0, 1.0)},
+		{"kind": "pedestrian", "pos": Vector2(10.6, -14.9), "face": Vector2(0.0, -1.0)},
+		{"kind": "speed30", "pos": Vector2(-7.3, 30.0), "face": Vector2(0.0, 1.0)},
+		{"kind": "speed30", "pos": Vector2(7.3, -30.0), "face": Vector2(0.0, -1.0)},
+	]
+
+
+## Quadrantes como retângulos (para os "blocos" do mapa e validação).
+static func quadrant_rects() -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	for sxv in [1.0, -1.0]:
+		for szv in [1.0, -1.0]:
+			var sx := float(sxv)
+			var sz := float(szv)
+			var x0 := sx * STREET_HALF
+			var x1 := sx * HALF
+			var z0 := sz * AVE_HALF
+			var z1 := sz * HALF
+			out.append(Rect2(
+				Vector2(minf(x0, x1), minf(z0, z1)),
+				Vector2(absf(x1 - x0), absf(z1 - z0))))
+	return out

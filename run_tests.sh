@@ -5,54 +5,57 @@
 #   ./run_tests.sh
 #
 # Executa cinco conjuntos:
-#   1. tools/validate_project.gd       — fundação (cena, física, colisão, HUD)
-#   2. tools/validate_movement.gd      — módulo de movimentação
-#   3. tools/validate_city.gd          — dados da cidade (vias, água, POIs, rotas)
-#   4. tools/validate_city_runtime.gd  — streaming, minimapa e GPS em execução
-#   5. tools/validate_time.gd          — escala de tempo e ciclo dia/noite
+#   1. tools/validate_project.gd           — fundação (cena, física, colisão, HUD)
+#   2. tools/validate_movement.gd          — módulo de movimentação (arena)
+#   3. tools/validate_scenario.gd          — cenário 100x100 (dados + geometria)
+#   4. tools/validate_scenario_runtime.gd  — física do cenário em execução
+#   5. tools/validate_time.gd              — escala de tempo e ciclo dia/noite
+#
+# Os testes do gerador antigo de 25 km² ficam em tools/legacy_city/ e NÃO fazem
+# parte da suíte atual (o cenário experimental substituiu aquele mapa).
 #
 # Código de saída: 0 = tudo passou, 1 = alguma falha.
 set -uo pipefail
 cd "$(dirname "$0")"
 
 find_godot() {
-	if [[ -n "${GODOT:-}" ]]; then echo "$GODOT"; return; fi
-	if command -v godot >/dev/null 2>&1; then command -v godot; return; fi
-	if command -v godot4 >/dev/null 2>&1; then command -v godot4; return; fi
-	local local_bin="$HOME/.local/share/godot-bin/Godot_v4.7.2-stable_linux.x86_64"
-	if [[ -x "$local_bin" ]]; then echo "$local_bin"; return; fi
-	echo "ERRO: Godot 4.x não encontrado. Defina GODOT=/caminho/do/godot" >&2
-	exit 1
+        if [[ -n "${GODOT:-}" ]]; then echo "$GODOT"; return; fi
+        if command -v godot >/dev/null 2>&1; then command -v godot; return; fi
+        if command -v godot4 >/dev/null 2>&1; then command -v godot4; return; fi
+        local local_bin="$HOME/.local/share/godot-bin/Godot_v4.7.2-stable_linux.x86_64"
+        if [[ -x "$local_bin" ]]; then echo "$local_bin"; return; fi
+        echo "ERRO: Godot 4.x não encontrado. Defina GODOT=/caminho/do/godot" >&2
+        exit 1
 }
 
 GODOT_BIN="$(find_godot)"
 FILTER='Unicode parsing|F-8 leading|continuation byte'
 
 run_suite() {
-	local script="$1"
-	local label="$2"
-	local log
-	log="$(mktemp)"
-	echo ""
-	echo "### $label ($script)"
-	"$GODOT_BIN" --headless --path . --script "$script" >"$log" 2>&1
-	local status=$?
-	grep -vE "$FILTER" "$log" | grep -vE "^\s*$"
-	rm -f "$log"
-	return $status
+        local script="$1"
+        local label="$2"
+        local log
+        log="$(mktemp)"
+        echo ""
+        echo "### $label ($script)"
+        "$GODOT_BIN" --headless --path . --script "$script" >"$log" 2>&1
+        local status=$?
+        grep -vE "$FILTER" "$log" | grep -vE "^\s*$"
+        rm -f "$log"
+        return $status
 }
 
 STATUS=0
 run_suite tools/validate_project.gd "Validação da fundação" || STATUS=1
 run_suite tools/validate_movement.gd "Validação da movimentação" || STATUS=1
-run_suite tools/validate_city.gd "Validação dos dados da cidade" || STATUS=1
-run_suite tools/validate_city_runtime.gd "Validação de runtime (streaming, minimapa, GPS)" || STATUS=1
+run_suite tools/validate_scenario.gd "Validação do cenário (dados + geometria)" || STATUS=1
+run_suite tools/validate_scenario_runtime.gd "Validação de runtime do cenário" || STATUS=1
 run_suite tools/validate_time.gd "Validação da escala de tempo e ciclo dia/noite" || STATUS=1
 
 echo ""
 if [[ $STATUS -eq 0 ]]; then
-	echo ">>> SUCESSO: todos os testes passaram."
+        echo ">>> SUCESSO: todos os testes passaram."
 else
-	echo ">>> FALHA: veja os itens [FAIL] acima."
+        echo ">>> FALHA: veja os itens [FAIL] acima."
 fi
 exit $STATUS

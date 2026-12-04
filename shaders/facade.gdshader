@@ -30,6 +30,11 @@ uniform float grime_strength : hint_range(0.0, 1.0) = 0.35;
 uniform float pilaster_ratio : hint_range(0.0, 0.30) = 0.055;
 uniform float band_ratio : hint_range(0.0, 0.30) = 0.10;
 uniform float sill_depth : hint_range(0.0, 1.0) = 0.55;
+// Cor de tinta por MATERIAL (usada quando a fachada é geometria mesclada, e
+// não um MultiMesh com INSTANCE_CUSTOM). Branco = neutro (comportamento antigo).
+uniform vec3 albedo_tint : source_color = vec3(1.0);
+// 0 = sem vitrine comercial no térreo (residencial); 1 = vitrine (comércio).
+uniform float shop_strength : hint_range(0.0, 1.0) = 1.0;
 
 varying vec3 world_pos;
 varying vec3 world_normal;
@@ -62,9 +67,16 @@ void fragment() {
 	vec3 n = normalize(world_normal);
 
 	// Tinta da fachada por instância (se não vier, usa cinza neutro).
+	// Tinta da fachada: INSTANCE_CUSTOM quando existir (MultiMesh); caso
+	// contrário usa `albedo_tint` (geometria mesclada de material único).
 	vec3 tint = inst.rgb;
 	if (dot(tint, tint) < 0.01) {
-		tint = vec3(0.62, 0.60, 0.56);
+		tint = albedo_tint;
+		if (dot(tint, tint) < 0.01) {
+			tint = vec3(0.62, 0.60, 0.56);
+		}
+	} else {
+		tint *= albedo_tint;
 	}
 	float glass_ratio = inst.a > 0.001 ? inst.a : default_glass_ratio;
 
@@ -113,9 +125,9 @@ void fragment() {
 	float shop_u = fract(horiz / 3.4);
 	float shop_v = y / ground_floor_height;
 	float shop_window = step(0.07, shop_u) * step(shop_u, 0.93)
-		* step(0.28, shop_v) * step(shop_v, 0.88);
+		* step(0.28, shop_v) * step(shop_v, 0.88) * shop_strength;
 	// Toldo/letreiro acima da vitrine.
-	float awning = step(0.86, shop_v) * step(shop_v, 0.95) * is_ground;
+	float awning = step(0.86, shop_v) * step(shop_v, 0.95) * is_ground * shop_strength;
 
 	// --- Variação por célula ------------------------------------------------
 	float rnd = hash12(cell_id + vec2(tint.r * 91.0, tint.g * 57.0));

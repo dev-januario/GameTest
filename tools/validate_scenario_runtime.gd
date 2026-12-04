@@ -1,0 +1,215 @@
+extends SceneTree
+## Validação de RUNTIME do cenário experimental v0.7.0.
+##
+## Uso:
+##   godot --headless --path . --script tools/validate_scenario_runtime.gd
+##
+## Testa o que só existe em execução: física do jogador sobre as superfícies,
+## colisão das casas, contenção do paredão, subida de meio-fio, ausência de
+## quedas e integração com HUD/minimapa/GPS.
+
+const MAIN_SCENE := "res://scenes/main/Main.tscn"
+
+var _failures: int = 0
+var _checks: int = 0
+var _world: ScenarioWorld
+var _player: CharacterBody3D
+var _main: Node
+
+
+func _initialize() -> void:
+	print("== Validação de runtime do cenário experimental (v0.7.0) ==")
+	_main = load(MAIN_SCENE).instantiate()
+	root.add_child(_main)
+	var guard := 0
+	while guard < 900:
+		await process_frame
+		guard += 1
+		var w := _main.get_node_or_null("World/CityWorld") as ScenarioWorld
+		if w == null:
+			w = _main.get_node_or_null("World/ScenarioWorld") as ScenarioWorld
+		if w != null and w.data != null and w.day_night != null:
+			_world = w
+			break
+	_player = _main.get_node_or_null("Player") as CharacterBody3D
+	_check(_world != null, "Cenário gerado")
+	_check(_player != null, "Jogador instanciado")
+	if _world == null or _player == null:
+		_finish()
+		return
+
+	await _test_spawn_rest()
+	await _test_sidewalk_walk()
+	await _test_curb_step_up()
+	await _test_house_collision()
+	await _test_boundary_containment()
+	await _test_crosswalk_crossing()
+	await _test_median_walkable()
+	await _test_no_fall_through()
+	await _test_hud_integration()
+	_finish()
+
+
+# ---------------------------------------------------------- Spawn/repouso --
+
+func _test_spawn_rest() -> void:
+	_player.global_position = _world.data.spawn_point + Vector3(0, 1.5, 0)
+	for i in 90:
+		await physics_frame
+	var y := _player.global_position.y
+	_check(_player.is_on_floor(), "1. Jogador detecta o chão ao nascer")
+	_check(y > 0.0 and y < 1.0, "2. Jogador repousa sobre a calçada (y=%.2f)" % y)
+
+
+func _test_sidewalk_walk() -> void:
+	# Anda pela calçada leste da rua (x≈7) no sentido -Z.
+	_player.global_position = Vector3(7.0, 0.9, 40.0)
+	for i in 30:
+		await physics_frame
+	var before := _player.global_position
+	Input.action_press("move_forward")
+	for i in 60:
+		await physics_frame
+	Input.action_release("move_forward")
+	for i in 10:
+		await physics_frame
+	var moved := _player.global_position.distance_to(before)
+	_check(moved > 1.0, "3. Jogador caminha pela calçada (%.1f m)" % moved)
+	_check(absf(_player.global_position.y - 0.15) < 0.6,
+		"4. Permanece sobre a calçada (y=%.2f)" % _player.global_position.y)
+
+
+func _test_curb_step_up() -> void:
+	# Da pista (y≈0) em direção à calçada (y≈0.15): o degrau deve ser vencido.
+	_player.global_position = Vector3(4.0, 0.9, 30.0)
+	for i in 30:
+		await physics_frame
+	var start_y := _player.global_position.y
+	# Move em +X (para a calçada leste).
+	Input.action_press("move_right")
+	for i in 50:
+		await physics_frame
+	Input.action_release("move_right")
+	for i in 10:
+		await physics_frame
+	var end_x := _player.global_position.x
+	var end_y := _player.global_position.y
+	_check(end_x > 6.0, "5. Jogador alcança a calçada (x=%.1f)" % end_x)
+	_check(end_y > start_y + 0.05, "6. Sobe o meio-fio (y %.2f→%.2f)" % [start_y, end_y])
+
+
+func _test_house_collision() -> void:
+	# Uma casa do quadrante NE fica à frente de x≈8. Coloca o jogador na rua e
+	# empurra contra a fachada; ele deve parar antes de atravessar.
+	_player.global_position = Vector3(4.0, 0.9, 24.0)
+	for i in 20:
+		await physics_frame
+	Input.action_press("move_right")
+	for i in 90:
+		await physics_frame
+	Input.action_release("move_right")
+	for i in 10:
+		await physics_frame
+	var x := _player.global_position.x
+	# A casa começa por volta de x=12 (recuo 4 m + frente). Não deve passar dela.
+	_check(x < 22.0, "7. Casa bloqueia o jogador (x=%.1f < 22)" % x)
+
+
+func _test_boundary_containment() -> void:
+	# Tenta sair pelo lado leste (avenida); o paredão em x=50 deve conter.
+	_player.global_position = Vector3(44.0, 0.9, 0.0)
+	for i in 20:
+		await physics_frame
+	Input.action_press("move_right")
+	for i in 150:
+		await physics_frame
+	Input.action_release("move_right")
+	for i in 10:
+		await physics_frame
+	var x := _player.global_position.x
+	_check(x < 50.0 and x > 0.0, "8. Paredão contém o jogador no perímetro (x=%.1f)" % x)
+	_check(_player.global_position.y > -2.0, "9. Jogador não cai para fora do cenário")
+
+
+func _test_crosswalk_crossing() -> void:
+	# Atravessa a avenida pela faixa de pedestres (x≈7) de um lado ao outro.
+	_player.global_position = Vector3(7.0, 0.9, 18.0)
+	for i in 30:
+		await physics_frame
+	var before_z := _player.global_position.z
+	Input.action_press("move_forward")   # -Z
+	for i in 480:
+		await physics_frame
+	Input.action_release("move_forward")
+	for i in 10:
+		await physics_frame
+	var dz := before_z - _player.global_position.z
+	# Deve cruzar pelo menos o canteiro central (z≈0), ~18 m de travessia.
+	_check(dz > 14.0 and _player.global_position.z < 2.0,
+		"10. Atravessa a avenida pela faixa de pedestres (%.1f m)" % dz)
+
+
+func _test_median_walkable() -> void:
+	# O canteiro central é elevado (0,15 m) e caminhável.
+	_player.global_position = Vector3(20.0, 1.5, 0.0)
+	for i in 60:
+		await physics_frame
+	_check(_player.is_on_floor(), "11. Canteiro central é caminhável")
+	_check(absf(_player.global_position.y - 0.15) < 0.6,
+		"12. Jogador sobe no canteiro (y=%.2f)" % _player.global_position.y)
+
+
+func _test_no_fall_through() -> void:
+	# Percorre pontos-chave e confirma que nunca cai abaixo do chão.
+	var points := [
+		Vector3(0, 1.0, 0), Vector3(20, 1.0, 8), Vector3(-20, 1.0, -8),
+		Vector3(7, 1.0, 40), Vector3(-7, 1.0, -40), Vector3(35, 1.0, 35),
+	]
+	var min_y := 999.0
+	for p in points:
+		_player.global_position = p
+		for i in 40:
+			await physics_frame
+		min_y = minf(min_y, _player.global_position.y)
+	_check(min_y > -1.0, "13. Nenhum ponto tem jogador caindo pelo chão (mín y=%.2f)" % min_y)
+
+
+func _test_hud_integration() -> void:
+	var hud := _main.get_node_or_null("HUD")
+	_check(hud != null, "14. HUD presente")
+	var minimap := hud.get_node_or_null("Root/Minimap") if hud != null else null
+	_check(minimap != null, "15. Minimapa presente")
+	var full_map := hud.get_node_or_null("FullMap") if hud != null else null
+	_check(full_map != null, "16. Mapa completo presente")
+	# GPS: o grafo viário do cenário tem nós e arestas.
+	_check(_world.road_graph != null and _world.road_graph.nodes.size() >= 5,
+		"17. Grafo viário com %d nós" % (_world.road_graph.nodes.size() if _world.road_graph else 0))
+	_check(_world.road_graph != null and _world.road_graph.is_physically_connected(),
+		"18. Grafo viário conectado")
+	# POIs presentes (as duas praças).
+	_check(_world.poi_registry != null and _world.poi_registry.count() >= 2,
+		"19. POIs no mapa (%d)" % (_world.poi_registry.count() if _world.poi_registry else 0))
+	# Relógio do ciclo dia/noite funcionando.
+	_check(_world.day_night != null and _world.time_of_day_label() != "",
+		"20. Relógio dia/noite ativo (%s)" % _world.time_of_day_label())
+
+
+# ------------------------------------------------------------- Helpers ----
+
+func _check(condition: bool, label: String) -> void:
+	_checks += 1
+	if condition:
+		print("  [OK]   ", label)
+	else:
+		_failures += 1
+		print("  [FAIL] ", label)
+
+
+func _finish() -> void:
+	print("")
+	print("Verificações: %d · Falhas: %d" % [_checks, _failures])
+	if _failures == 0:
+		print("RESULTADO: TODOS OS TESTES PASSARAM")
+	else:
+		print("RESULTADO: %d FALHA(S)" % _failures)
+	quit(1 if _failures > 0 else 0)
