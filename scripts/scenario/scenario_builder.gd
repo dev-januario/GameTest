@@ -581,7 +581,7 @@ func _build_lamps() -> void:
 	for spec in ScenarioPlan.lamp_specs():
 		var p: Vector2 = spec["pos"]
 		var dir: Vector2 = (spec["dir"] as Vector2).normalized()
-		var gy := _lamp_ground_y(p)
+		var gy := ScenarioPlan.ground_y(p)
 		# yaw para que -Z local aponte em `dir` (mesma convenção das casas).
 		var yaw := atan2(-dir.x, -dir.y)
 		var xf := Transform3D(Basis(Vector3.UP, yaw), Vector3(p.x, gy, p.y))
@@ -658,17 +658,6 @@ func _lamp_head(metal: ScenarioMesh, lens: ScenarioMesh, c: Vector3) -> void:
 	lens.quad(
 		Vector3(-lw_b, ly, lz1), Vector3(-lw_f, ly + 0.01, lz0),
 		Vector3(lw_f, ly + 0.01, lz0), Vector3(lw_b, ly, lz1))
-
-
-func _lamp_ground_y(p: Vector2) -> float:
-	# Postes na calçada (avenida: |z|≈14.85; rua: |x|≈7.7) estão sobre a laje.
-	var ax := absf(p.x)
-	var az := absf(p.y)
-	if az >= ScenarioPlan.AVE_CARRIAGE_OUTER and az <= ScenarioPlan.AVE_HALF:
-		return ScenarioPlan.CURB_H
-	if ax >= 6.0 and ax <= 8.0 and az >= ScenarioPlan.AVE_HALF:
-		return ScenarioPlan.CURB_H
-	return 0.0
 
 
 # ----------------------------------------------------------- Semáforos ----
@@ -847,17 +836,56 @@ func _add_collision_rot(center_xz: Vector2, size_xz: Vector2, yaw: float,
 	stats["collision_boxes"] += 1
 
 
-## Converte cada acumulador em uma MeshInstance3D pendurada na raiz.
+## Converte cada acumulador em MeshInstance3D pendurada na raiz.
+##
+## As SUPERFÍCIES HORIZONTAIS grandes (chão, asfalto, calçada, canteiro,
+## ciclovia, praças) são divididas em TILES pequenos para que a iluminação
+## noturna as alcance por completo (o Compatibility limita luzes por objeto).
+## Os demais meshes (casas, postes, placas, árvores) ficam inteiros.
+## Tamanho do tile por superfície (m). Superfícies que precisam de luz
+## precisa (pista, calçada, canteiro, ciclovia) usam tiles pequenos; o gramado
+## do chão e os meios-fios usam tiles maiores (iluminação menos crítica e
+## menos draw calls).
+const SURFACE_TILE_SIZE := {
+	"ground": 25.0,
+	"asphalt": 10.0,
+	"asphalt_avenue": 10.0,
+	"sidewalk": 10.0,
+	"curb": 20.0,
+	"median": 10.0,
+	"median_walk": 10.0,
+	"bike": 10.0,
+	"plaza": 10.0,
+}
+
 func _commit_meshes() -> void:
 	for key in _meshes.keys():
 		var sm: ScenarioMesh = _meshes[key]
 		if sm.is_empty():
 			continue
-		var mesh := sm.commit()
+		var mat: Material = _mats.get(key, null)
+		if SURFACE_TILE_SIZE.has(key):
+			_commit_tiled(String(key), sm, mat, float(SURFACE_TILE_SIZE[key]))
+		else:
+			var mesh := sm.commit()
+			var mi := MeshInstance3D.new()
+			mi.name = "M_" + String(key)
+			mi.mesh = mesh
+			mi.material_override = mat
+			root.add_child(mi)
+			stats["draw_nodes"] += 1
+			stats["triangles"] += mesh.get_faces().size() / 3
+
+
+## Emite uma malha em tiles (grade XZ) — cada tile é um MeshInstance3D.
+func _commit_tiled(key: String, sm: ScenarioMesh, mat: Material, tile: float) -> void:
+	var tiles := sm.commit_tiled(tile)
+	for i in tiles.size():
+		var t: Dictionary = tiles[i]
 		var mi := MeshInstance3D.new()
-		mi.name = "M_" + String(key)
-		mi.mesh = mesh
-		mi.material_override = _mats.get(key, null)
+		mi.name = "M_%s_t%d" % [key, i]
+		mi.mesh = t["mesh"]
+		mi.material_override = mat
 		root.add_child(mi)
 		stats["draw_nodes"] += 1
-		stats["triangles"] += mesh.get_faces().size() / 3
+		stats["triangles"] += (t["mesh"] as ArrayMesh).get_faces().size() / 3

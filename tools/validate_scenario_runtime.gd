@@ -192,22 +192,65 @@ func _test_hud_integration() -> void:
 	# Relógio do ciclo dia/noite funcionando.
 	_check(_world.day_night != null and _world.time_of_day_label() != "",
 		"20. Relógio dia/noite ativo (%s)" % _world.time_of_day_label())
-	# Iluminação dos postes: pool criado e acende à noite (apaga de dia).
+	# Iluminação dos postes: uma luz persistente por poste, acionada só pela hora.
 	var lights := _world.get_node_or_null("ScenarioLights") as ScenarioLights
 	_check(lights != null and lights.head_count() == ScenarioPlan.lamp_specs().size(),
-		"21. Pool de luzes dos postes (%d luminárias)" % (lights.head_count() if lights else 0))
+		"21. Uma luz por poste (%d luminárias)" % (lights.head_count() if lights else 0))
+	# Canteiro central: deve haver postes no canteiro (|z| pequeno, |x| fora do
+	# cruzamento), garantindo iluminação da avenida central.
+	var median_lamps := 0
+	for spec in ScenarioPlan.lamp_specs():
+		var p: Vector2 = spec["pos"]
+		if absf(p.y) <= ScenarioPlan.AVE_MEDIAN_HALF and absf(p.x) >= ScenarioPlan.STREET_HALF:
+			median_lamps += 1
+	_check(median_lamps >= 4, "21b. Postes no canteiro central (%d)" % median_lamps)
 	if lights != null:
 		_world.day_night.auto_advance = false
 		_world.day_night.set_hour(21.0)
 		for i in 40:
 			await process_frame
-		_check(lights.active_light_count() > 0,
-			"22. Postes iluminam à noite (%d luzes ativas)" % lights.active_light_count())
+		var total := lights.head_count()
+		_check(lights.active_light_count() == total,
+			"22. TODOS os postes ligados à noite (%d/%d)" % [lights.active_light_count(), total])
+		# NÚCLEO DA CORREÇÃO: o estado não pode depender da posição do jogador.
+		var spawn_pos := _player.global_position
+		var stable := true
+		for far in [Vector3(-48, 1, -48), Vector3(48, 1, 48), Vector3(0, 1, 0),
+				Vector3(-48, 1, 48), spawn_pos]:
+			_player.global_position = far
+			for i in 20:
+				await process_frame
+			if lights.active_light_count() != total:
+				stable = false
+		_check(stable, "22b. Luzes permanecem ligadas ao mover o jogador (%d/%d)" % [
+			lights.active_light_count(), total])
+		# A câmera girando também não pode apagar nada.
+		var cam := _world.get_viewport().get_camera_3d()
+		var stable_cam := true
+		if cam != null:
+			for ang in [0.0, 1.2, 2.4, 3.6]:
+				cam.rotation.y = ang
+				for i in 6:
+					await process_frame
+				if lights.active_light_count() != total:
+					stable_cam = false
+		_check(stable_cam, "22c. Luzes permanecem ligadas ao girar a câmera")
 		_world.day_night.set_hour(12.0)
 		for i in 40:
 			await process_frame
 		_check(lights.active_light_count() == 0,
-			"23. Luzes apagadas de dia (%d)" % lights.active_light_count())
+			"23. Todas as luzes apagadas de dia (%d)" % lights.active_light_count())
+		# Atalho de hora (tecla N): avança o relógio e a iluminação acompanha.
+		var hud_node := _main.get_node_or_null("HUD")
+		if hud_node != null and hud_node.has_method("_cycle_time_of_day"):
+			_world.day_night.set_hour(12.0)
+			for i in 10:
+				await process_frame
+			hud_node.call("_cycle_time_of_day")   # -> Noite (21h)
+			for i in 30:
+				await process_frame
+			_check(lights.active_light_count() == total and absf(_world.day_night.current_hour() - 21.0) < 0.01,
+				"23b. Tecla N leva à noite e acende os postes (%.1fh)" % _world.day_night.current_hour())
 		_world.day_night.auto_advance = true
 
 

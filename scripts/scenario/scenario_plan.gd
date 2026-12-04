@@ -196,6 +196,27 @@ static func plaza_tree_positions() -> Array[Vector2]:
 	return out
 
 
+## Altura do solo (topo da superfície) num ponto do plano — FONTE ÚNICA
+## consultada pela geometria dos postes E pelo sistema de luzes. Garante que o
+## mastro e a luminária fiquem na mesma altura de referência.
+static func ground_y(p: Vector2) -> float:
+	var ax := absf(p.x)
+	var az := absf(p.y)
+	# Calçadas externas da avenida: |z| em [13.6, 16.1].
+	if az >= AVE_CARRIAGE_OUTER and az <= AVE_HALF:
+		return CURB_H
+	# Calçadas da rua: |x| em [6, 8], fora da faixa da avenida.
+	if ax >= 6.0 and ax <= 8.0 and az >= AVE_HALF:
+		return CURB_H
+	# Praças de encerramento (|z| em [46, 50]).
+	if az >= STREET_ASPHALT_END and ax <= STREET_HALF:
+		return CURB_H
+	# Canteiro central (|z| < 3) fora do cruzamento.
+	if az <= AVE_MEDIAN_HALF and ax >= STREET_HALF:
+		return CURB_H
+	return 0.0
+
+
 ## Postes de iluminação pública (plano XZ) — compatibilidade.
 static func lamp_positions() -> Array[Vector2]:
 	var out: Array[Vector2] = []
@@ -207,8 +228,8 @@ static func lamp_positions() -> Array[Vector2]:
 ## Postes de iluminação com a DIREÇÃO do braço.
 ##
 ## `dir` é o vetor unitário (plano XZ) para onde o braço/luminária aponta —
-## SEMPRE para o meio da via, nunca para a calçada. A posição fica na calçada,
-## afastada da guia, e o braço se estende sobre o asfalto.
+## SEMPRE para o meio da via, nunca para a calçada. A posição fica na calçada
+## (ou no canteiro), afastada da guia, e o braço se estende sobre o asfalto.
 static func lamp_specs() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	# --- Avenida (eixo X): calçadas externas em z = ±14.85 ---
@@ -223,6 +244,16 @@ static func lamp_specs() -> Array[Dictionary]:
 		out.append({"pos": Vector2(7.7, float(zv)), "dir": Vector2(-1.0, 0.0)})
 		# Calçada oeste (x negativo): braço aponta para +x.
 		out.append({"pos": Vector2(-7.7, float(zv)), "dir": Vector2(1.0, 0.0)})
+	# --- Canteiro central da avenida (z = 0), alinhado com as árvores ---
+	# Os postes ficam nas FAIXAS DE GRAMA do canteiro (|z| ≈ 2,1), fora da
+	# calçada central (|z| < 1,2), para não obstruir a circulação de pedestres.
+	# O braço aponta para a pista do seu lado; alterna de lado a cada poste,
+	# de modo que as DUAS pistas da avenida recebam iluminação.
+	var median_side := 1.0
+	for xv in [-44.0, -35.0, -26.0, -17.0, 17.0, 26.0, 35.0, 44.0]:
+		out.append({"pos": Vector2(float(xv), 2.1 * median_side),
+			"dir": Vector2(0.0, median_side)})
+		median_side = -median_side
 	return out
 
 

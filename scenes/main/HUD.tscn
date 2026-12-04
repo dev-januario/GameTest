@@ -136,6 +136,25 @@ theme_override_font_sizes/font_size = 22
 text = ""
 horizontal_alignment = 2
 
+[node name="TimeNotice" type="Label" parent="Root"]
+layout_mode = 0
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -200.0
+offset_top = 54.0
+offset_right = 200.0
+offset_bottom = 86.0
+grow_horizontal = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(1.0, 0.86, 0.5, 1)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.8)
+theme_override_constants/shadow_offset_x = 1
+theme_override_constants/shadow_offset_y = 1
+theme_override_font_sizes/font_size = 18
+text = ""
+horizontal_alignment = 1
+modulate = Color(1, 1, 1, 0)
+
 [node name="GpsInfo" type="Label" parent="Root"]
 layout_mode = 0
 anchor_top = 1.0

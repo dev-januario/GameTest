@@ -215,12 +215,21 @@ func _test_boundaries() -> void:
 
 func _test_geometry_integrity() -> void:
 	# Nenhum objeto "flutuando": as casas assentam no gramado (base y≈0.12) e a
-	# colisão do chão cobre o cenário inteiro.
-	var ground := _world.scenario_root.get_node_or_null("M_ground") as MeshInstance3D
-	_check(ground != null, "37. Chão do cenário presente")
-	if ground != null:
-		var ga := ground.mesh.get_aabb()
-		_check(ga.size.x >= 100.0 and ga.size.z >= 100.0, "38. Chão cobre os 100 × 100 m")
+	# colisão do chão cobre o cenário inteiro. O chão é dividido em tiles para a
+	# iluminação noturna; agregamos a AABB de todos os tiles "M_ground".
+	var ground_min := Vector3(INF, INF, INF)
+	var ground_max := Vector3(-INF, -INF, -INF)
+	var ground_tiles := 0
+	for c in _world.scenario_root.get_children():
+		if c is MeshInstance3D and String(c.name).begins_with("M_ground"):
+			var ga := (c as MeshInstance3D).mesh.get_aabb()
+			ground_tiles += 1
+			ground_min = ground_min.min(ga.position)
+			ground_max = ground_max.max(ga.end)
+	_check(ground_tiles > 0, "37. Chão do cenário presente (%d tiles)" % ground_tiles)
+	if ground_tiles > 0:
+		var size := ground_max - ground_min
+		_check(size.x >= 100.0 and size.z >= 100.0, "38. Chão cobre os 100 × 100 m")
 	# Nenhuma superfície abaixo do chão (y < -1) entre as malhas principais.
 	var below := 0
 	for c in _world.scenario_root.get_children():
@@ -234,24 +243,39 @@ func _test_geometry_integrity() -> void:
 		var pa := poles.mesh.get_aabb()
 		_check(pa.size.y >= 5.0 and pa.size.y <= 9.0,
 			"40. Postes com altura coerente (%.1f m)" % pa.size.y)
-	# Orientação dos postes: o braço aponta SEMPRE para o eixo da via.
+	# Orientação dos postes: o braço aponta para a PISTA (nunca para o gramado
+	# nem para a calçada). Três famílias:
+	#  - postes da RUA (|x|≈7.7): braço para o eixo da rua (-sign(x), 0);
+	#  - postes da AVENIDA (|z|≈14.85): braço para o eixo da avenida (0, -sign(z));
+	#  - postes do CANTEIRO (|z|≈2.1): braço perpendicular (0, sign(z)), sobre
+	#    uma das pistas.
 	var lamps_ok := true
 	for spec in ScenarioPlan.lamp_specs():
 		var p: Vector2 = spec["pos"]
 		var dir: Vector2 = (spec["dir"] as Vector2).normalized()
-		# Postes da RUA ficam em |x|≈7.7 (coordenada fixa); os da AVENIDA em
-		# |z|≈14.85 (x varia ao longo da avenida).
+		var on_median := absf(p.y) <= ScenarioPlan.AVE_MEDIAN_HALF
 		var expected: Vector2
-		if absf(p.x) <= 8.0:
+		if on_median:
+			expected = Vector2(0.0, signf(p.y))      # braço para a pista do lado
+		elif absf(p.x) <= 8.0:
 			expected = Vector2(-signf(p.x), 0.0)     # braço para o eixo da rua
 		else:
 			expected = Vector2(0.0, -signf(p.y))     # braço para o eixo da avenida
 		if dir.dot(expected) < 0.99:
 			lamps_ok = false
 	_check(lamps_ok, "40b. Postes com braço voltado para a via (%d)" % ScenarioPlan.lamp_specs().size())
-	# Orçamento de desenho: poucas dezenas de nós (organização modular).
-	_check(int(_builder.stats.get("draw_nodes", 0)) <= 60,
-		"41. Geometria organizada em poucos nós (%d draw nodes)" % int(_builder.stats.get("draw_nodes", 0)))
+	# Postes no canteiro central da avenida (iluminação da avenida central).
+	var median_lamps := 0
+	for spec in ScenarioPlan.lamp_specs():
+		var p: Vector2 = spec["pos"]
+		if absf(p.y) <= ScenarioPlan.AVE_MEDIAN_HALF and absf(p.x) >= ScenarioPlan.STREET_HALF:
+			median_lamps += 1
+	_check(median_lamps >= 4, "40c. Postes no canteiro central (%d)" % median_lamps)
+	# Orçamento de desenho: as superfícies horizontais são divididas em TILES
+	# (~10 m) para a iluminação noturna alcançá-las por completo. O total de
+	# nós sobe por isso, mas segue controlado (não há milhares de objetos).
+	_check(int(_builder.stats.get("draw_nodes", 0)) <= 260,
+		"41. Geometria organizada em nós controlados (%d draw nodes)" % int(_builder.stats.get("draw_nodes", 0)))
 
 
 func _test_preserved_systems(main: Node) -> void:

@@ -264,6 +264,143 @@ func collision_faces() -> PackedVector3Array:
 	return _pos
 
 
+## Finaliza a malha em VÁRIOS pedaços (tiles) por uma grade XZ de `tile_size`
+## metros. Cada tile vira uma `ArrayMesh` própria, agrupada por célula.
+##
+## MOTIVO (iluminação noturna): o renderer Compatibility aplica no máximo
+## `max_lights_per_object` luzes por OBJETO. Uma superfície única e gigante
+## (asfalto, calçada, chão) recebia luz só das poucas luminárias mais próximas
+## do centro da malha — os trechos distantes ficavam escuros. Dividindo em
+## tiles pequenos, cada tile recebe as poucas luzes que realmente o cercam,
+## com o limite PADRÃO (8), sem custo por-pixel extra.
+##
+## Devolve um Array de dicionários: { "center": Vector3, "mesh": ArrayMesh }.
+## Cada tile é independente (geometria não indexada, por isso o split é exato).
+func commit_tiled(tile_size: float) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if _pos.is_empty():
+		return out
+	var ts := maxf(4.0, tile_size)
+
+	# Limites do conjunto em XZ.
+	var minx := INF
+	var maxx := -INF
+	var minz := INF
+	var maxz := -INF
+	for v in _pos:
+		minx = minf(minx, v.x); maxx = maxf(maxx, v.x)
+		minz = minf(minz, v.z); maxz = maxf(maxz, v.z)
+	var cx0 := int(floor(minx / ts))
+	var cx1 := int(floor(maxx / ts))
+	var cz0 := int(floor(minz / ts))
+	var cz1 := int(floor(maxz / ts))
+
+	# Recorta cada triângulo por célula (Sutherland–Hodgman em XZ). As UVs são
+	# recomputadas a partir da posição (os materiais usam triplanar de mundo).
+	var tri_count := _pos.size() / 3
+	for cz in range(cz0, cz1 + 1):
+		for cx in range(cx0, cx1 + 1):
+			var rx0 := float(cx) * ts
+			var rx1 := rx0 + ts
+			var rz0 := float(cz) * ts
+			var rz1 := rz0 + ts
+			var verts := PackedVector3Array()
+			for t in tri_count:
+				var i := t * 3
+				var poly := PackedVector3Array([_pos[i], _pos[i + 1], _pos[i + 2]])
+				poly = _clip_rect(poly, rx0, rz0, rx1, rz1)
+				if poly.size() < 3:
+					continue
+				# Triangula em leque (polígono convexo resultante do recorte).
+				for k in range(1, poly.size() - 1):
+					verts.append(poly[0])
+					verts.append(poly[k])
+					verts.append(poly[k + 1])
+			if verts.is_empty():
+				continue
+			var uv := PackedVector2Array()
+			uv.resize(verts.size())
+			for j in verts.size():
+				uv[j] = Vector2(verts[j].x, verts[j].z) * 0.25
+			var normals := _compute_normals(verts)
+			var arrays := []
+			arrays.resize(Mesh.ARRAY_MAX)
+			arrays[Mesh.ARRAY_VERTEX] = verts
+			arrays[Mesh.ARRAY_NORMAL] = normals
+			arrays[Mesh.ARRAY_TEX_UV] = uv
+			var am := ArrayMesh.new()
+			am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			var c := Vector3(rx0 + ts * 0.5, 0.0, rz0 + ts * 0.5)
+			out.append({"center": c, "mesh": am})
+	return out
+
+
+## Recorta um polígono (XZ) contra o retângulo [x0,x1]×[z0,z1].
+## Sutherland–Hodgman com 4 meias-arestas; mantém a altitude Y por interpolação.
+func _clip_rect(poly: PackedVector3Array, x0: float, z0: float, x1: float,
+		z1: float) -> PackedVector3Array:
+	var result := poly
+	# Cada aresta: (eixo, valor, manter_maior). Eixo 0=X, 1=Z.
+	result = _clip_half(result, 0, x0, true)
+	result = _clip_half(result, 0, x1, false)
+	result = _clip_half(result, 1, z0, true)
+	result = _clip_half(result, 1, z1, false)
+	return result
+
+
+func _clip_half(poly: PackedVector3Array, axis: int, bound: float,
+		keep_greater: bool) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	var n := poly.size()
+	if n == 0:
+		return out
+	var prev := poly[n - 1]
+	var prev_in := _inside(prev, axis, bound, keep_greater)
+	for k in n:
+		var cur := poly[k]
+		var cur_in := _inside(cur, axis, bound, keep_greater)
+		if cur_in:
+			if not prev_in:
+				out.append(_edge_point(prev, cur, axis, bound))
+			out.append(cur)
+		elif prev_in:
+			out.append(_edge_point(prev, cur, axis, bound))
+		prev = cur
+		prev_in = cur_in
+	return out
+
+
+func _inside(p: Vector3, axis: int, bound: float, keep_greater: bool) -> bool:
+	var val := p.x if axis == 0 else p.z
+	return val >= bound if keep_greater else val <= bound
+
+
+## Ponto de interseção do segmento a→b com o plano (eixo = bound).
+func _edge_point(a: Vector3, b: Vector3, axis: int, bound: float) -> Vector3:
+	var av := a.x if axis == 0 else a.z
+	var bv := b.x if axis == 0 else b.z
+	var denom := bv - av
+	var t := 0.0 if absf(denom) < 0.000001 else (bound - av) / denom
+	t = clampf(t, 0.0, 1.0)
+	return a.lerp(b, t)
+
+
+## Normais planas por triângulo (negadas pela convenção de winding do Godot).
+func _compute_normals(verts: PackedVector3Array) -> PackedVector3Array:
+	var normals := PackedVector3Array()
+	normals.resize(verts.size())
+	for i in range(0, verts.size(), 3):
+		var a := verts[i]
+		var b := verts[i + 1]
+		var c := verts[i + 2]
+		var n := (c - a).cross(b - a)
+		n = n.normalized() if n.length_squared() > 0.0000001 else Vector3.UP
+		normals[i] = n
+		normals[i + 1] = n
+		normals[i + 2] = n
+	return normals
+
+
 # --------------------------------------------------------- Placas/sinais ---
 
 ## Placa retangular vertical, centrada em `center`, com a FACE normal em

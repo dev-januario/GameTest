@@ -26,6 +26,7 @@ enum UiState { GAMEPLAY, MAP_OPEN }
 @onready var _minimap: Minimap = $Root/Minimap
 @onready var _gps_label: Label = $Root/GpsInfo
 @onready var _clock_label: Label = $Root/Clock
+@onready var _time_notice: Label = $Root/TimeNotice
 ## Raiz dos widgets de gameplay (escondida enquanto o mapa está aberto).
 @onready var _hud_root: Control = $Root
 
@@ -43,7 +44,7 @@ var _state: int = UiState.GAMEPLAY
 func _ready() -> void:
 	_title.text = GameInfo.DISPLAY_NAME
 	_subtitle.text = "protótipo %s · %s" % [GameInfo.VERSION, GameInfo.STAGE]
-	_hint.text = "WASD mover · Shift correr · Ctrl agachar/afundar · Alt furtivo · Espaço pular/nadar · M mapa/GPS · F1 debug"
+	_hint.text = "WASD mover · Shift correr · Ctrl agachar/afundar · Alt furtivo · Espaço pular/nadar · N dia/noite · M mapa/GPS · F1 debug"
 	_debug_panel.visible = _debug_visible
 	_gps_label.text = ""
 	_build_full_map()
@@ -110,11 +111,54 @@ func _unhandled_input(event: InputEvent) -> void:
 		_debug_panel.visible = _debug_visible
 		get_viewport().set_input_as_handled()
 		return
+	if event.is_action_pressed("time_skip"):
+		_cycle_time_of_day()
+		get_viewport().set_input_as_handled()
+		return
 	if event.is_action_pressed("map_toggle"):
 		if _full_map != null:
 			_full_map.toggle()
 		get_viewport().set_input_as_handled()
 		return
+
+
+# ------------------------------------------------ Ciclo de hora (tecla N) ---
+
+## Horários do atalho da tecla N: cada toque avança para o próximo. Serve para
+## testar rapidamente as diferentes fases sem esperar o relógio real.
+const TIME_SKIP_STOPS := [
+	{"hour": 21.0, "label": "Noite"},
+	{"hour": 18.4, "label": "Anoitecer"},
+	{"hour": 12.0, "label": "Dia"},
+	{"hour": 6.6, "label": "Amanhecer"},
+]
+var _time_skip_index: int = -1
+
+
+## Salta o relógio para a próxima parada do ciclo. O ciclo dia/noite é a única
+## autoridade sobre a iluminação; aqui só chamamos `set_hour`.
+func _cycle_time_of_day() -> void:
+	if _world == null or _world.day_night == null:
+		return
+	_time_skip_index = (_time_skip_index + 1) % TIME_SKIP_STOPS.size()
+	var stop: Dictionary = TIME_SKIP_STOPS[_time_skip_index]
+	_world.day_night.set_hour(float(stop["hour"]))
+	_flash_time_notice(String(stop["label"]), float(stop["hour"]))
+
+
+## Mostra um aviso breve do horário (fade in/out) sob o relógio.
+func _flash_time_notice(label: String, hour: float) -> void:
+	if _time_notice == null:
+		return
+	_time_notice.text = "%s  ·  %02d:%02d" % [label, int(hour), int(fmod(hour * 60.0, 60.0))]
+	_time_notice.modulate = Color(1, 1, 1, 1)
+	if _notice_tween != null and _notice_tween.is_valid():
+		_notice_tween.kill()
+	_notice_tween = create_tween()
+	_notice_tween.tween_interval(1.1)
+	_notice_tween.tween_property(_time_notice, "modulate:a", 0.0, 0.7)
+
+var _notice_tween: Tween
 
 
 # ------------------------------------------------ Estado de entrada (único) --

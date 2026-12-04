@@ -102,13 +102,17 @@ calçada │ estacion. │ circ. │ circ. │ ciclovia │ canteiro │ ciclovi
 - **8 placas verticais** de referência brasileira: 2× **R-1 PARE** (só nas
   aproximações da rua), 2× orientação de via, 2× travessia de pedestres
   (A-32b) e 2× velocidade máxima (R-19).
-- **20 postes** de iluminação padronizados (avenida e rua): base tronco-cônica
-  com plinto, mastro esbelto com anéis, **braço curvo tipo "cobra"** e
-  luminária afilada com **difusor amarelo-âmbar**. O braço aponta **sempre para
-  o eixo da via**, nunca para a calçada.
-- **Iluminação real dos postes**: um pool de até 10 `OmniLight3D` quentes
-  reatribuídas aos postes mais próximos do jogador — acende ao anoitecer e
-  apaga de dia (custo constante no renderer Compatibility).
+- **28 postes** de iluminação padronizados: 20 nas calçadas (avenida e rua) e
+  **8 no canteiro central** da avenida. Base tronco-cônica com plinto, mastro
+  esbelto com anéis, **braço curvo tipo "cobra"** e luminária afilada com
+  **difusor amarelo-âmbar** (~2800 K). O braço aponta **sempre para a pista**.
+- **Iluminação noturna real e consistente** (`ScenarioLights`): **uma
+  `SpotLight3D` persistente por poste** (cone para baixo, poça de luz natural),
+  acionada **exclusivamente pelo horário** — todos os postes ficam ligados a
+  noite inteira e desligados de dia, **independentemente da posição do jogador
+  ou da câmera**. As superfícies horizontais são divididas em **tiles (~10 m)**
+  para que a luz alcance toda a via com o limite padrão do renderer
+  Compatibility (60 FPS).
 
 ### Residências
 
@@ -135,7 +139,7 @@ O cenário é modular e separado por responsabilidade:
 | `scripts/scenario/scenario_kit.gd` | Materiais compartilhados (reaproveita `TextureFactory` e o shader de fachada). |
 | `scripts/scenario/scenario_builder.gd` | Constrói asfalto, calçadas, canteiro, ciclovias, marcações, casas, vegetação, postes, semáforos, placas e paredão; gera a colisão. |
 | `scripts/scenario/scenario_world.gd` | `extends CityWorld`; preenche `CityMapData` (vias, cruzamentos, quadras, POIs) e monta o grafo/GPS, o ciclo dia/noite e o ponto de nascimento. |
-| `scripts/scenario/scenario_lights.gd` | Pool de `OmniLight3D` quentes reatribuídas aos postes mais próximos do jogador; acende à noite e apaga de dia. |
+| `scripts/scenario/scenario_lights.gd` | Uma `SpotLight3D` persistente por poste, ligada/desligada **só pelo horário** (nunca por distância); acende à noite e apaga de dia. |
 
 ### Desempenho
 
@@ -168,6 +172,7 @@ retornam 0 (não há tráfego nem pedestres).
 | `Ctrl` | Agachar (mantém) |
 | `Alt` | Furtivo (alterna) |
 | `Espaço` | Pular / parkour contextual |
+| `N` | **Atalho de hora** — alterna Noite → Anoitecer → Dia → Amanhecer (para testar a iluminação sem esperar) |
 | `M` | Abrir/fechar o mapa completo (painel centralizado; libera o cursor) |
 | Mouse | Câmera (no jogo) / clique em estabelecimento (mapa aberto) |
 | `Esc` | Fecha o mapa (quando aberto) / libera o cursor (no jogo) |
