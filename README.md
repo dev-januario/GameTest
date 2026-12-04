@@ -3,7 +3,7 @@
 Protótipo de mundo aberto 3D, single-player, câmera em terceira pessoa.
 **Godot 4.x + GDScript + renderer Compatibility** (roda em PCs básicos).
 
-> **Escopo atual: Módulo 03 — Cidade 25 km², Mapa e GPS.** A cidade fictícia é
+> **Escopo atual: Módulo 04 — Geografia e Malha Urbana.** A cidade fictícia é
 > gerada por código a partir de uma semente, com **5.000 × 5.000 m = 25 km²**,
 > **litoral de 800 m** (80 m de praia + 720 m de mar com limite físico) e um
 > **rio** sinuoso de 60 m com pontes. Inclui limites físicos nos quatro lados,
@@ -13,6 +13,16 @@ Protótipo de mundo aberto 3D, single-player, câmera em terceira pessoa.
 > categoria, ícones uniformes e seleção de estabelecimentos por mouse) e
 > **GPS por ruas**.
 > A fundação e todos os sistemas de movimentação anteriores foram preservados.
+>
+> **Geografia variada (Módulo 04):** o terreno deixou de ser plano. Um
+> `TerrainHeightfield` gera **relevo contínuo de 0 a ~39 m** (colinas, encostas,
+> vales e depressões), plano no miolo urbano e aterrado no litoral. As ruas
+> **acompanham o terreno** (986 de 1264 trechos em aclive/declive, inclinação
+> máx. ~15%), a **malha viária é irregular** (espaçamento e ângulos variados,
+> quarteirões de 36 a 248 m, **avenidas diagonais**), há **ferrovia com 32
+> passagens de nível**, pontes sobre o rio e um viaduto. Vias, calçadas, prédios,
+> tráfego, pedestres, mobiliário, chão físico, minimapa, mapa e GPS consultam a
+> **mesma** altura do terreno — nada flutua nem afunda.
 
 ---
 
@@ -40,7 +50,7 @@ Os scripts procuram o Godot em `$GODOT`, no `PATH` ou no binário local.
 godot --headless --path . --editor --quit                          # importa/valida
 godot --headless --path . --script tools/validate_project.gd       # fundação
 godot --headless --path . --script tools/validate_movement.gd      # movimentação
-godot --headless --path . --script tools/validate_city.gd          # dados da cidade
+godot --headless --path . --script tools/validate_city.gd          # dados da cidade (vias, água, relevo, POIs, rotas)
 godot --headless --path . --script tools/validate_city_runtime.gd  # streaming/minimapa/GPS
 godot --headless --path . --script tools/validate_time.gd          # escala de tempo
 godot --path .                                                     # roda o jogo
@@ -73,14 +83,18 @@ godot --path . --script tools/capture_city_views.gd -- --out=/tmp/city
 > seleção de destino do GPS agora acontecem pela tecla **M**.
 >
 > **Mapa completo (M):** painel branco centralizado ocupando **90% da largura e
-> da altura**, dividido em **duas colunas** — (esquerda) o **mapa**, com ~72% da
-> área interna, alinhado à esquerda, usando toda a altura e **sem nenhum painel
-> sobreposto**; (direita) a **coluna lateral** com ~27% da área interna,
-> organizada verticalmente com as **informações do ponto de interesse** no topo
-> (ícone, nome, categoria, descrição, região, botões *Definir destino GPS* e
-> *Limpar rota*) e a **legenda** (ícone + nome + descrição por categoria) abaixo,
-> com rolagem independente. A largura da coluna lateral é proporcional (entre
-> 260 e 380 px) e se ajusta a diferentes resoluções. Recursos do mapa:
+> da altura**, dividido em **duas colunas independentes** — (esquerda) o
+> **mapa**, com **~72% da largura interna** (faixa 70–75%), usando toda a altura
+> e **sem nenhum painel sobreposto**; (direita) a **coluna lateral** com **~27%
+> da largura interna** (faixa 25–30%), organizada verticalmente com as
+> **informações do ponto de interesse** no topo (ícone, nome, categoria,
+> descrição, região, botões *Definir destino GPS* e *Limpar rota*) e a **legenda**
+> (ícone + nome + descrição por categoria) logo abaixo, em `ScrollContainer`
+> próprio (rolagem independente, sem mover o mapa). A largura da coluna lateral é
+> proporcional (entre 260 e 380 px) e se ajusta a diferentes resoluções. **Enquanto
+> o mapa está aberto, os widgets de gameplay (minimapa, título, relógio, painel de
+> debug e dica) ficam ocultos**, para nenhum painel cobrir a representação
+> geográfica; ao fechar, tudo volta. Recursos do mapa:
 > **zoom** com scroll do mouse e botões (− / + / ⤢), ancorado no cursor e
 > limitado ao território; **clustering** de POIs no zoom afastado (ícones
 > individuais ao aproximar); ícones de tamanho uniforme com cor por categoria;
@@ -90,12 +104,100 @@ godot --path . --script tools/capture_city_views.gd -- --out=/tmp/city
 > o mouse volta a ser capturado e o personagem responde imediatamente — o estado
 > de entrada é controlado em um único lugar (a HUD).
 >
-> **Cidade insular:** o mundo deixou de ser um retângulo. A malha urbana ocupa
-> uma **ilha de contorno irregular** (baías, enseadas e praias no leste), cercada
-> de mar, com **quadras menores** (malha de 150 m, ~140 m de quadra) e
-> estabelecimentos distribuídos por afinidade de bairro. A mesma máscara de ilha
-> alimenta vias, quadras, prédios, chão físico, minimapa e mapa — todos
-> concordam entre si.
+> **Cidade insular com relevo:** o mundo deixou de ser um retângulo plano. A
+> malha urbana ocupa uma **ilha de contorno irregular** (baías, enseadas e praias
+> no leste), cercada de mar, sobre um **relevo contínuo**. Os quarteirões variam
+> de **36 a 248 m** (malha irregular, não uma grade uniforme), com avenidas
+> diagonais e ruas que sobem e descem. A mesma máscara de ilha e o mesmo campo de
+> altura alimentam vias, quadras, prédios, chão físico, minimapa, mapa e GPS —
+> todos concordam entre si.
+
+---
+
+## Geografia e malha urbana (Módulo 04)
+
+O ambiente urbano deixou de ser uma grade plana. Três peças novas sustentam a
+variação, e todas consultam a mesma fonte de verdade.
+
+### `TerrainHeightfield` — o relevo
+
+`scripts/city/terrain_heightfield.gd` gera um **campo de altura contínuo** de
+0 a ~39 m sobre os 5 × 5 km (grade de 25 m, 201 × 201 amostras), a partir de
+ruído de valor em 4 oitavas + ridges + depressões. Regras do modelo:
+
+- **Miolo urbano plano** (a cidade nasce legível no centro);
+- **aterrado no litoral** (altura → 0 na praia, sobe ~320 m adentro);
+- **vale suave** ao longo do rio;
+- altura nunca negativa em terra (a lógica de água continua válida).
+
+`height_at(Vector2)` devolve a altitude por interpolação bilinear; `slope_deg()`
+e `normal_at()` apoiam o desenho. **Tudo** que é colocado no mundo lê daqui:
+
+| Sistema | Como usa o relevo |
+|---|---|
+| Vias | `ya`/`yb` = altura do terreno nas duas pontas (rampa real) |
+| Calçadas / meio-fio | topo em `height_at + CURB_HEIGHT` |
+| Prédios | `base_y` = altura do lote |
+| Chão físico | malha e colisão trimesh com a altura exata das quinas |
+| Tráfego / pedestres / mobiliário | posicionados em `height_at` |
+| Minimapa / mapa / GPS | altitudes coerentes com a malha |
+
+### `RoadNetworkBuilder` — a malha irregular
+
+`scripts/city/road_network_builder.gd` troca a grade uniforme por um **lattice
+irregular**:
+
+- **espaçamento variável** entre linhas (0,72×–1,34×) → quarteirões curtos,
+  longos, largos e estreitos;
+- **nós deslocados por ruído** de baixa frequência → vias com curvas e ângulos
+  variados (nada de eixos paralelos eternos);
+- cada via é um **segmento curto** entre dois nós, com altitude do terreno;
+- **avenidas diagonais** cruzam a malha em ângulos não-ortogonais;
+- **ferrovia** atravessa a cidade com passagens de nível;
+- anel viário na borda de terra e marginal na orla;
+- **rede de segurança** de mão única: se um trecho fica inalcançável, as vias
+  incidentes viram mão dupla (o grafo do GPS permanece 100% alcançável).
+
+As quadras são o **retângulo inscrito** no quadrilátero de nós (nenhum lote
+invade a pista, mesmo com vias tortas) e quadras cortadas por diagonal viram
+área aberta.
+
+### `RoadGeometry` — geometria compartilhada
+
+`scripts/city/road_geometry.gd` é o ponto único de cálculo de pista, calçada,
+meio-fio, faixa e colisão. **Toda superfície é subdividida** (passo ~6 m no
+comprimento, ~2,5 m na largura) e amostra `height_at()` em cada vértice — por
+isso o asfalto acompanha curvas, aclives e declives sem flutuar nem afundar.
+Visual e física usam os mesmos números (o que se vê é o que se pisa).
+
+### Infraestrutura viária (Módulo 06)
+
+- **Asfalto por hierarquia:** rodovia/arterial/avenida/comercial têm tons
+  distintos (`CityKit.asphalt_for_class`), então a categoria é visível no mundo.
+- **Calçadas com largura por categoria** (`RoadGeometry.sidewalk_width`):
+  avenidas ~3 m, residenciais ~1,6 m — com **meio-fio** (parede vertical) e
+  colisão própria.
+- **Sinalização horizontal** (`RoadMarkings`): linha central (amarela contínua
+  em arteriais, tracejada nas demais), divisórias de faixa, faixas de pedestres
+  (zebra), linhas de retenção e demarcação de estacionamento — tudo colado ao
+  relevo.
+- **Canteiro central** em arteriais/rodovias.
+- **Lombadas** com geometria e colisão em degraus baixos (não "salta").
+- **Sinalização vertical:** placas PARE (vermelhas) e velocidade máxima.
+- **Iluminação pública LED branca (~4500 K)** em todas as categorias, com
+  espaçamento por hierarquia. As luzes reais (OmniLight3D) são um **pool de até
+  12**, reatribuídas aos postes mais próximos do jogador — custo constante
+  independente do tamanho da cidade.
+- **Consistência mapa↔mundo:** o mapa usa a mesma classificação para colorir e
+  dimensionar as vias (rodovia amarela, avenida/arterial branca larga, ruas
+  brancas finas).
+
+### Ferrovia, pontes e viaduto
+
+A ferrovia é **infraestrutura física e visual** (trilhos, dormentes, passagens
+de nível) — sem circulação de trens nesta etapa. As pontes sobre o rio usam
+tabuleiro ao longo da via, e o viaduto é um elevado curto apoiado no relevo
+local. Todos têm colisão caminhável.
 
 ---
 

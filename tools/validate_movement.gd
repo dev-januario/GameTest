@@ -410,6 +410,7 @@ func _test_jump() -> void:
 	_check(_player.is_on_floor(), "14c. Aterrissa após o pulo")
 
 
+
 func _test_parkour_medium() -> void:
 	var arena := _arena.get_node("Arena")
 	var front: Vector3 = arena.get_landmark("medium_obstacle_front")

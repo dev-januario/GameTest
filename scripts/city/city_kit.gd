@@ -32,6 +32,16 @@ var sand: StandardMaterial3D
 var foam: StandardMaterial3D
 var seabed: StandardMaterial3D
 var riverbed: StandardMaterial3D
+var asphalt_avenue: StandardMaterial3D
+var asphalt_highway: StandardMaterial3D
+var asphalt_commercial: StandardMaterial3D
+var median_grass: StandardMaterial3D
+var bump_yellow: StandardMaterial3D
+var sign_pole: StandardMaterial3D
+var sign_red: StandardMaterial3D
+var sign_white: StandardMaterial3D
+var sign_blue: StandardMaterial3D
+var lamp_led: StandardMaterial3D
 
 var _built: bool = false
 
@@ -68,6 +78,24 @@ func ensure_built() -> void:
 	foam = _mat(Color(0.82, 0.85, 0.87), 0.88)
 	seabed = _mat(Color(0.14, 0.26, 0.30), 0.98)
 	riverbed = _mat(Color(0.22, 0.26, 0.24), 0.98)
+	# Asfalto por hierarquia: avenidas/rodovias mais claras (mais tráfego,
+	# desgaste), ruas mais escuras. Dá identidade visual sem mudar geometria.
+	asphalt_avenue = _mat(Color(0.20, 0.205, 0.215), 0.95)
+	asphalt_highway = _mat(Color(0.225, 0.23, 0.24), 0.94)
+	asphalt_commercial = _mat(Color(0.175, 0.178, 0.188), 0.96)
+	median_grass = _mat(Color(0.28, 0.40, 0.22), 0.97)
+	bump_yellow = _mat(Color(0.80, 0.66, 0.18), 0.86)
+	sign_pole = _mat(Color(0.42, 0.43, 0.46), 0.6, 0.4)
+	sign_red = _mat(Color(0.72, 0.10, 0.10), 0.7)
+	sign_white = _mat(Color(0.92, 0.92, 0.90), 0.75)
+	sign_blue = _mat(Color(0.12, 0.28, 0.62), 0.72)
+	# Luminária LED branca (≈4000–5000 K): leve toque frio, emissiva.
+	lamp_led = StandardMaterial3D.new()
+	lamp_led.albedo_color = Color(0.93, 0.96, 1.0)
+	lamp_led.emission_enabled = true
+	lamp_led.emission = Color(0.90, 0.94, 1.0)
+	lamp_led.emission_energy_multiplier = 2.4
+	lamp_led.roughness = 0.4
 	# Material emissivo para marcar os POIs no mundo (azul-claro, igual ao mapa).
 	poi_glow = StandardMaterial3D.new()
 	poi_glow.albedo_color = Color(0.62, 0.86, 1.0)
@@ -75,6 +103,19 @@ func ensure_built() -> void:
 	poi_glow.emission = Color(0.42, 0.72, 1.0)
 	poi_glow.emission_energy_multiplier = 1.6
 	poi_glow.roughness = 0.4
+
+
+## Material de asfalto conforme a categoria (identidade visual da hierarquia).
+func asphalt_for_class(road_class: int) -> StandardMaterial3D:
+	match road_class:
+		CityTypes.RoadClass.HIGHWAY:
+			return asphalt_highway
+		CityTypes.RoadClass.ARTERIAL, CityTypes.RoadClass.AVENUE:
+			return asphalt_avenue
+		CityTypes.RoadClass.COMMERCIAL:
+			return asphalt_commercial
+		_:
+			return asphalt
 
 
 func _mat(color: Color, roughness: float, metallic: float = 0.0) -> StandardMaterial3D:

@@ -22,6 +22,9 @@ static func generate(cfg: CityConfig) -> CityMapData:
 	IslandBuilder.build(cfg, data)
 	# O rio só existe sobre terra: recorta-o ao contorno da ilha.
 	IslandBuilder.clip_river_to_island(data)
+	# Relevo: campo de altura contínuo. As vias precisam dele para subir e
+	# descer com o terreno — por isso é gerado ANTES da malha viária.
+	data.terrain = TerrainHeightfield.build(cfg, data)
 	RoadNetworkBuilder.new().build(cfg, data)
 	DistrictPlanner.new().plan(cfg, data)
 	BuildingGenerator.new().build(cfg, data)
@@ -63,7 +66,7 @@ static func _relocate_spawn_to_urban_core(data: CityMapData) -> void:
 		var score := float(count) * 10.0 - pos.distance_to(center) * 0.01
 		if score > best_score:
 			best_score = score
-			best_spot = Vector3(pos.x, 0.2, pos.y)
+			best_spot = Vector3(pos.x, data.height_at(pos) + 0.3, pos.y)
 	# Só aceita a mudança se o novo ponto é realmente urbano.
 	if best_score > -INF and not data.is_water(Vector2(best_spot.x, best_spot.z)):
 		data.spawn_point = best_spot

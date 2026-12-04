@@ -35,6 +35,7 @@ const BLOCK_COLOR := Color(0.80, 0.79, 0.76)
 const PARK_COLOR := Color(0.66, 0.80, 0.62)
 const ROAD_COLOR := Color(1.00, 1.00, 1.00)
 const HIGHWAY_COLOR := Color(1.00, 0.93, 0.72)
+const AVENUE_COLOR := Color(1.00, 0.98, 0.90)
 const ROUTE_COLOR := Color(0.98, 0.52, 0.10)
 const PLAYER_COLOR := Color(0.15, 0.45, 0.95)
 const SELECT_COLOR := Color(0.98, 0.70, 0.10)
@@ -603,6 +604,7 @@ func _draw_map() -> void:
 		var col := PARK_COLOR if block.get("park", false) else BLOCK_COLOR
 		_draw_world_rect(r, col)
 	_draw_roads()
+	_draw_railways()
 
 	# Rota ativa (laranja), por baixo dos ícones.
 	if _gps != null and _gps.is_active():
@@ -729,11 +731,38 @@ func _draw_roads() -> void:
 	for road in _data.roads:
 		var a: Vector2 = road["a"]
 		var b: Vector2 = road["b"]
-		var is_highway := int(road["class"]) == CityTypes.RoadClass.HIGHWAY
-		var col := HIGHWAY_COLOR if is_highway else ROAD_COLOR
+		var cls := int(road.get("class", CityTypes.RoadClass.STREET))
+		# Hierarquia visível no mapa: rodovia (amarela), arterial/avenida
+		# (branca mais larga), ruas (branca fina).
+		var col := ROAD_COLOR
+		if cls == CityTypes.RoadClass.HIGHWAY:
+			col = HIGHWAY_COLOR
+		elif cls == CityTypes.RoadClass.ARTERIAL or cls == CityTypes.RoadClass.AVENUE:
+			col = AVENUE_COLOR
 		# Largura da via acompanha o zoom, com mínimo legível.
 		var w := clampf(float(road.get("width", 6.0)) * ppm, 0.8, 26.0)
 		_canvas.draw_line(_world_to_screen(a), _world_to_screen(b), col, w)
+
+
+## Ferrovia: linha tracejada escura com "dormentes" curtos, por cima das
+## ruas (deixa claro que há passagens de nível).
+func _draw_railways() -> void:
+	if _data.railways.is_empty():
+		return
+	var rail_col := Color(0.24, 0.20, 0.16)
+	for railway in _data.railways:
+		var pts: PackedVector2Array = railway["points"]
+		for k in range(1, pts.size()):
+			var p0 := _world_to_screen(pts[k - 1])
+			var p1 := _world_to_screen(pts[k])
+			_canvas.draw_line(p0, p1, rail_col, 2.0)
+			# Dormentes perpendiculares.
+			var dir := (p1 - p0)
+			if dir.length() < 1.0:
+				continue
+			var n := Vector2(-dir.y, dir.x).normalized() * 2.2
+			var mid := (p0 + p1) * 0.5
+			_canvas.draw_line(mid - n, mid + n, rail_col, 1.2)
 
 
 const DISTRICT_TINT := {

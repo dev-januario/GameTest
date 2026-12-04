@@ -342,6 +342,7 @@ func _do_jump() -> void:
 	_state.change(MovementStateMachine.State.JUMP)
 
 
+
 func _update_horizontal(delta: float) -> void:
 	var input_dir := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var direction := Vector3(input_dir.x, 0.0, input_dir.y).rotated(Vector3.UP, _spring_arm.rotation.y)

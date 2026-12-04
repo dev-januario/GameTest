@@ -234,12 +234,13 @@ func _upload() -> void:
 		var yaw := atan2(fwd.x, fwd.y)
 		var basis := Basis(Vector3.UP, yaw)
 		var length: float = car["length"]
+		var ground := data.height_at(center)
 		_body_mm.multimesh.set_instance_transform(i, Transform3D(
 			basis * Basis.from_scale(Vector3(1.9, 0.62, length)),
-			Vector3(center.x, 0.45, center.y)))
+			Vector3(center.x, ground + 0.45, center.y)))
 		_cabin_mm.multimesh.set_instance_transform(i, Transform3D(
 			basis * Basis.from_scale(Vector3(1.6, 0.55, length * 0.5)),
-			Vector3(center.x, 1.0, center.y)))
+			Vector3(center.x, ground + 1.0, center.y)))
 		var c: Color = car["color"]
 		_body_mm.multimesh.set_instance_color(i, c)
 		_cabin_mm.multimesh.set_instance_color(i, Color(0.10, 0.12, 0.16))

@@ -174,12 +174,13 @@ func _upload(delta: float) -> void:
 		# Balanço sutil ao andar (bob vertical).
 		var bob := absf(sin(float(ped["phase"]))) * 0.03
 		var basis := Basis(Vector3.UP, yaw)
+		var ground := data.height_at(center)
 		_body_mm.multimesh.set_instance_transform(i, Transform3D(
 			basis * Basis.from_scale(Vector3(0.42, 0.95 * h, 0.26)),
-			Vector3(center.x, 0.50 * h + bob, center.y)))
+			Vector3(center.x, ground + 0.50 * h + bob, center.y)))
 		_head_mm.multimesh.set_instance_transform(i, Transform3D(
 			basis * Basis.from_scale(Vector3(0.20, 0.22, 0.20)),
-			Vector3(center.x, 1.06 * h + bob, center.y)))
+			Vector3(center.x, ground + 1.06 * h + bob, center.y)))
 		_body_mm.multimesh.set_instance_color(i, ped["color"])
 	for i in range(count, MAX_PEDS):
 		_body_mm.multimesh.set_instance_transform(i, _hidden())

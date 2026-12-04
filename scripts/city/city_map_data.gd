@@ -17,7 +17,10 @@ var chunk_size: float = 250.0
 var spawn_point: Vector3 = Vector3(0.0, 0.2, 0.0)
 
 ## Vias: {id, a: Vector2, b: Vector2, class: int, width: float, one_way: bool,
-##        dir: Vector2, name: String, lanes: int, elevated: bool, bridge: bool}
+##        dir: Vector2, name: String, lanes: int, elevated: bool, bridge: bool,
+##        ya: float, yb: float, tunnel: bool, viaduct: bool}
+## `ya`/`yb` são as altitudes (m) do terreno nas pontas — a rua acompanha o
+## relevo em rampa. `tunnel`/`viaduct` marcam trechos fora do nível do chão.
 var roads: Array[Dictionary] = []
 ## Cruzamentos: {id, pos: Vector2, roads: Array[int], district: int,
 ##               signal: bool, roundabout: bool}
@@ -55,9 +58,21 @@ var viaduct_park_zone: Rect2 = Rect2()
 ## Fonte ÚNICA de verdade da forma da cidade. Vazio = cidade retangular legada.
 var island: Dictionary = {}
 
+## Relevo: campo de altura contínuo (TerrainHeightfield). Fonte única da
+## altitude do terreno consultada por vias, prédios, chão, mapa e GPS.
+var terrain: TerrainHeightfield = null
+## Ferrovias: {id, points: PackedVector2Array, width: float, elevated: bool,
+##   y: float, level_crossings: Array[Dictionary]}
+var railways: Array[Dictionary] = []
+
 
 func bounds() -> Rect2:
 	return Rect2(Vector2(-extent_x * 0.5, -extent_z * 0.5), Vector2(extent_x, extent_z))
+
+
+## Altitude do terreno (m) num ponto XZ do mundo. 0 se não houver relevo.
+func height_at(point: Vector2) -> float:
+	return terrain.height_at(point) if terrain != null else 0.0
 
 
 func chunks_x() -> int:

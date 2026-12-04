@@ -1,14 +1,17 @@
 extends Node3D
 class_name CityChunk
-## Converte os dados de UM chunk em geometria.
+## Converte os dados de UM chunk em geometria, seguindo o relevo.
 ##
-## Desempenho (renderer Compatibility):
-##  - prédios: um único MultiMeshInstance3D por chunk (1 draw call) com
-##    variação de fachada por INSTANCE_CUSTOM;
-##  - calçadas, faixas, postes, árvores, placas: MultiMesh por categoria;
-##  - colisão: um StaticBody3D por chunk com caixas (só em chunks próximos);
-##  - detalhe (sinalização, mobiliário, árvores, placas de POI) só em chunks
-##    próximos: é o LOD em granularidade de chunk.
+## PROMPT 04: a malha deixou de ser uma grade plana. Agora:
+##  - a pista, a calçada e a colisão de cada via são polígonos que SOBEM e
+##    DESÇEM com o terreno (altitude lida do TerrainHeightfield);
+##  - prédios são apoiados na altitude local do lote;
+##  - a ferrovia (trilhos, dormentes, passagens de nível) é desenhada;
+##  - as superfícies usam ArrayMesh (não caixas alinhadas aos eixos), então
+##    vias diagonais e curvas funcionam.
+##
+## Desempenho: MultiMesh por categoria; pista e calçadas usam uma malha única
+## por chunk.
 
 var chunk_index: Vector2i = Vector2i.ZERO
 var detailed: bool = false
@@ -19,27 +22,16 @@ var _kit: CityKit
 var _rect: Rect2
 var _collision_body: StaticBody3D
 var _water_material: ShaderMaterial
-## Retângulos de leito de água dentro deste chunk (recebem colisão rasa).
 var _seabed_rects: Array[Rect2] = []
-## Leito plano do rio (colisão rasa, sempre atravessável).
 var _riverbed_rects: Array[Rect2] = []
 var _sea_barriers: Array[Rect2] = []
 var _deep_sea_rects: Array[Rect2] = []
 
-## Profundidade do leito do MAR na faixa rasa (m abaixo do nível da rua).
-## Precisa ser MENOR que o step_height do jogador (0,32 m) para que ele
-## consiga sair da água andando — enquanto não houver natação.
 const WATER_BED_DEPTH: float = -0.25
-## Profundidade do leito do rio (m abaixo do nível da rua).
-## Deve ficar BEM ABAIXO do step_height do jogador (0,32 m) para que ele consiga
-## entrar e sair da água andando enquanto não houver natação. Usar 0,30 deixava
-## só 0,02 m de margem e o jogador ficava preso na margem com a física real;
-## 0,15 m garante subida confortável (a profundidade VISUAL vem do shader).
 const RIVER_BED_DEPTH: float = 0.15
-## Largura (m) da faixa rasa onde se pode entrar no mar a partir da praia.
 const WADE_WIDTH: float = 6.0
-## Altura (m) da barreira invisível no limite da faixa rasa.
 const WADE_BARRIER_HEIGHT: float = 6.0
+const TERRAIN_CELL: float = 25.0
 
 
 func build(data: CityMapData, index: Vector2i, kit: CityKit, want_detail: bool) -> void:
@@ -53,15 +45,20 @@ func build(data: CityMapData, index: Vector2i, kit: CityKit, want_detail: bool) 
 
 	_build_water()
 	_build_roads()
+	_build_medians()
 	_build_sidewalks()
 	_build_buildings()
 	_build_parks_and_parking()
 	_build_special_structures()
+	_build_railways()
 	if detailed:
-		_build_markings()
-		_build_street_furniture()
 		_build_poi_markers()
-		# Mobiliário urbano (postes, semáforos, placas, lixeiras) do chunk.
+		var marks := RoadMarkings.new()
+		marks.name = "Markings"
+		add_child(marks)
+		marks.build_for_rect(_data, _kit, _rect)
+		_build_speed_bumps()
+		_build_vertical_signs()
 		var furn := StreetFurniture.new()
 		furn.name = "Furniture"
 		add_child(furn)
@@ -93,17 +90,14 @@ func _build_coast() -> void:
 	var beach: Rect2 = _data.coast.get("beach_rect", Rect2())
 	var sea: Rect2 = _data.coast.get("sea_rect", Rect2())
 
-	# Areia.
 	var beach_patch := beach.intersection(_rect)
 	if beach_patch.size.x > 0.1 and beach_patch.size.y > 0.1:
 		add_child(_box_mesh(beach_patch, -0.05, 0.18, _kit.sand))
-		# Espuma na linha da água (faixa clara junto ao mar).
 		var foam := _foam_strip(beach, sea)
 		var foam_patch := foam.intersection(_rect)
 		if foam_patch.size.x > 0.1 and foam_patch.size.y > 0.1:
 			add_child(_box_mesh(foam_patch, 0.14, 0.05, _kit.foam))
 
-	# Superfície do mar.
 	var sea_patch := sea.intersection(_rect)
 	if sea_patch.size.x > 0.1 and sea_patch.size.y > 0.1:
 		var water := MeshInstance3D.new()
@@ -113,19 +107,8 @@ func _build_coast() -> void:
 		water.material_override = _get_water_material()
 		water.position = Vector3(sea_patch.get_center().x, 0.0, sea_patch.get_center().y)
 		add_child(water)
-		# Leito profundo (visual, dá profundidade vista da praia) + colisão.
-		# A colisão impede cair ao infinito se o jogador chegar aqui por
-		# teleporte/depuração; a recuperação de fora-de-limites do CityWorld
-		# o devolve à praia.
 		add_child(_box_mesh(sea_patch, -3.4, 0.2, _kit.seabed))
 		_deep_sea_rects.append(sea_patch)
-		# Faixa rasa junto à praia: o jogador pode molhar os pés e sair
-		# andando. Além dela, uma barreira impede atravessar o oceano a pé.
-		#
-		# IMPORTANTE: a faixa e a barreira vêm do retângulo GLOBAL em
-		# data.coast e são recortadas por chunk. Calculá-las a partir do
-		# pedaço de mar DESTE chunk criava uma faixa rasa nova a cada 60 m
-		# (uma "prainha" no meio do oceano, com colisão solta).
 		var wade := (coast_wade_rect() as Rect2).intersection(_rect)
 		if wade.size.x > 0.1 and wade.size.y > 0.1:
 			add_child(_box_mesh(wade, WATER_BED_DEPTH - 0.2, 0.2, _kit.seabed))
@@ -135,61 +118,20 @@ func _build_coast() -> void:
 			_sea_barriers.append(barrier)
 
 
-## Leito do rio: uma única caixa rasa.
-##
-## Tentativas anteriores (leito de 3 m, degraus, rampas inclinadas) prendiam o
-## jogador ou geravam centenas de colisores. A solução robusta é um leito
-## plano a RIVER_BED_DEPTH (0,30 m), abaixo do step_height (0,32 m): o
-## jogador entra, atravessa e sai andando sempre. A profundidade "visual" vem
-## do shader da água, não da geometria.
 func _add_river_bed(rect: Rect2) -> void:
 	var bed_y := -RIVER_BED_DEPTH - 0.2
 	add_child(_box_mesh(rect, bed_y, 0.2, _kit.riverbed))
 	_riverbed_rects.append(rect)
 
 
-## Faixa rasa global (vem de data.coast, recortada por chunk).
 func coast_wade_rect() -> Rect2:
 	return _data.coast.get("wade_rect", Rect2())
 
 
-## Barreira global no limite da faixa rasa (recortada por chunk).
 func coast_barrier_rect() -> Rect2:
 	return _data.coast.get("barrier_rect", Rect2())
 
 
-## Faixa rasa (a partir da areia) onde o jogador pode entrar na água.
-func _wade_strip(sea: Rect2) -> Rect2:
-	var depth := minf(WADE_WIDTH, sea.size.x if sea.size.x < sea.size.y else sea.size.y)
-	match String(_data.coast.get("side", "east")):
-		"west":
-			return Rect2(sea.position, Vector2(depth, sea.size.y))
-		"north":
-			return Rect2(sea.position, Vector2(sea.size.x, depth))
-		"south":
-			return Rect2(Vector2(sea.position.x, sea.end.y - depth), Vector2(sea.size.x, depth))
-		_:
-			# Leste: o mar começa na borda da praia (sea.position.x). A faixa
-			# rasa precisa ficar AQUI, não no fim do mar.
-			return Rect2(sea.position, Vector2(depth, sea.size.y))
-
-
-## Barreira fina no limite da faixa rasa (impede atravessar o mar a pé).
-func _wade_barrier(sea: Rect2) -> Rect2:
-	var depth := minf(WADE_WIDTH, sea.size.x if sea.size.x < sea.size.y else sea.size.y)
-	var t := 0.6
-	match String(_data.coast.get("side", "east")):
-		"west":
-			return Rect2(Vector2(sea.position.x + depth, sea.position.y), Vector2(t, sea.size.y))
-		"north":
-			return Rect2(Vector2(sea.position.x, sea.position.y + depth), Vector2(sea.size.x, t))
-		"south":
-			return Rect2(Vector2(sea.position.x, sea.end.y - depth - t), Vector2(sea.size.x, t))
-		_:
-			return Rect2(Vector2(sea.position.x + depth, sea.position.y), Vector2(t, sea.size.y))
-
-
-## Faixa estreita de espuma na divisa entre areia e mar.
 func _foam_strip(beach: Rect2, sea: Rect2) -> Rect2:
 	var side := String(_data.coast.get("side", "east"))
 	var width := 2.5
@@ -218,16 +160,11 @@ func _get_water_material() -> ShaderMaterial:
 func _build_river() -> void:
 	if _data.river.is_empty() or not bool(_data.river.get("enabled", false)):
 		return
-	var width := float(_data.river.get("width", 0.0))
 	for water in _data.river.get("water_rects", []):
 		var patch := (water as Rect2).intersection(_rect)
 		if patch.size.x <= 0.1 or patch.size.y <= 0.1:
 			continue
-		# Leito do rio com margens inclinadas em degraus: água mais funda no
-		# centro, mas sempre atravessável a pé (sem natação). Cada degrau fica
-		# abaixo do step_height do jogador, então entra e sai sem prender.
 		_add_river_bed(patch)
-		# Superfície da água.
 		var surface := MeshInstance3D.new()
 		var plane := PlaneMesh.new()
 		plane.size = patch.size
@@ -235,34 +172,46 @@ func _build_river() -> void:
 		surface.material_override = _get_water_material()
 		surface.position = Vector3(patch.get_center().x, -1.1, patch.get_center().y)
 		add_child(surface)
-
-	# Pontes nas vias que cruzam o rio.
 	_build_bridges()
 
 
 func _build_bridges() -> void:
 	for bridge in _data.river.get("bridges", []):
-		var z := float(bridge.get("z", 0.0))
-		var width := float(bridge.get("width", 12.0))
-		# Extensão da ponte: cobre o leito do rio nesta altura.
-		var span := _river_span_at(z)
-		if span.size.x <= 0.1:
+		var a: Vector2 = bridge.get("a", Vector2.ZERO)
+		var b: Vector2 = bridge.get("b", Vector2.ZERO)
+		if a == Vector2.ZERO and b == Vector2.ZERO:
 			continue
-		var patch := span.intersection(_rect)
-		if patch.size.x <= 0.1:
+		var road := {"a": a, "b": b, "width": float(bridge.get("width", 10.0))}
+		if not _rect.intersects(RoadGeometry.road_aabb(road)):
 			continue
-		# Tabuleiro elevado sobre o rio.
-		add_child(_box_mesh(patch, 0.0, 0.45, _kit.asphalt_light))
-		# Guarda-corpo dos dois lados.
-		var rail_n := Rect2(Vector2(patch.position.x, z - width * 0.5),
-			Vector2(patch.size.x, 0.3))
-		var rail_s := Rect2(Vector2(patch.position.x, z + width * 0.5 - 0.3),
-			Vector2(patch.size.x, 0.3))
-		add_child(_box_mesh(rail_n, 0.45, 0.9, _kit.metal))
-		add_child(_box_mesh(rail_s, 0.45, 0.9, _kit.metal))
+		var quad := RoadGeometry.road_quad_xz(road)
+		var verts := PackedVector3Array([
+			Vector3(quad[0].x, 0.45, quad[0].y),
+			Vector3(quad[1].x, 0.45, quad[1].y),
+			Vector3(quad[2].x, 0.45, quad[2].y),
+			Vector3(quad[3].x, 0.45, quad[3].y),
+		])
+		add_child(_mesh_from_quads([verts], _kit.asphalt_light, "BridgeDeck"))
+		_add_rail(quad[0], quad[1], 0.45, 0.9)
+		_add_rail(quad[3], quad[2], 0.45, 0.9)
 
 
-## Extensão em X ocupada pelo rio na altura z.
+func _add_rail(p0: Vector2, p1: Vector2, base: float, height: float) -> void:
+	var mid := (p0 + p1) * 0.5
+	var dir := (p1 - p0)
+	var length := dir.length()
+	if length < 0.1:
+		return
+	var mi := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(length, height, 0.25)
+	box.material = _kit.metal
+	mi.mesh = box
+	mi.position = Vector3(mid.x, base + height * 0.5, mid.y)
+	mi.rotation.y = atan2(dir.y, dir.x)
+	add_child(mi)
+
+
 func _river_span_at(z: float) -> Rect2:
 	var min_x := INF
 	var max_x := -INF
@@ -276,7 +225,6 @@ func _river_span_at(z: float) -> Rect2:
 	return Rect2(Vector2(min_x, z - 1.0), Vector2(max_x - min_x, 2.0))
 
 
-## Limite físico invisível no fim do mar.
 func _build_sea_wall() -> void:
 	if _data.coast.is_empty():
 		return
@@ -303,27 +251,106 @@ func _build_sea_wall() -> void:
 # ------------------------------------------------------------- Vias ------
 
 func _build_roads() -> void:
+	# Pista subdividida seguindo o relevo, com asfalto POR CATEGORIA (identidade
+	# visual da hierarquia viária). Agrupa por classe para poucas draw calls.
+	var by_mat: Dictionary = {}   # material_key -> Array[quad]
 	for road in _data.roads:
-		if bool(road.get("elevated", false)):
+		if bool(road.get("elevated", false)) or bool(road.get("bridge", false)):
 			continue
-		if bool(road.get("bridge", false)):
-			continue  # o tabuleiro da ponte é gerado em _build_bridges
-		var strip := _road_strip(road)
-		var patch := strip.intersection(_rect)
-		if patch.size.x <= 0.01 or patch.size.y <= 0.01:
+		if bool(road.get("tunnel", false)):
 			continue
-		add_child(_box_mesh(patch, 0.02, 0.02, _kit.asphalt))
+		if not _rect.intersects(RoadGeometry.road_aabb(road)):
+			continue
+		var cls := int(road.get("class", CityTypes.RoadClass.STREET))
+		var key := cls
+		if not by_mat.has(key):
+			by_mat[key] = []
+		for q in RoadGeometry.road_quads_3d(road, _data):
+			(by_mat[key] as Array).append(q)
+	var idx := 0
+	for key in by_mat:
+		var quads: Array = by_mat[key]
+		if quads.is_empty():
+			continue
+		var typed: Array[PackedVector3Array] = []
+		for q in quads:
+			typed.append(q)
+		add_child(_mesh_from_quads(typed, _kit.asphalt_for_class(int(key)),
+			"RoadSurface_%d" % idx))
+		idx += 1
 
 
-func _road_strip(road: Dictionary) -> Rect2:
-	var a: Vector2 = road["a"]
-	var b: Vector2 = road["b"]
-	var half_w := float(road["width"]) * 0.5
-	if absf(b.x - a.x) < 0.01:
-		return Rect2(Vector2(a.x - half_w, minf(a.y, b.y)),
-			Vector2(half_w * 2.0, absf(b.y - a.y)))
-	return Rect2(Vector2(minf(a.x, b.x), a.y - half_w),
-		Vector2(absf(b.x - a.x), half_w * 2.0))
+func _build_sidewalks() -> void:
+	var quads: Array[PackedVector3Array] = []
+	var curbs: Array[PackedVector3Array] = []
+	for road in _data.roads:
+		if bool(road.get("elevated", false)) or bool(road.get("bridge", false)):
+			continue
+		if bool(road.get("tunnel", false)):
+			continue
+		if not _rect.intersects(RoadGeometry.road_aabb(road)):
+			continue
+		for side in [1.0, -1.0]:
+			for seg in RoadGeometry.sidewalk_quads_3d(road, side, _data):
+				var c := _poly_center(seg)
+				if _data.is_water(Vector2(c.x, c.z)):
+					continue
+				quads.append(seg)
+			for face in RoadGeometry.curb_quads_3d(road, side, _data):
+				var cf := _poly_center(face)
+				if _data.is_water(Vector2(cf.x, cf.z)):
+					continue
+				curbs.append(face)
+	if not quads.is_empty():
+		add_child(_mesh_from_quads(quads, _kit.sidewalk, "Sidewalks"))
+	if not curbs.is_empty():
+		add_child(_mesh_from_quads(curbs, _kit.curb, "Curbs"))
+
+
+func _poly_center(poly: PackedVector3Array) -> Vector3:
+	var acc := Vector3.ZERO
+	for p in poly:
+		acc += p
+	return acc / float(maxi(1, poly.size()))
+
+
+func _mesh_from_quads(quads: Array[PackedVector3Array], mat: Material,
+		node_name: String) -> MeshInstance3D:
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var indices := PackedInt32Array()
+	for quad in quads:
+		if quad.size() < 4:
+			continue
+		var base := verts.size()
+		var n := (quad[1] - quad[0]).cross(quad[3] - quad[0])
+		n = n.normalized() if n.length_squared() > 0.0001 else Vector3.UP
+		# A NORMAL deve apontar para CIMA (pista/calçada/faixa são horizontais).
+		# Com a normal para baixo a superfície fica sem luz solar e aparece
+		# PRETA. O winding NÃO muda (o mesmo usado no chão, que é visível).
+		if n.y < 0.0:
+			n = -n
+		for p in quad:
+			verts.append(p)
+			normals.append(n)
+		indices.append(base)
+		indices.append(base + 1)
+		indices.append(base + 2)
+		indices.append(base)
+		indices.append(base + 2)
+		indices.append(base + 3)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	am.surface_set_material(0, mat)
+	var mi := MeshInstance3D.new()
+	mi.name = node_name
+	mi.mesh = am
+	return mi
 
 
 func _box_mesh(rect: Rect2, y: float, height: float, mat: Material) -> MeshInstance3D:
@@ -334,38 +361,6 @@ func _box_mesh(rect: Rect2, y: float, height: float, mat: Material) -> MeshInsta
 	mi.mesh = box
 	mi.position = Vector3(rect.get_center().x, y + height * 0.5, rect.get_center().y)
 	return mi
-
-
-# --------------------------------------------------------- Calçadas ------
-
-func _build_sidewalks() -> void:
-	var sw := CityTypes.SIDEWALK_WIDTH
-	var h := CityTypes.CURB_HEIGHT
-	for road in _data.roads:
-		if bool(road.get("elevated", false)) or bool(road.get("bridge", false)):
-			continue
-		var a: Vector2 = road["a"]
-		var b: Vector2 = road["b"]
-		var half_w := float(road["width"]) * 0.5
-		var vertical := absf(b.x - a.x) < 0.01
-		var edges: Array[Rect2] = []
-		if vertical:
-			var y0 := minf(a.y, b.y)
-			var y1 := maxf(a.y, b.y)
-			edges.append(Rect2(Vector2(a.x - half_w - sw, y0), Vector2(sw, y1 - y0)))
-			edges.append(Rect2(Vector2(a.x + half_w, y0), Vector2(sw, y1 - y0)))
-		else:
-			var x0 := minf(a.x, b.x)
-			var x1 := maxf(a.x, b.x)
-			edges.append(Rect2(Vector2(x0, a.y - half_w - sw), Vector2(x1 - x0, sw)))
-			edges.append(Rect2(Vector2(x0, a.y + half_w), Vector2(x1 - x0, sw)))
-		for edge in edges:
-			var patch := edge.intersection(_rect)
-			if patch.size.x <= 0.05 or patch.size.y <= 0.05:
-				continue
-			if _data.is_water(patch.get_center()):
-				continue
-			add_child(_box_mesh(patch, 0.0, h, _kit.sidewalk))
 
 
 # --------------------------------------------------------- Prédios -------
@@ -389,9 +384,10 @@ func _build_buildings() -> void:
 		var r: Rect2 = b["rect"]
 		var h := float(b["height"])
 		var center := r.get_center()
+		var base_y := float(b.get("base_y", _data.height_at(center)))
 		mm.multimesh.set_instance_transform(i, Transform3D(
 			Basis.from_scale(Vector3(r.size.x, h, r.size.y)),
-			Vector3(center.x, h * 0.5, center.y)))
+			Vector3(center.x, base_y + h * 0.5, center.y)))
 		var color: Color = b["color"]
 		mm.multimesh.set_instance_custom_data(i,
 			Color(color.r, color.g, color.b, float(b["glass"])))
@@ -401,59 +397,47 @@ func _build_buildings() -> void:
 	_build_style_details(in_chunk)
 
 
-
-## Detalhes que distinguem os estilos: telhado inclinado nas casas, toldo nas
-## lojas, torre nas igrejas, caixa d'água nos sobrados e chaminés no
-## industrial. Tudo em MultiMesh, 1 draw call por tipo.
 func _build_style_details(buildings: Array[Dictionary]) -> void:
-	var pitched: Array[Transform3D] = []     # telhado de duas águas
-	var awnings: Array[Transform3D] = []     # toldo de loja
-	var spires: Array[Transform3D] = []      # torre de igreja
-	var tanks: Array[Transform3D] = []       # caixa d'água
-	var chimneys: Array[Transform3D] = []    # chaminé industrial
+	var pitched: Array[Transform3D] = []
+	var awnings: Array[Transform3D] = []
+	var spires: Array[Transform3D] = []
+	var tanks: Array[Transform3D] = []
+	var chimneys: Array[Transform3D] = []
 
 	for b in buildings:
 		var r: Rect2 = b["rect"]
 		var h := float(b["height"])
 		var c := r.get_center()
+		var base_y := float(b.get("base_y", _data.height_at(c)))
 		var style := String(b.get("style", "generic"))
 		match style:
 			"house", "terrace":
-				# Telhado inclinado: caixa achatada girada 45° sobre a laje.
 				var roof_h := minf(3.0, h * 0.35)
 				pitched.append(Transform3D(
 					Basis.from_scale(Vector3(r.size.x * 0.78, roof_h, r.size.y * 0.78)),
-					Vector3(c.x, h + roof_h * 0.4, c.y)))
+					Vector3(c.x, base_y + h + roof_h * 0.4, c.y)))
 			"shopfront", "mixed":
-				# Toldo sobre a fachada voltada para a rua.
 				var front: Vector2 = b["front"]
 				var off := front * (r.size.y * 0.5 - 0.6)
 				awnings.append(Transform3D(
 					Basis.from_scale(Vector3(r.size.x * 0.9, 0.22, 1.8)),
-					Vector3(c.x + off.x, 3.2, c.y + off.y)))
+					Vector3(c.x + off.x, base_y + 3.2, c.y + off.y)))
 			"apartment":
-				# Caixa d'água no topo.
 				tanks.append(Transform3D(
 					Basis.from_scale(Vector3(1.6, 1.4, 1.6)),
-					Vector3(c.x + r.size.x * 0.2, h + 0.7, c.y + r.size.y * 0.2)))
+					Vector3(c.x + r.size.x * 0.2, base_y + h + 0.7, c.y + r.size.y * 0.2)))
 			"warehouse":
-				# Chaminé alta.
 				chimneys.append(Transform3D(
 					Basis.from_scale(Vector3(1.1, 9.0, 1.1)),
-					Vector3(c.x, h + 4.5, c.y)))
+					Vector3(c.x, base_y + h + 4.5, c.y)))
 			"tower":
-				# Coroamento de cobertura (ar-condicionado).
 				tanks.append(Transform3D(
 					Basis.from_scale(Vector3(r.size.x * 0.5, 0.9, r.size.y * 0.5)),
-					Vector3(c.x, h + 0.45, c.y)))
+					Vector3(c.x, base_y + h + 0.45, c.y)))
 			"church":
-				# Torre sineira: corpo alto e esguio.
 				spires.append(Transform3D(
 					Basis.from_scale(Vector3(3.2, h * 1.5, 3.2)),
-					Vector3(c.x, h * 0.75, c.y)))
-	# Igrejas: uma a cada N quadras, em quadra com praça (marcador de bairro).
-	if not _data.blocks.is_empty():
-		pass
+					Vector3(c.x, base_y + h * 0.75, c.y)))
 
 	_mm_opt(pitched, _kit.roof_tile, "PitchedRoofs")
 	_mm_opt(awnings, _kit.awning, "Awnings")
@@ -471,6 +455,7 @@ func _mm_opt(transforms: Array[Transform3D], material: Material, node_name: Stri
 		mm.multimesh.set_instance_transform(i, transforms[i])
 	add_child(mm)
 
+
 func _build_roof_details(buildings: Array[Dictionary]) -> void:
 	var mm := _kit.make_multimesh(_kit.unit_box(), _kit.concrete, buildings.size())
 	mm.name = "Roofs"
@@ -478,11 +463,201 @@ func _build_roof_details(buildings: Array[Dictionary]) -> void:
 	for b in buildings:
 		var r: Rect2 = b["rect"]
 		var h := float(b["height"])
+		var c := r.get_center()
+		var base_y := float(b.get("base_y", _data.height_at(c)))
 		mm.multimesh.set_instance_transform(idx, Transform3D(
 			Basis.from_scale(Vector3(r.size.x + 0.5, 0.25, r.size.y + 0.5)),
-			Vector3(r.get_center().x, h + 0.12, r.get_center().y)))
+			Vector3(c.x, base_y + h + 0.12, c.y)))
 		idx += 1
 	add_child(mm)
+
+
+# ------------------------------------------------- Canteiro central -------
+
+## Canteiro central (median) de arteriais/rodovias: faixa gramada elevada entre
+## os sentidos. Só em vias largas e retas o bastante para não invadir as faixas.
+func _build_medians() -> void:
+	var quads: Array[PackedVector3Array] = []
+	var sw := 1.4
+	for road in _data.roads:
+		if bool(road.get("bridge", false)) or bool(road.get("tunnel", false)):
+			continue
+		var prof := RoadGeometry.paint_profile(int(road.get("class", CityTypes.RoadClass.STREET)))
+		if not bool(prof["median"]):
+			continue
+		if not _rect.intersects(RoadGeometry.road_aabb(road)):
+			continue
+		var dir := RoadGeometry.direction(road)
+		var nrm := RoadGeometry.normal(road)
+		var a: Vector2 = road["a"]
+		var b: Vector2 = road["b"]
+		var length := a.distance_to(b)
+		if length < 30.0:
+			continue
+		# Trecho central (deixa as bocas dos cruzamentos livres).
+		var p0 := 12.0
+		var p1 := length - 12.0
+		var step := RoadGeometry.LENGTH_STEP
+		var p := p0
+		while p < p1:
+			var c0 := a + dir * p
+			var c1 := a + dir * minf(p + step, p1)
+			var q := PackedVector3Array([
+				Vector3(c0.x - nrm.x * sw, 0.0, c0.y - nrm.y * sw),
+				Vector3(c1.x - nrm.x * sw, 0.0, c1.y - nrm.y * sw),
+				Vector3(c1.x + nrm.x * sw, 0.0, c1.y + nrm.y * sw),
+				Vector3(c0.x + nrm.x * sw, 0.0, c0.y + nrm.y * sw),
+			])
+			for k in 4:
+				var pt := Vector2(q[k].x, q[k].z)
+				q[k] = Vector3(pt.x, _data.height_at(pt) + CityTypes.CURB_HEIGHT + 0.05, pt.y)
+			quads.append(q)
+			p += step
+	if quads.is_empty():
+		return
+	add_child(_mesh_from_quads(quads, _kit.median_grass, "Medians"))
+
+
+# ----------------------------------------------------- Lombadas -----------
+
+## Lombadas (redutores de velocidade) em ruas residenciais/comerciais: uma
+## rampa de duas faces com colisão, baixa o suficiente para não "saltar".
+func _build_speed_bumps() -> void:
+	var mesh_quads: Array[PackedVector3Array] = []
+	for road in _data.roads:
+		if bool(road.get("bridge", false)) or bool(road.get("tunnel", false)):
+			continue
+		var cls := int(road.get("class", CityTypes.RoadClass.STREET))
+		if cls != CityTypes.RoadClass.RESIDENTIAL and cls != CityTypes.RoadClass.STREET \
+				and cls != CityTypes.RoadClass.COMMERCIAL:
+			continue
+		if not _rect.intersects(RoadGeometry.road_aabb(road)):
+			continue
+		var a: Vector2 = road["a"]
+		var b: Vector2 = road["b"]
+		var length := a.distance_to(b)
+		if length < 70.0:
+			continue
+		var dir := RoadGeometry.direction(road)
+		var nrm := RoadGeometry.normal(road)
+		var half := float(road["width"]) * 0.5
+		# Uma lombada a cada ~90 m, a partir de 45 m.
+		var p := 45.0
+		while p < length - 45.0:
+			var c := a + dir * p
+			if _rect.has_point(c) and not _data.is_water(c):
+				_add_bump_mesh(mesh_quads, c, dir, nrm, half, road)
+			p += 90.0
+	if not mesh_quads.is_empty():
+		add_child(_mesh_from_quads(mesh_quads, _kit.bump_yellow, "SpeedBumps"))
+
+
+## Lombada: prisma de duas rampas (subida/descida) com topo plano curto.
+func _add_bump_mesh(out: Array[PackedVector3Array], c: Vector2, dir: Vector2,
+		nrm: Vector2, half: float, road: Dictionary) -> void:
+	var run := 1.6      # comprimento de cada rampa
+	var top := 0.9      # topo plano
+	var hgt := 0.12     # altura (moderada)
+	var y0 := _data.height_at(c)
+	# 3 faixas: sobe, topo, desce.
+	var segs := [
+		{"d0": -run - top * 0.5, "d1": -top * 0.5, "h0": 0.0, "h1": hgt},
+		{"d0": -top * 0.5, "d1": top * 0.5, "h0": hgt, "h1": hgt},
+		{"d0": top * 0.5, "d1": run + top * 0.5, "h0": hgt, "h1": 0.0},
+	]
+	for seg in segs:
+		var c0: Vector2 = c + dir * float(seg["d0"])
+		var c1: Vector2 = c + dir * float(seg["d1"])
+		var h0: float = y0 + float(seg["h0"]) + RoadGeometry.ROAD_LIFT
+		var h1: float = y0 + float(seg["h1"]) + RoadGeometry.ROAD_LIFT
+		out.append(PackedVector3Array([
+			Vector3(c0.x - nrm.x * half, h0, c0.y - nrm.y * half),
+			Vector3(c1.x - nrm.x * half, h1, c1.y - nrm.y * half),
+			Vector3(c1.x + nrm.x * half, h1, c1.y + nrm.y * half),
+			Vector3(c0.x + nrm.x * half, h0, c0.y + nrm.y * half),
+		]))
+
+
+# ------------------------------------------------ Sinalização vertical ----
+
+## Placas verticais (padrão brasileiro): PARE (octógono vermelho), velocidade
+## máxima (círculo), travessia de pedestres. Em MultiMesh por tipo.
+func _build_vertical_signs() -> void:
+	var stop_plates: Array[Transform3D] = []
+	var speed_plates: Array[Transform3D] = []
+	var poles: Array[Transform3D] = []
+	var plates_white: Array[Transform3D] = []
+	for node in _data.intersections:
+		var pos: Vector2 = node["pos"]
+		if _data.is_water(pos) or not _rect.has_point(pos):
+			continue
+		if not bool(node.get("signal", false)):
+			continue
+		var gy := _data.height_at(pos)
+		# Placa PARE aproximando o cruzamento por uma via não-preferencial.
+		var roads: Array = node["roads"]
+		if roads.is_empty():
+			continue
+		var road := _road_by_id(int(roads[0]))
+		if road.is_empty():
+			continue
+		var dir := RoadGeometry.direction(road)
+		var nrm := RoadGeometry.normal(road)
+		var half := float(road["width"]) * 0.5
+		var side := -1.0 if pos.distance_to(road["a"]) < pos.distance_to(road["b"]) else 1.0
+		var base := pos + dir * 6.0 * side + nrm * (half + 0.8)
+		var by := _data.height_at(base)
+		poles.append(Transform3D(Basis.from_scale(Vector3(0.08, 2.4, 0.08)),
+			Vector3(base.x, by + 1.2, base.y)))
+		stop_plates.append(Transform3D(
+			Basis(Vector3.UP, atan2(dir.x, dir.y)) * Basis.from_scale(Vector3(0.7, 0.7, 0.06)),
+			Vector3(base.x, by + 2.1, base.y)))
+	# Velocidade: placas em vias residenciais/comerciais (30/40 km/h).
+	for road in _data.roads:
+		if bool(road.get("bridge", false)) or bool(road.get("tunnel", false)):
+			continue
+		var cls := int(road.get("class", CityTypes.RoadClass.STREET))
+		if cls != CityTypes.RoadClass.RESIDENTIAL and cls != CityTypes.RoadClass.COMMERCIAL:
+			continue
+		var a: Vector2 = road["a"]
+		var b: Vector2 = road["b"]
+		var length := a.distance_to(b)
+		if length < 80.0:
+			continue
+		var dir := RoadGeometry.direction(road)
+		var nrm := RoadGeometry.normal(road)
+		var half := float(road["width"]) * 0.5
+		var p := 40.0
+		while p < length - 40.0:
+			var base := a + dir * p + nrm * (half + 0.7)
+			if _rect.has_point(base) and not _data.is_water(base):
+				var by := _data.height_at(base)
+				poles.append(Transform3D(Basis.from_scale(Vector3(0.07, 2.2, 0.07)),
+					Vector3(base.x, by + 1.1, base.y)))
+				speed_plates.append(Transform3D(
+					Basis(Vector3.UP, atan2(dir.x, dir.y)) * Basis.from_scale(Vector3(0.6, 0.6, 0.06)),
+					Vector3(base.x, by + 1.95, base.y)))
+			p += 120.0
+	_mm_add(poles, _kit.sign_pole, "SignPoles")
+	_mm_add(stop_plates, _kit.sign_red, "StopSigns")
+	_mm_add(speed_plates, _kit.sign_white, "SpeedSigns")
+
+
+func _mm_add(transforms: Array[Transform3D], material: Material, node_name: String) -> void:
+	if transforms.is_empty():
+		return
+	var mm := _kit.make_multimesh(_kit.unit_box(), material, transforms.size())
+	mm.name = node_name
+	for i in transforms.size():
+		mm.multimesh.set_instance_transform(i, transforms[i])
+	add_child(mm)
+
+
+func _road_by_id(id: int) -> Dictionary:
+	for road in _data.roads:
+		if int(road["id"]) == id:
+			return road
+	return {}
 
 
 # ----------------------------------------------------- Parque / pátio ----
@@ -496,10 +671,11 @@ func _build_parks_and_parking() -> void:
 		var patch := r.intersection(_rect)
 		if patch.size.x <= 0.5 or patch.size.y <= 0.5:
 			continue
+		var base_y := float(block.get("base_y", _data.height_at(patch.get_center())))
 		if block.get("park", false):
-			add_child(_box_mesh(patch, 0.0, 0.12, _kit.grass))
+			add_child(_box_mesh(patch, base_y + 0.02, 0.12, _kit.grass))
 		elif block.get("parking", false):
-			add_child(_box_mesh(patch, 0.0, 0.10, _kit.parking))
+			add_child(_box_mesh(patch, base_y + 0.02, 0.10, _kit.parking))
 
 
 # ------------------------------------------------ Estruturas especiais ---
@@ -564,165 +740,108 @@ func _add_ramp(center: Vector2, length: float, width: float, height: float, dir:
 func _build_roundabout() -> void:
 	if _data.roundabout_radius <= 0.0:
 		return
-	var center: Vector2 = _data.roundabout_center
-	if not _rect.grow(_data.roundabout_radius).has_point(center):
+	var c := _data.roundabout_center
+	var r := _data.roundabout_radius
+	if not _rect.intersects(Rect2(c - Vector2(r, r), Vector2(r * 2.0, r * 2.0))):
 		return
-	var island := MeshInstance3D.new()
+	var disc := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
-	cyl.top_radius = _data.roundabout_radius * 0.55
-	cyl.bottom_radius = _data.roundabout_radius * 0.55
-	cyl.height = 0.35
-	cyl.radial_segments = 20
-	cyl.material = _kit.grass
-	island.mesh = cyl
-	island.position = Vector3(center.x, 0.17, center.y)
-	add_child(island)
+	cyl.top_radius = r
+	cyl.bottom_radius = r
+	cyl.height = 0.06
+	cyl.radial_segments = 24
+	cyl.material = _kit.asphalt_light
+	disc.mesh = cyl
+	disc.position = Vector3(c.x, _data.height_at(c) + 0.04, c.y)
+	add_child(disc)
+	var isl := MeshInstance3D.new()
+	var cyl2 := CylinderMesh.new()
+	cyl2.top_radius = r * 0.45
+	cyl2.bottom_radius = r * 0.45
+	cyl2.height = 0.5
+	cyl2.radial_segments = 16
+	cyl2.material = _kit.grass
+	isl.mesh = cyl2
+	isl.position = Vector3(c.x, _data.height_at(c) + 0.25, c.y)
+	add_child(isl)
 
 
 func _build_trevos() -> void:
 	for t in _data.trevos:
 		var center: Vector2 = t["center"]
-		if not _rect.grow(120.0).has_point(center):
+		if not _rect.intersects(Rect2(center - Vector2(30, 30), Vector2(60, 60))):
 			continue
-		var a: Vector2 = t["ramp_a"]
-		var b: Vector2 = t["ramp_b"]
-		var mid := (a + b) * 0.5
-		var mi := MeshInstance3D.new()
-		var box := BoxMesh.new()
-		box.size = Vector3(7.5, 0.05, a.distance_to(b))
-		box.material = _kit.asphalt_light
-		mi.mesh = box
-		mi.position = Vector3(mid.x, 0.06, mid.y)
-		mi.rotation.y = atan2(b.x - a.x, b.y - a.y)
-		add_child(mi)
+		var a: Vector2 = t.get("ramp_a", center)
+		var b: Vector2 = t.get("ramp_b", center)
+		var road := {"a": a, "b": b, "width": 5.0, "class": CityTypes.RoadClass.ACCESS}
+		var quads := RoadGeometry.road_quads_3d(road, _data)
+		add_child(_mesh_from_quads(quads, _kit.asphalt_light, "TrevoRamp"))
 
 
-# ------------------------------------------------------- Sinalização -----
+# ---------------------------------------------------------- Ferrovia ------
 
-func _build_markings() -> void:
-	var dashes: Array[Transform3D] = []
-	for road in _data.roads:
-		if bool(road.get("elevated", false)) or bool(road.get("bridge", false)):
-			continue
-		if int(road["class"]) == CityTypes.RoadClass.ACCESS:
-			continue
-		var a: Vector2 = road["a"]
-		var b: Vector2 = road["b"]
-		var vertical := absf(b.x - a.x) < 0.01
-		var start := minf(a.y, b.y) if vertical else minf(a.x, b.x)
-		var end := maxf(a.y, b.y) if vertical else maxf(a.x, b.x)
-		var p := start
-		while p < end:
-			var point := Vector2(a.x, p) if vertical else Vector2(p, a.y)
-			if _rect.has_point(point):
-				var size := Vector3(0.16, 0.02, 2.6) if vertical else Vector3(2.6, 0.02, 0.16)
-				dashes.append(Transform3D(Basis.from_scale(size),
-					Vector3(point.x, 0.05, point.y)))
-			p += 8.0
-	if not dashes.is_empty():
-		var mm := _kit.make_multimesh(_kit.unit_box(), _kit.marking_white, dashes.size())
-		mm.name = "Markings"
-		for i in dashes.size():
-			mm.multimesh.set_instance_transform(i, dashes[i])
-		add_child(mm)
-
-	var crossings: Array[Transform3D] = []
-	for node in _data.intersections:
-		var pos: Vector2 = node["pos"]
-		if not _rect.has_point(pos):
-			continue
-		var base := Vector3(pos.x, 0.06, pos.y)
-		for i in 5:
-			var offset := (float(i) - 2.0) * 0.9
-			crossings.append(Transform3D(Basis.from_scale(Vector3(0.5, 0.02, 3.0)),
-				base + Vector3(offset, 0.0, 6.0)))
-			crossings.append(Transform3D(Basis.from_scale(Vector3(0.5, 0.02, 3.0)),
-				base + Vector3(offset, 0.0, -6.0)))
-	if not crossings.is_empty():
-		var cm := _kit.make_multimesh(_kit.unit_box(), _kit.crosswalk, crossings.size())
-		cm.name = "Crosswalks"
-		for i in crossings.size():
-			cm.multimesh.set_instance_transform(i, crossings[i])
-		add_child(cm)
-
-
-# -------------------------------------------------- Mobiliário urbano ----
-
-func _build_street_furniture() -> void:
-	var poles: Array[Transform3D] = []
-	var lamps: Array[Transform3D] = []
-	for road in _data.roads:
-		if int(road["class"]) != CityTypes.RoadClass.AVENUE \
-				and int(road["class"]) != CityTypes.RoadClass.COMMERCIAL:
-			continue
-		if bool(road.get("bridge", false)):
-			continue
-		var a: Vector2 = road["a"]
-		var b: Vector2 = road["b"]
-		var vertical := absf(b.x - a.x) < 0.01
-		var half_w := float(road["width"]) * 0.5 + 1.2
-		var start := minf(a.y, b.y) if vertical else minf(a.x, b.x)
-		var end := maxf(a.y, b.y) if vertical else maxf(a.x, b.x)
-		var p := start
-		while p < end:
-			var point := Vector2(a.x + half_w, p) if vertical else Vector2(p, a.y + half_w)
-			if _rect.has_point(point) and not _data.is_water(point):
-				poles.append(Transform3D(Basis.from_scale(Vector3(0.16, 7.0, 0.16)),
-					Vector3(point.x, 3.5, point.y)))
-				lamps.append(Transform3D(Basis.from_scale(Vector3(0.55, 0.22, 0.55)),
-					Vector3(point.x, 7.05, point.y)))
-			p += 34.0
-	if not poles.is_empty():
-		var pm := _kit.make_multimesh(_kit.unit_box(), _kit.metal_dark, poles.size())
-		pm.name = "LampPoles"
-		for i in poles.size():
-			pm.multimesh.set_instance_transform(i, poles[i])
-		add_child(pm)
-		var lm := _kit.make_multimesh(_kit.unit_box(), _kit.poi_glow, lamps.size())
-		lm.name = "LampHeads"
-		for i in lamps.size():
-			lm.multimesh.set_instance_transform(i, lamps[i])
-		add_child(lm)
-	_build_trees()
+func _build_railways() -> void:
+	for railway in _data.railways:
+		var points: PackedVector2Array = railway["points"]
+		var half := float(railway.get("width", 6.0)) * 0.5
+		var rail_a: Array[PackedVector3Array] = []
+		var rail_b: Array[PackedVector3Array] = []
+		var sleepers: Array[Transform3D] = []
+		for k in range(1, points.size()):
+			var p0 := points[k - 1]
+			var p1 := points[k]
+			if not (_rect.grow(20.0).has_point(p0) or _rect.grow(20.0).has_point(p1)):
+				continue
+			var dir := (p1 - p0).normalized()
+			var n := Vector2(-dir.y, dir.x)
+			var gauge := 1.5
+			rail_a.append(_rail_strip(p0, p1, n * gauge, 0.18))
+			rail_b.append(_rail_strip(p0, p1, n * -gauge, 0.18))
+			var seg_len := p0.distance_to(p1)
+			var steps := maxi(1, int(seg_len / 6.0))
+			for s in steps:
+				var t := (float(s) + 0.5) / float(steps)
+				var sp := p0.lerp(p1, t)
+				if not _rect.has_point(sp):
+					continue
+				var y := _data.height_at(sp)
+				sleepers.append(Transform3D(
+					Basis(Vector3.UP, atan2(dir.y, dir.x)) * Basis.from_scale(
+						Vector3(0.4, 0.12, half * 2.0)),
+					Vector3(sp.x, y + 0.06, sp.y)))
+		if not rail_a.is_empty():
+			add_child(_mesh_from_quads(rail_a, _kit.metal_dark, "RailsA"))
+			add_child(_mesh_from_quads(rail_b, _kit.metal_dark, "RailsB"))
+		if not sleepers.is_empty():
+			var sm := _kit.make_multimesh(_kit.unit_box(), _kit.trunk, sleepers.size())
+			sm.name = "Sleepers"
+			for i in sleepers.size():
+				sm.multimesh.set_instance_transform(i, sleepers[i])
+			add_child(sm)
+		for crossing in railway.get("level_crossings", []):
+			var pos: Vector2 = crossing["pos"]
+			if not _rect.has_point(pos):
+				continue
+			var y := _data.height_at(pos)
+			var plate := Rect2(pos - Vector2(4, 4), Vector2(8, 8))
+			add_child(_box_mesh(plate, y + 0.02, 0.05, _kit.asphalt_light))
 
 
-func _build_trees() -> void:
-	var trunks: Array[Transform3D] = []
-	var crowns: Array[Transform3D] = []
-	for idx in _data.blocks_in_chunk(chunk_index):
-		var block: Dictionary = _data.blocks[int(idx)]
-		var r: Rect2 = block["rect"]
-		if not block.get("park", false) or not _rect.intersects(r):
-			continue
-		var step := 11.0
-		var x := r.position.x + 4.0
-		while x < r.end.x - 4.0:
-			var z := r.position.y + 4.0
-			while z < r.end.y - 4.0:
-				if _rect.has_point(Vector2(x, z)):
-					var jitter := Vector2(sin(x * 1.7 + z) * 1.5, cos(z * 1.3 + x) * 1.5)
-					var base := Vector3(x + jitter.x, 0.0, z + jitter.y)
-					trunks.append(Transform3D(Basis.from_scale(Vector3(0.28, 2.4, 0.28)),
-						base + Vector3(0, 1.2, 0)))
-					crowns.append(Transform3D(Basis.from_scale(Vector3(3.0, 3.4, 3.0)),
-						base + Vector3(0, 3.6, 0)))
-				z += step
-			x += step
-	if trunks.is_empty():
-		return
-	var tm := _kit.make_multimesh(_kit.unit_box(), _kit.trunk, trunks.size())
-	tm.name = "Trunks"
-	for i in trunks.size():
-		tm.multimesh.set_instance_transform(i, trunks[i])
-	add_child(tm)
-	var cm := _kit.make_multimesh(_kit.unit_box(), _kit.foliage, crowns.size())
-	cm.name = "Crowns"
-	for i in crowns.size():
-		cm.multimesh.set_instance_transform(i, crowns[i])
-	add_child(cm)
+func _rail_strip(p0: Vector2, p1: Vector2, offset: Vector2, width: float) -> PackedVector3Array:
+	var a := p0 + offset
+	var b := p1 + offset
+	var n := Vector2(-(b - a).y, (b - a).x).normalized() * width
+	var ya := _data.height_at(a) + 0.16
+	var yb := _data.height_at(b) + 0.16
+	return PackedVector3Array([
+		Vector3(a.x - n.x, ya, a.y - n.y),
+		Vector3(b.x - n.x, yb, b.y - n.y),
+		Vector3(b.x + n.x, yb, b.y + n.y),
+		Vector3(a.x + n.x, ya, a.y + n.y),
+	])
 
 
-# ----------------------------------------------------------- POIs --------
+# ------------------------------------------------- POIs (detalhe) --------
 
 func _build_poi_markers() -> void:
 	var markers: Array[Transform3D] = []
@@ -731,8 +850,9 @@ func _build_poi_markers() -> void:
 		var pos: Vector3 = poi["pos"]
 		if not _rect.has_point(Vector2(pos.x, pos.z)):
 			continue
+		var y := _data.height_at(Vector2(pos.x, pos.z))
 		markers.append(Transform3D(Basis.from_scale(Vector3(0.9, 0.35, 0.12)),
-			Vector3(pos.x, 4.0, pos.z)))
+			Vector3(pos.x, y + 4.0, pos.z)))
 	if markers.is_empty():
 		return
 	var mm := _kit.make_multimesh(_kit.unit_box(), _kit.poi_glow, markers.size())
@@ -754,37 +874,37 @@ func _build_collision() -> void:
 			continue
 		var r: Rect2 = b["rect"]
 		var h := float(b["height"])
-		_add_collision_box(Vector3(center.x, h * 0.5, center.y),
+		var base_y := float(b.get("base_y", _data.height_at(center)))
+		_add_collision_box(Vector3(center.x, base_y + h * 0.5, center.y),
 			Vector3(r.size.x, h, r.size.y))
 
-	var sw := CityTypes.SIDEWALK_WIDTH
+	# Calçadas: colisão por subtrecho, com o TOPO exatamente em CURB_HEIGHT acima
+	# do terreno. A base fica no próprio terreno (height_at), então o degrau do
+	# meio-fio tem sempre 0,15 m — independente do relevo.
 	for road in _data.roads:
 		if bool(road.get("elevated", false)) or bool(road.get("bridge", false)):
 			continue
-		var a: Vector2 = road["a"]
-		var b: Vector2 = road["b"]
-		var half_w := float(road["width"]) * 0.5
-		var vertical := absf(b.x - a.x) < 0.01
-		var edges: Array[Rect2] = []
-		if vertical:
-			var y0 := minf(a.y, b.y)
-			var y1 := maxf(a.y, b.y)
-			edges.append(Rect2(Vector2(a.x - half_w - sw, y0), Vector2(sw, y1 - y0)))
-			edges.append(Rect2(Vector2(a.x + half_w, y0), Vector2(sw, y1 - y0)))
-		else:
-			var x0 := minf(a.x, b.x)
-			var x1 := maxf(a.x, b.x)
-			edges.append(Rect2(Vector2(x0, a.y - half_w - sw), Vector2(x1 - x0, sw)))
-			edges.append(Rect2(Vector2(x0, a.y + half_w), Vector2(x1 - x0, sw)))
-		for edge in edges:
-			var patch := edge.intersection(_rect)
-			if patch.size.x <= 0.05 or patch.size.y <= 0.05:
-				continue
-			if _data.is_water(patch.get_center()):
-				continue
-			_add_collision_box(
-				Vector3(patch.get_center().x, CityTypes.CURB_HEIGHT * 0.5, patch.get_center().y),
-				Vector3(patch.size.x, CityTypes.CURB_HEIGHT, patch.size.y))
+		if bool(road.get("tunnel", false)):
+			continue
+		if not _rect.intersects(RoadGeometry.road_aabb(road)):
+			continue
+		for side in [1.0, -1.0]:
+			for seg in RoadGeometry.sidewalk_quads_3d(road, side, _data):
+				var c := _poly_center(seg)
+				if _data.is_water(Vector2(c.x, c.z)):
+					continue
+				var ground := _data.height_at(Vector2(c.x, c.z))
+				var p0 := Vector2(seg[0].x, seg[0].z)
+				var p1 := Vector2(seg[1].x, seg[1].z)
+				var seg_len := p0.distance_to(p1)
+				if seg_len < 0.05:
+					continue
+				var angle := atan2(p1.y - p0.y, p1.x - p0.x)
+				_add_collision_box_rot(
+					Vector3(c.x, ground + CityTypes.CURB_HEIGHT * 0.5, c.z),
+					Vector3(seg_len + 0.15, CityTypes.CURB_HEIGHT,
+						RoadGeometry.sidewalk_width(int(road.get("class", CityTypes.RoadClass.STREET)))),
+					angle)
 
 	for v in _data.viaducts:
 		var start: Vector2 = v["start"]
@@ -804,9 +924,6 @@ func _build_collision() -> void:
 		_add_ramp_collision(Vector2(end.x + float(v["ramp_length"]) * 0.5, end.y),
 			float(v["ramp_length"]), width, height, 1.0)
 
-	# Leitos de água: colisão rasa. O jogador entra na água (afunda até o
-	# leito) e consegue sair caminhando, sem cair no vazio. Natação real fica
-	# para um módulo futuro; por ora a água é rasa e transitável.
 	for rect in _seabed_rects:
 		_add_collision_box(
 			Vector3(rect.get_center().x, WATER_BED_DEPTH - 0.2, rect.get_center().y),
@@ -815,28 +932,76 @@ func _build_collision() -> void:
 		_add_collision_box(
 			Vector3(rect.get_center().x, -RIVER_BED_DEPTH - 0.2, rect.get_center().y),
 			Vector3(rect.size.x, 0.4, rect.size.y))
-	# Fundo do mar profundo (rede de segurança contra queda infinita).
-	# Caixa ESPESSA (4 m): uma caixa fina é atravessada por tunneling quando o
-	# jogador cai rápido (teleporte para o mar). O topo fica em y = -3,3.
 	for rect in _deep_sea_rects:
 		_add_collision_box(
 			Vector3(rect.get_center().x, -5.3, rect.get_center().y),
 			Vector3(rect.size.x, 4.0, rect.size.y))
-	# Barreira no limite da faixa rasa do mar (evita atravessar o oceano a pé).
 	for rect in _sea_barriers:
 		_add_collision_box(
 			Vector3(rect.get_center().x, WADE_BARRIER_HEIGHT * 0.5, rect.get_center().y),
 			Vector3(maxf(rect.size.x, 0.6), WADE_BARRIER_HEIGHT, maxf(rect.size.y, 0.6)))
 
-	# Pontes: tabuleiro caminhável sobre o rio.
 	for bridge in _data.river.get("bridges", []):
-		var z := float(bridge.get("z", 0.0))
-		var span := _river_span_at(z)
-		var patch := span.intersection(_rect)
-		if patch.size.x <= 0.1:
+		var a: Vector2 = bridge.get("a", Vector2.ZERO)
+		var b: Vector2 = bridge.get("b", Vector2.ZERO)
+		if a == Vector2.ZERO and b == Vector2.ZERO:
 			continue
-		_add_collision_box(Vector3(patch.get_center().x, 0.22, z),
-			Vector3(patch.size.x, 0.45, float(bridge.get("width", 12.0))))
+		var road := {"a": a, "b": b, "width": float(bridge.get("width", 10.0))}
+		if not _rect.intersects(RoadGeometry.road_aabb(road)):
+			continue
+		var mid := a.lerp(b, 0.5)
+		_add_collision_box(Vector3(mid.x, 0.22, mid.y),
+			Vector3(a.distance_to(b), 0.45, float(bridge.get("width", 10.0))))
+
+	for railway in _data.railways:
+		var points: PackedVector2Array = railway["points"]
+		for k in range(1, points.size()):
+			var p0 := points[k - 1]
+			var p1 := points[k]
+			if not (_rect.has_point(p0) or _rect.has_point(p1)):
+				continue
+			var mid := p0.lerp(p1, 0.5)
+			var y := _data.height_at(mid)
+			_add_collision_box(Vector3(mid.x, y + 0.02, mid.y),
+				Vector3(maxf(2.0, p0.distance_to(p1)), 0.08, float(railway.get("width", 6.0))))
+
+	# Lombadas: colisão em prisma (rampa) para o jogador/veículo passar por cima.
+	for road in _data.roads:
+		if bool(road.get("bridge", false)) or bool(road.get("tunnel", false)):
+			continue
+		var cls := int(road.get("class", CityTypes.RoadClass.STREET))
+		if cls != CityTypes.RoadClass.RESIDENTIAL and cls != CityTypes.RoadClass.STREET \
+				and cls != CityTypes.RoadClass.COMMERCIAL:
+			continue
+		if not _rect.intersects(RoadGeometry.road_aabb(road)):
+			continue
+		var a: Vector2 = road["a"]
+		var b: Vector2 = road["b"]
+		var length := a.distance_to(b)
+		if length < 70.0:
+			continue
+		var dir := RoadGeometry.direction(road)
+		var nrm := RoadGeometry.normal(road)
+		var half := float(road["width"]) * 0.5
+		var p := 45.0
+		while p < length - 45.0:
+			var c := a + dir * p
+			if _rect.has_point(c) and not _data.is_water(c):
+				_add_bump_collision(c, dir, nrm, half)
+			p += 90.0
+
+
+## Colisão da lombada em 3 degraus baixos (subida, topo, descida) — cada degrau
+## bem abaixo do step_height, então não prende e não "salta".
+func _add_bump_collision(c: Vector2, dir: Vector2, nrm: Vector2, half: float) -> void:
+	var y0 := _data.height_at(c) + RoadGeometry.ROAD_LIFT
+	var steps := [{"d": -1.0, "h": 0.06}, {"d": 0.0, "h": 0.12}, {"d": 1.0, "h": 0.06}]
+	for st in steps:
+		var cc: Vector2 = c + dir * float(st["d"])
+		var h: float = float(st["h"])
+		var ang := atan2(dir.y, dir.x)
+		_add_collision_box_rot(Vector3(cc.x, y0 + h * 0.5, cc.y),
+			Vector3(1.1, h, half * 2.0), ang)
 
 
 func _add_ramp_collision(center: Vector2, length: float, width: float,
@@ -862,6 +1027,19 @@ func _add_collision_box(center: Vector3, size: Vector3) -> void:
 	box.size = size
 	shape.shape = box
 	shape.position = center
+	_collision_body.add_child(shape)
+
+
+## Caixa de colisão girada em torno do eixo Y (para calçadas em vias tortas).
+func _add_collision_box_rot(center: Vector3, size: Vector3, angle: float) -> void:
+	if size.x <= 0.01 or size.y <= 0.01 or size.z <= 0.01:
+		return
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = size
+	shape.shape = box
+	shape.position = center
+	shape.rotation.y = -angle
 	_collision_body.add_child(shape)
 
 

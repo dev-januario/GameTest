@@ -58,6 +58,10 @@ func generate() -> void:
 	IslandBuilder.build(config, data_local)
 	IslandBuilder.clip_river_to_island(data_local)
 
+	_report(0.28, "Esculpindo o relevo…")
+	await get_tree().process_frame
+	data_local.terrain = TerrainHeightfield.build(config, data_local)
+
 	_report(0.35, "Abrindo avenidas e ruas…")
 	await get_tree().process_frame
 	RoadNetworkBuilder.new().build(config, data_local)
@@ -151,6 +155,10 @@ func _build_ground() -> void:
 
 ## Chão da ilha: percorre a grade, funde células de terra em faixas por linha
 ## (descontando o rio) e cria colisão + malha única (ArrayMesh).
+##
+## PROMPT 04: a malha e a colisão agora SEGUEM O RELEVO. Cada célula vira dois
+## triângulos com a altitude do heightfield nas quinas, então o chão sobe e
+## desce como o terreno — sem isso, ruas e prédios "flutuariam".
 func _build_island_ground(ground: StaticBody3D) -> void:
 	var island: Dictionary = data.island
 	var origin: Vector2 = island.get("grid_origin", Vector2.ZERO)
@@ -168,47 +176,52 @@ func _build_island_ground(ground: StaticBody3D) -> void:
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var indices := PackedInt32Array()
-	var y := 0.0
+	var hf: TerrainHeightfield = data.terrain
 
+	# Malha e colisão vêm dos MESMOS triângulos, com a altitude exata do
+	# heightfield nas quinas. Assim calçada, meio-fio e pista assentam no chão
+	# sem flutuar nem afundar. Células de água (mar/rio) são puladas: a água
+	# tem leito próprio (mais baixo), gerado por chunk.
 	for cz in gh:
 		var base := cz * gw
-		var cx := 0
-		while cx < gw:
-			# Pula células de água/mar.
-			if grid[base + cx] == 0:
-				cx += 1
+		for cxi in gw:
+			if grid[base + cxi] == 0:
 				continue
-			# Início de uma faixa contígua de terra nesta linha.
-			var run_start := cx
-			while cx < gw and grid[base + cx] == 1:
-				cx += 1
-			var run_end := cx  # exclusivo
-			# Faixa desta linha de células: profundidade = célula inteira em Z.
+			var x0 := origin.x + cxi * cell
+			var x1 := x0 + cell
 			var z0 := origin.y + cz * cell
 			var z1 := z0 + cell
-			var zc := (z0 + z1) * 0.5
-			for seg in _split_run_around_river(origin.x + run_start * cell,
-					origin.x + run_end * cell, zc):
-				var sx0: float = seg.x
-				var sx1: float = seg.y
-				var rect := Rect2(Vector2(sx0, z0), Vector2(sx1 - sx0, cell))
-				if rect.size.x <= 0.1:
-					continue
-				_add_ground_box(ground, rect)
-				# Quad (2 triângulos) no topo.
-				var vi := verts.size()
-				verts.append(Vector3(rect.position.x, y, rect.position.y))
-				verts.append(Vector3(rect.end.x, y, rect.position.y))
-				verts.append(Vector3(rect.end.x, y, rect.end.y))
-				verts.append(Vector3(rect.position.x, y, rect.end.y))
-				for k in 4:
-					normals.append(Vector3.UP)
-				indices.append(vi)
-				indices.append(vi + 1)
-				indices.append(vi + 2)
-				indices.append(vi)
-				indices.append(vi + 2)
-				indices.append(vi + 3)
+			var center := Vector2((x0 + x1) * 0.5, (z0 + z1) * 0.5)
+			if data.is_water(center):
+				continue
+			var p00 := Vector2(x0, z0)
+			var p10 := Vector2(x1, z0)
+			var p11 := Vector2(x1, z1)
+			var p01 := Vector2(x0, z1)
+			var y00 := hf.height_at(p00) if hf != null else 0.0
+			var y10 := hf.height_at(p10) if hf != null else 0.0
+			var y11 := hf.height_at(p11) if hf != null else 0.0
+			var y01 := hf.height_at(p01) if hf != null else 0.0
+			var vi := verts.size()
+			verts.append(Vector3(p00.x, y00, p00.y))
+			verts.append(Vector3(p10.x, y10, p10.y))
+			verts.append(Vector3(p11.x, y11, p11.y))
+			verts.append(Vector3(p01.x, y01, p01.y))
+			# Normais suaves aproximadas (média dos gradientes das quinas).
+			var n00 := hf.normal_at(p00) if hf != null else Vector3.UP
+			var n10 := hf.normal_at(p10) if hf != null else Vector3.UP
+			var n11 := hf.normal_at(p11) if hf != null else Vector3.UP
+			var n01 := hf.normal_at(p01) if hf != null else Vector3.UP
+			normals.append(n00)
+			normals.append(n10)
+			normals.append(n11)
+			normals.append(n01)
+			indices.append(vi)
+			indices.append(vi + 1)
+			indices.append(vi + 2)
+			indices.append(vi)
+			indices.append(vi + 2)
+			indices.append(vi + 3)
 
 	if verts.is_empty():
 		return
@@ -224,6 +237,19 @@ func _build_island_ground(ground: StaticBody3D) -> void:
 	mesh.name = "GroundMesh"
 	mesh.mesh = am
 	add_child(mesh)
+
+	# Colisão: trimesh côncavo dos MESMOS triângulos (exato, sem degraus).
+	var faces := PackedVector3Array()
+	for i in range(0, indices.size(), 3):
+		faces.append(verts[indices[i]])
+		faces.append(verts[indices[i + 1]])
+		faces.append(verts[indices[i + 2]])
+	var shape := CollisionShape3D.new()
+	shape.name = "CollisionShape3D"
+	var tri := ConcavePolygonShape3D.new()
+	tri.set_faces(faces)
+	shape.shape = tri
+	ground.add_child(shape)
 
 
 ## Divide uma faixa [x0,x1] (numa linha z) removendo os trechos de rio.
@@ -310,7 +336,7 @@ func _build_ground_collision(ground: StaticBody3D, land: Rect2) -> void:
 			Vector2(land.size.x, land.end.y - cursor)))
 
 
-func _add_ground_box(ground: StaticBody3D, rect: Rect2) -> void:
+func _add_ground_box(ground: StaticBody3D, rect: Rect2, top_y: float = 0.0) -> void:
 	if rect.size.x <= 0.1 or rect.size.y <= 0.1:
 		return
 	var shape := CollisionShape3D.new()
@@ -318,7 +344,7 @@ func _add_ground_box(ground: StaticBody3D, rect: Rect2) -> void:
 	var box := BoxShape3D.new()
 	box.size = Vector3(rect.size.x, 1.0, rect.size.y)
 	shape.shape = box
-	shape.position = Vector3(rect.get_center().x, -0.5, rect.get_center().y)
+	shape.position = Vector3(rect.get_center().x, top_y - 0.5, rect.get_center().y)
 	ground.add_child(shape)
 
 

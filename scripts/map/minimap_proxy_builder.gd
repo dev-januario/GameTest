@@ -53,6 +53,7 @@ static func build(data: CityMapData, viewport: SubViewport) -> Node3D:
 	_build_water(data, root, mats)
 	_build_island_land(data, root, mats)
 	_build_roads(data, root, mats)
+	_build_railways(data, root, mats)
 	_build_blocks(data, root, mats)
 	_build_sea_wall(data, root)
 	return root
@@ -112,25 +113,38 @@ static func _build_island_land(data: CityMapData, root: Node3D, mats: Dictionary
 
 
 static func _build_roads(data: CityMapData, root: Node3D, mats: Dictionary) -> void:
-	var asphalt: Array[Rect2] = []
-	var highway: Array[Rect2] = []
+	var asphalt: Array[PackedVector2Array] = []
+	var highway: Array[PackedVector2Array] = []
 	for road in data.roads:
-		var a: Vector2 = road["a"]
-		var b: Vector2 = road["b"]
-		var half := float(road["width"]) * 0.5
-		var rect: Rect2
-		if absf(b.x - a.x) < 0.01:
-			rect = Rect2(Vector2(a.x - half, minf(a.y, b.y)),
-				Vector2(half * 2.0, absf(b.y - a.y)))
-		else:
-			rect = Rect2(Vector2(minf(a.x, b.x), a.y - half),
-				Vector2(absf(b.x - a.x), half * 2.0))
+		var quad := RoadGeometry.road_quad_xz(road)
 		if int(road["class"]) == CityTypes.RoadClass.HIGHWAY:
-			highway.append(rect)
+			highway.append(quad)
 		else:
-			asphalt.append(rect)
-	_mm_rects(root, asphalt, -0.06, mats["asphalt"], "Roads")
-	_mm_rects(root, highway, -0.055, mats["highway"], "Highways")
+			asphalt.append(quad)
+	_mm_quads(root, asphalt, -0.06, mats["asphalt"], "Roads")
+	_mm_quads(root, highway, -0.055, mats["highway"], "Highways")
+
+
+## Desenha uma ferrovia no minimapa (linha fina ao longo dos trilhos).
+static func _build_railways(data: CityMapData, root: Node3D, mats: Dictionary) -> void:
+	if data.railways.is_empty():
+		return
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.30, 0.26, 0.22)
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var quads: Array[PackedVector2Array] = []
+	for railway in data.railways:
+		var pts: PackedVector2Array = railway["points"]
+		var half := float(railway.get("width", 6.0)) * 0.5
+		for k in range(1, pts.size()):
+			var p0 := pts[k - 1]
+			var p1 := pts[k]
+			var dir := (p1 - p0)
+			if dir.length() < 0.1:
+				continue
+			var n := Vector2(-dir.y, dir.x).normalized() * half
+			quads.append(PackedVector2Array([p0 - n, p1 - n, p1 + n, p0 + n]))
+	_mm_quads(root, quads, -0.05, m, "Railways")
 
 
 static func _build_blocks(data: CityMapData, root: Node3D, mats: Dictionary) -> void:
@@ -182,4 +196,41 @@ static func _mm_rects(root: Node3D, rects: Array, y: float, mat: Material,
 		mm.set_instance_transform(i, Transform3D(
 			Basis.from_scale(Vector3(rect.size.x, 1.0, rect.size.y)),
 			Vector3(rect.get_center().x, y, rect.get_center().y)))
+	root.add_child(node)
+
+
+## Um MultiMesh de planos unitários ORIENTADOS (suporta diagonais e curvas).
+## Cada quadrilátero XZ é aproximado pela sua AABB orientada (centro + ângulo +
+## meia-extensão), o que preserva a largura e a direção da via no minimapa.
+static func _mm_quads(root: Node3D, quads: Array, y: float, mat: Material,
+		node_name: String) -> void:
+	if quads.is_empty():
+		return
+	var plane := PlaneMesh.new()
+	plane.size = Vector2.ONE
+	plane.material = mat
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = plane
+	mm.instance_count = quads.size()
+	var node := MultiMeshInstance3D.new()
+	node.name = node_name
+	node.multimesh = mm
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for i in quads.size():
+		var q: PackedVector2Array = quads[i]
+		if q.size() < 4:
+			continue
+		# Eixo = q[0] -> q[1] (comprimento); largura = q[0] -> q[3].
+		var axis := q[1] - q[0]
+		var width_vec := q[3] - q[0]
+		var length := axis.length()
+		var width := width_vec.length()
+		if length < 0.01 or width < 0.01:
+			continue
+		var center := (q[0] + q[1] + q[2] + q[3]) * 0.25
+		var angle := atan2(axis.y, axis.x)
+		var basis := Basis(Vector3.UP, -angle) * Basis.from_scale(
+			Vector3(length, 1.0, width))
+		mm.set_instance_transform(i, Transform3D(basis, Vector3(center.x, y, center.y)))
 	root.add_child(node)

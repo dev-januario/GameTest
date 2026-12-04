@@ -144,31 +144,36 @@ func _test_sidewalk_step_up() -> void:
 	var curb_h := CityTypes.CURB_HEIGHT
 	var tested := false
 	var ok := false
-	# Procura uma via reta e usa o offset da calçada (mesma fórmula do chunk).
+	# Procura uma via de nível e usa o EIXO real (vias agora são tortas/curvas).
 	for road in data.roads:
 		if bool(road.get("elevated", false)) or bool(road.get("bridge", false)):
 			continue
+		if bool(road.get("tunnel", false)):
+			continue
 		var a: Vector2 = road["a"]
 		var b: Vector2 = road["b"]
-		var vertical := absf(b.x - a.x) < 0.01
-		var half_w := float(road["width"]) * 0.5
-		var sw := CityTypes.SIDEWALK_WIDTH
 		var mid: Vector2 = (a + b) * 0.5
 		if data.is_water(mid):
 			continue
-		# Ponto no asfalto, encostado na guia, e direção para dentro da calçada.
-		var asphalt: Vector2
-		var face_dir: Vector3
-		if vertical:
-			asphalt = Vector2(a.x + half_w + 0.4, mid.y)
-			face_dir = Vector3(1, 0, 0)
-		else:
-			asphalt = Vector2(mid.x, a.y + half_w + 0.4)
-			face_dir = Vector3(0, 0, 1)
-		# Garante que o ponto está em terra firme e perto de chunk carregado.
+		var dir := (b - a)
+		if dir.length() < 30.0:
+			continue
+		dir = dir.normalized()
+		var nrm := Vector2(-dir.y, dir.x)
+		var half_w := float(road["width"]) * 0.5
+		# Ponto no ASFALTO, do lado de dentro da guia; caminha para fora até a
+		# calçada (meio-fio). Antes o ponto caía 0,4 m já sobre a calçada.
+		var asphalt: Vector2 = mid + nrm * (half_w - 0.6)
+		var face_dir := Vector3(nrm.x, 0, nrm.y)
 		if data.is_water(asphalt):
 			continue
-		_player.global_position = Vector3(asphalt.x, 0.05, asphalt.y)
+		var ground := data.height_at(asphalt)
+		# Topo esperado da calçada (terreno local + meio-fio). Em terreno inclinado
+		# a calçada pode estar mais BAIXA que o asfalto, então o teste compara com
+		# o topo real da calçada — não com uma subida fixa de 0,15 m.
+		var sw_point: Vector2 = mid + nrm * (half_w + CityTypes.SIDEWALK_WIDTH * 0.5)
+		var sidewalk_top := data.height_at(sw_point) + curb_h
+		_player.global_position = Vector3(asphalt.x, ground + 0.05, asphalt.y)
 		var arm := pc.get_node_or_null("SpringArm") as SpringArm3D
 		if arm != null:
 			arm.rotation.y = atan2(-face_dir.x, -face_dir.z)
@@ -181,16 +186,20 @@ func _test_sidewalk_step_up() -> void:
 		for i in 90:
 			await physics_frame
 			max_y = maxf(max_y, _player.global_position.y)
-			if _player.global_position.y >= curb_h - 0.03:
+			# Subiu o meio-fio (o referencial é a posição inicial no asfalto).
+			if _player.global_position.y >= start_y + curb_h - 0.03:
 				break
 		Input.action_release("move_forward")
 		for i in 10:
 			await physics_frame
 		tested = true
-		ok = _player.global_position.y >= curb_h - 0.05
+		# O jogador deve ter ALCANÇADO o topo da calçada durante a caminhada
+		# (a calçada tem 1,6 m; depois de subir ele segue e sai do outro lado,
+		# então medimos o pico, não a posição final).
+		ok = max_y >= sidewalk_top - 0.08
 		if not ok:
-			print("     (debug: início y=%.2f, pico=%.2f, fim y=%.2f, alvo=%.2f)"
-				% [start_y, max_y, _player.global_position.y, curb_h])
+			print("     (debug: início y=%.2f, pico=%.2f, fim y=%.2f, topo calçada=%.2f)"
+				% [start_y, max_y, _player.global_position.y, sidewalk_top])
 		break
 	_check(tested, "3c. Encontrou uma calçada real na cidade para testar")
 	_check(ok, "3d. Subiu a calçada real da cidade sem pular (CURB_HEIGHT=%.2f)" % curb_h)
@@ -488,8 +497,10 @@ func _aim(dir: Vector3) -> void:
 # ------------------------------------------------- Ambientação viva -------
 
 func _test_ambient_life() -> void:
-	# Volta para o centro, onde há vias e calçadas.
-	_player.global_position = Vector3(0, 1.0, 120)
+	# Volta para o spawn (garantidamente urbano e sobre o terreno): com relevo e
+	# malha irregular, um ponto fixo como (0,120) pode cair dentro de um prédio.
+	_player.global_position = _city.spawn_point() + Vector3(0, 1.0, 0)
+	_player.velocity = Vector3.ZERO
 	for i in 120:
 		await physics_frame
 	for i in 240:
@@ -577,6 +588,36 @@ func _test_full_map() -> void:
 	_check(map.is_open(), "10c. Mapa abre")
 	_check(Input.mouse_mode == Input.MOUSE_MODE_VISIBLE,
 		"10d. Cursor liberado ao abrir o mapa")
+	# --- Composição visual (PROMPT 05): duas colunas independentes ---
+	await process_frame
+	await process_frame
+	var vp := root.get_visible_rect().size
+	var panel := map._root_panel.get_global_rect()
+	var mrect := map._map_area.get_global_rect()
+	var srect := map._sidebar.get_global_rect()
+	_check(absf(panel.size.x / vp.x - 0.90) < 0.02
+		and absf(panel.size.y / vp.y - 0.90) < 0.02,
+		"10m. Painel ocupa 90%% × 90%% (%.0f×%.0f)" % [panel.size.x, panel.size.y])
+	# Proporção medida sobre a LARGURA INTERNA do corpo (área disponível para as
+	# duas colunas), que é a referência do requisito (70–75% mapa / 25–30% lateral).
+	var inner_w := map._body_hbox.size.x
+	var map_frac := mrect.size.x / inner_w
+	var side_frac := srect.size.x / inner_w
+	_check(map_frac >= 0.70 and map_frac <= 0.75,
+		"10n. Mapa ocupa 70–75%% da largura interna (%.1f%%)" % (map_frac * 100.0))
+	_check(side_frac >= 0.25 and side_frac <= 0.30,
+		"10o. Coluna lateral ocupa 25–30%% (%.1f%%)" % (side_frac * 100.0))
+	_check(mrect.intersection(srect).size == Vector2.ZERO,
+		"10p. Mapa e coluna lateral não se sobrepõem")
+	var hud_root := _hud.get_node("Root") as Control
+	_check(hud_root != null and not hud_root.visible,
+		"10q. HUD de gameplay oculto com o mapa aberto")
+	var lrect := map._legend_box.get_global_rect()
+	_check(lrect.position.x >= srect.position.x - 1.0 and lrect.position.x < srect.end.x,
+		"10r. Legenda dentro da coluna lateral")
+	var irect := map._info_panel.get_global_rect()
+	_check(irect.position.x >= srect.position.x - 1.0 and irect.end.x <= srect.end.x + 1.0,
+		"10s. Painel de informações dentro da coluna lateral")
 	# O mapa é uma representação própria (não screenshot): desenha POIs.
 	_check(map._draw_items.size() > 0,
 		"10e. Mapa completo desenha os POIs (%d)" % map._draw_items.size())

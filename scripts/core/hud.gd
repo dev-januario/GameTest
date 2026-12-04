@@ -26,6 +26,8 @@ enum UiState { GAMEPLAY, MAP_OPEN }
 @onready var _minimap: Minimap = $Root/Minimap
 @onready var _gps_label: Label = $Root/GpsInfo
 @onready var _clock_label: Label = $Root/Clock
+## Raiz dos widgets de gameplay (escondida enquanto o mapa está aberto).
+@onready var _hud_root: Control = $Root
 
 var _player: Node = null
 var _world: CityWorld = null
@@ -122,6 +124,12 @@ func _unhandled_input(event: InputEvent) -> void:
 func _apply_state(state: int) -> void:
 	_state = state
 	var in_gameplay := state == UiState.GAMEPLAY
+	# 0) Widgets de gameplay (minimapa, título, relógio, debug, dica) ficam
+	#    OCULTOS enquanto o mapa está aberto: nenhum painel pode sobrepor a
+	#    representação geográfica. O mapa completo é um nó IRMÃO (fora de Root),
+	#    então continua visível. O minimapa segue processando (só não desenha).
+	if _hud_root != null:
+		_hud_root.visible = in_gameplay
 	# 1) Mouse: capturado no gameplay, visível com UI aberta.
 	Input.mouse_mode = (Input.MOUSE_MODE_CAPTURED if in_gameplay
 		else Input.MOUSE_MODE_VISIBLE)

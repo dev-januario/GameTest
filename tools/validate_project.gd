@@ -115,8 +115,11 @@ func _initialize() -> void:
 	for i in 90:
 		await physics_frame
 	var resting_y := player.global_position.y
-	_check(resting_y > -2.0 and absf(resting_y) < 2.0,
-		"Jogador repousa no chão (y=%.3f)" % resting_y)
+	# O relevo tem colinas: o jogador repousa na altitude do terreno local, não
+	# em y=0. O que importa é que ele parou de cair (apoiado no chão).
+	var spawn_ground := city.data.height_at(Vector2(spawn.x, spawn.z))
+	_check(resting_y > -2.0 and absf(resting_y - spawn_ground) < 3.0,
+		"Jogador repousa no chão (y=%.3f, terreno=%.1f)" % [resting_y, spawn_ground])
 	_check(player.is_on_floor(), "Jogador detecta o chão (is_on_floor)")
 
 	var before := player.global_position

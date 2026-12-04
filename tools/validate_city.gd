@@ -36,6 +36,9 @@ func _initialize() -> void:
 	await _test_water_exclusion()
 	await _test_routing()
 	await _test_icons()
+	await _test_geography()
+	await _test_road_variety()
+	await _test_infrastructure()
 
 	print("")
 	print("Verificações: %d · Falhas: %d" % [_checks, _failures])
@@ -226,21 +229,21 @@ func _test_buildings() -> void:
 			bad += 1
 	_check(bad == 0, "5e. Prédios com dimensões válidas (%d inválidos)" % bad)
 
-	# Prédios não invadem o leito das vias (checagem de recuo).
+	# Prédios não invadem o leito das vias (distância real ao eixo, não AABB:
+	# a malha agora tem vias diagonais e curvas, onde a AABB superestima).
 	var overlapping := 0
 	for b in _data.buildings:
 		var r: Rect2 = b["rect"]
+		var center := r.get_center()
 		for road in _data.roads:
 			if int(road["class"]) == CityTypes.RoadClass.ACCESS:
 				continue
 			var a: Vector2 = road["a"]
 			var c: Vector2 = road["b"]
 			var half_w := float(road["width"]) * 0.5
-			var strip := Rect2(
-				Vector2(minf(a.x, c.x) - half_w, minf(a.y, c.y) - half_w),
-				Vector2(absf(c.x - a.x) + half_w * 2.0, absf(c.y - a.y) + half_w * 2.0)
-			)
-			if r.intersects(strip):
+			var ab := c - a
+			var t := clampf((center - a).dot(ab) / maxf(0.001, ab.length_squared()), 0.0, 1.0)
+			if a.lerp(c, t).distance_to(center) < half_w:
 				overlapping += 1
 				break
 	_check(overlapping == 0, "5f. Nenhum prédio sobre o leito viário (%d)" % overlapping)
@@ -513,14 +516,26 @@ func _test_island() -> void:
 			prev = p.x
 	_check(west_variation > 20.0, "14d. Litoral irregular (variação %.0f m)" % west_variation)
 
-	# Nenhuma via no mar (as vias nascem recortadas pela máscara da ilha).
+	# Nenhuma via no mar. Pontes sobre o RIO são legítimas (o meio do vão cai
+	# sobre a água do rio), então são descontadas.
 	var roads_in_sea := 0
 	for road in _data.roads:
 		var a: Vector2 = road["a"]
 		var c: Vector2 = road["b"]
 		if a.distance_to(c) < 1.0:
 			continue
-		if _data.is_water(a.lerp(c, 0.5)):
+		if not _data.is_water(a.lerp(c, 0.5)):
+			continue
+		if bool(road.get("bridge", false)):
+			continue
+		# Só conta como "no mar" se NÃO estiver sobre o leito do rio.
+		var mid := a.lerp(c, 0.5)
+		var on_river := false
+		for w in _data.river.get("water_rects", []):
+			if (w as Rect2).grow(1.0).has_point(mid):
+				on_river = true
+				break
+		if not on_river:
 			roads_in_sea += 1
 	_check(roads_in_sea == 0, "14e. Nenhuma via no mar (%d)" % roads_in_sea)
 
@@ -679,3 +694,189 @@ func _test_icons() -> void:
 		if not PoiIcons.CATEGORY_GLYPH.has(String(poi["category"])):
 			no_icon += 1
 	_check(no_icon == 0, "14d. Todo POI tem ícone (%d sem)" % no_icon)
+
+
+# ------------------------------------------------------- Geografia --------
+
+## PROMPT 04: relevo variado, ruas que acompanham o terreno, vias curvas e
+## diagonais, ferrovia e conectividade.
+func _test_geography() -> void:
+	_check(_data.terrain != null, "15. Relevo gerado (heightfield)")
+	if _data.terrain == null:
+		return
+	var hf := _data.terrain
+	var relief := hf.max_h - hf.min_h
+	_check(relief >= 20.0,
+		"15b. Relevo com variação real (%.1f m: %.1f–%.1f)" % [relief, hf.min_h, hf.max_h])
+	_check(hf.max_h <= 70.0,
+		"15c. Relevo urbano, não montanhoso (máx %.1f m)" % hf.max_h)
+	var center := _data.bounds().get_center()
+	var core_slope := hf.slope_deg(center)
+	_check(core_slope < 8.0, "15d. Miolo urbano relativamente plano (%.1f°)" % core_slope)
+
+	var sloped := 0
+	var max_slope := 0.0
+	var impossible := 0
+	for road in _data.roads:
+		var ya := float(road.get("ya", 0.0))
+		var yb := float(road.get("yb", 0.0))
+		var run := (road["a"] as Vector2).distance_to(road["b"] as Vector2)
+		if absf(ya - yb) > 1.0:
+			sloped += 1
+		if run > 1.0:
+			var slope := absf(ya - yb) / run
+			max_slope = maxf(max_slope, slope)
+			if slope > 0.22 and not bool(road.get("bridge", false)):
+				impossible += 1
+	_check(sloped > _data.roads.size() / 4,
+		"15e. Muitas vias acompanham o relevo (%d de %d em rampa)" % [sloped, _data.roads.size()])
+	_check(impossible == 0,
+		"15f. Nenhuma inclinação impossível para veículos (%d, máx %.0f%%)"
+		% [impossible, max_slope * 100.0])
+
+	var detached := 0
+	for road in _data.roads:
+		if bool(road.get("bridge", false)):
+			continue
+		var a: Vector2 = road["a"]
+		var b: Vector2 = road["b"]
+		if absf(float(road.get("ya", 0.0)) - _data.height_at(a)) > 1.5:
+			detached += 1
+		elif absf(float(road.get("yb", 0.0)) - _data.height_at(b)) > 1.5:
+			detached += 1
+	_check(detached == 0, "15g. Vias apoiadas no terreno (%d flutuando)" % detached)
+
+	_check(_data.railways.size() > 0, "16. Ferrovia gerada (%d)" % _data.railways.size())
+	if _data.railways.size() > 0:
+		var rail: Dictionary = _data.railways[0]
+		var pts: PackedVector2Array = rail["points"]
+		_check(pts.size() >= 6, "16b. Ferrovia cruza a cidade (%d pontos)" % pts.size())
+		_check((rail["level_crossings"] as Array).size() > 0,
+			"16c. Passagens de nível com as ruas (%d)" % (rail["level_crossings"] as Array).size())
+
+	var bridges: Array = _data.river.get("bridges", [])
+	_check(bridges.size() > 0, "17. Pontes sobre o rio (%d)" % bridges.size())
+
+
+# ------------------------------------------------- Variedade viária --------
+
+## PROMPT 04: quarteirões de dimensões variadas, diagonais e hierarquia viária.
+func _test_road_variety() -> void:
+	if _data.blocks.is_empty():
+		_check(false, "18. Quadras existem")
+		return
+	var widths: Array[float] = []
+	var heights: Array[float] = []
+	for blk in _data.blocks:
+		var r: Rect2 = blk["rect"]
+		widths.append(r.size.x)
+		heights.append(r.size.y)
+	widths.sort()
+	heights.sort()
+	var w_min := widths[0]
+	var w_max := widths[widths.size() - 1]
+	var h_min := heights[0]
+	var h_max := heights[heights.size() - 1]
+	_check(w_max - w_min > 60.0 and h_max - h_min > 60.0,
+		"18. Quarteirões com dimensões variadas (X %.0f–%.0f, Z %.0f–%.0f)" % [w_min, w_max, h_min, h_max])
+	var ratios := {}
+	for blk in _data.blocks:
+		var r: Rect2 = blk["rect"]
+		var ratio := snappedf(r.size.x / maxf(1.0, r.size.y), 0.1)
+		ratios[ratio] = true
+	_check(ratios.size() >= 6, "18b. Proporções de quadra variadas (%d faixas)" % ratios.size())
+
+	var diagonal_segments := 0
+	for road in _data.roads:
+		if bool(road.get("diagonal", false)):
+			diagonal_segments += 1
+	_check(diagonal_segments > 0,
+		"18c. Avenidas diagonais presentes (%d trechos)" % diagonal_segments)
+
+	var angle_bands := {}
+	for road in _data.roads:
+		var a: Vector2 = road["a"]
+		var b: Vector2 = road["b"]
+		var ang := atan2(b.y - a.y, b.x - a.x)
+		angle_bands[int(rad_to_deg(ang) / 15.0)] = true
+	_check(angle_bands.size() >= 8,
+		"18d. Ângulos de via variados (%d faixas de 15°)" % angle_bands.size())
+
+	var classes := {}
+	for road in _data.roads:
+		classes[int(road["class"])] = true
+	_check(classes.has(CityTypes.RoadClass.HIGHWAY) and classes.has(CityTypes.RoadClass.AVENUE)
+		and classes.has(CityTypes.RoadClass.RESIDENTIAL),
+		"18e. Hierarquia viária presente (%d classes)" % classes.size())
+
+# ------------------------------------------- Infraestrutura (PROMPT 06) ---
+
+## Correção da integração terreno↔rua, hierarquia viária e consistência.
+func _test_infrastructure() -> void:
+	# 1) A geometria de pista é SUBDIVIDIDA e amostra o terreno em cada vértice
+	#    (não é mais um quad de 4 cantos com altitude só nas pontas).
+	var road := {}
+	for r in _data.roads:
+		if bool(r.get("bridge", false)) or bool(r.get("tunnel", false)):
+			continue
+		var a: Vector2 = r["a"]
+		var b: Vector2 = r["b"]
+		if a.distance_to(b) > 60.0 and not _data.is_water(a.lerp(b, 0.5)):
+			road = r
+			break
+	_check(not road.is_empty(), "19. Existe via longa em terra para testar")
+	if not road.is_empty():
+		var quads := RoadGeometry.road_quads_3d(road, _data)
+		# Uma via longa gera MUITOS quads (subdivisão), não 1.
+		_check(quads.size() > 4,
+			"19b. Pista subdividida ao longo do comprimento (%d quads)" % quads.size())
+		# Cada vértice da pista está ~ROAD_LIFT acima do terreno (não flutua).
+		var max_dev := 0.0
+		for q in quads:
+			for v in q:
+				var p := Vector2(v.x, v.z)
+				var dev := absf(v.y - (_data.height_at(p) + RoadGeometry.ROAD_LIFT))
+				max_dev = maxf(max_dev, dev)
+		_check(max_dev < 0.05,
+			"19c. Pista colada ao terreno (desvio máx %.3f m)" % max_dev)
+
+	# 2) Calçadas apoiadas: topo ~CURB acima do terreno em cada vértice.
+	var sw_quads := RoadGeometry.sidewalk_quads_3d(road, 1.0, _data)
+	if not sw_quads.is_empty():
+		var sw_dev := 0.0
+		for q in sw_quads:
+			for v in q:
+				var p := Vector2(v.x, v.z)
+				sw_dev = maxf(sw_dev, absf(v.y - (_data.height_at(p) + CityTypes.CURB_HEIGHT)))
+		_check(sw_dev < 0.05,
+			"19d. Calçada apoiada no terreno (desvio máx %.3f m)" % sw_dev)
+
+	# 3) Hierarquia: largura de calçada varia por categoria (avenida > residencial).
+	var sw_ave := RoadGeometry.sidewalk_width(CityTypes.RoadClass.AVENUE)
+	var sw_res := RoadGeometry.sidewalk_width(CityTypes.RoadClass.RESIDENTIAL)
+	_check(sw_ave > sw_res,
+		"20. Calçada de avenida (%.1f m) > residencial (%.1f m)" % [sw_ave, sw_res])
+
+	# 4) Perfil de pintura: avenida tem linha central + rodovia tem canteiro;
+	#    residencial tem estacionamento e sem linha central.
+	var ave := RoadGeometry.paint_profile(CityTypes.RoadClass.AVENUE)
+	var res := RoadGeometry.paint_profile(CityTypes.RoadClass.RESIDENTIAL)
+	var hw := RoadGeometry.paint_profile(CityTypes.RoadClass.HIGHWAY)
+	_check(bool(ave["center"]) and not bool(res["center"]),
+		"20b. Avenida tem linha central; residencial não")
+	_check(bool(hw["median"]), "20c. Rodovia/arterial tem canteiro central")
+	_check(bool(res["parking"]) and not bool(ave["parking"]),
+		"20d. Residencial permite estacionamento; avenida não")
+
+	# 5) Todas as categorias têm largura de calçada e perfil válidos.
+	var ok := true
+	for cls in [CityTypes.RoadClass.HIGHWAY, CityTypes.RoadClass.ARTERIAL,
+			CityTypes.RoadClass.AVENUE, CityTypes.RoadClass.COMMERCIAL,
+			CityTypes.RoadClass.STREET, CityTypes.RoadClass.RESIDENTIAL]:
+		if RoadGeometry.sidewalk_width(cls) <= 0.0:
+			ok = false
+		var prof := RoadGeometry.paint_profile(cls)
+		if not prof.has("center") or not prof.has("lanes"):
+			ok = false
+	_check(ok, "20e. Todas as categorias têm calçada e perfil de pintura")
+

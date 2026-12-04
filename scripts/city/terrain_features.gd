@@ -25,7 +25,8 @@ func setup(city_data: CityMapData, city_kit: CityKit) -> void:
 	kit = city_kit
 	kit.ensure_built()
 	_rng.seed = data.city_seed + 5150
-	_build_hills()
+	# O relevo agora é real (TerrainHeightfield): as antigas esferas de "morros"
+	# foram removidas para não duplicar a elevação. Só a vegetação permanece.
 	_build_forests()
 
 
@@ -188,12 +189,13 @@ func _add_tree(pos: Vector2, ground_y: float, trunks: Array[Transform3D],
 		crowns: Array[Transform3D]) -> void:
 	var h := _rng.randf_range(2.0, 3.4)
 	var cw := _rng.randf_range(2.6, 4.6)
+	var base := data.height_at(pos) + ground_y
 	trunks.append(Transform3D(
 		Basis.from_scale(Vector3(0.26, h, 0.26)),
-		Vector3(pos.x, ground_y + h * 0.5, pos.y)))
+		Vector3(pos.x, base + h * 0.5, pos.y)))
 	crowns.append(Transform3D(
 		Basis.from_scale(Vector3(cw, cw * 1.15, cw)),
-		Vector3(pos.x, ground_y + h + cw * 0.45, pos.y)))
+		Vector3(pos.x, base + h + cw * 0.45, pos.y)))
 	_tree_count += 1
 
 
@@ -214,7 +216,6 @@ func _commit_trees(trunks: Array[Transform3D], crowns: Array[Transform3D]) -> vo
 
 func hill_count() -> int:
 	return _hill_count
-
 
 func tree_count() -> int:
 	return _tree_count

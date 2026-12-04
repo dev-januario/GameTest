@@ -150,6 +150,9 @@ func _add_building(data: CityMapData, lot: Dictionary, kind: int, profile: Dicti
 	# Variação sutil de tom por construção (evita fachadas idênticas).
 	color = color.lightened(_rng.randf_range(-0.06, 0.10))
 
+	# Altitude do terreno no lote: a construção é apoiada no relevo local.
+	var base_y := data.height_at(rect.get_center())
+
 	data.buildings.append({
 		"id": id,
 		"rect": rect,
@@ -164,7 +167,7 @@ func _add_building(data: CityMapData, lot: Dictionary, kind: int, profile: Dicti
 		"front": front,
 		"kind": "generic",
 		"style": style,
-		# Igreja: torre/sino. Só uma por quadra, em quadras com praça.
+		"base_y": base_y,
 		"landmark": style == "church",
 	})
 	return id + 1
