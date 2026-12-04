@@ -254,6 +254,15 @@ static func lamp_specs() -> Array[Dictionary]:
 		out.append({"pos": Vector2(float(xv), 2.1 * median_side),
 			"dir": Vector2(0.0, median_side)})
 		median_side = -median_side
+	# --- Esquinas do cruzamento: iluminação complementar do centro ---
+	# O centro do cruzamento fica longe de todos os postes; sem isso a região
+	# central da interseção ficava escura. Estes 4 postes ficam nas CALÇADAS
+	# das esquinas (fora da pista e do fluxo) e têm braço apontando para o
+	# centro do cruzamento, cobrindo a área central sem depender de um só poste.
+	out.append({"pos": Vector2(8.4, 15.6), "dir": Vector2(-1.0, -1.0)})
+	out.append({"pos": Vector2(-8.4, 15.6), "dir": Vector2(1.0, -1.0)})
+	out.append({"pos": Vector2(8.4, -15.6), "dir": Vector2(-1.0, 1.0)})
+	out.append({"pos": Vector2(-8.4, -15.6), "dir": Vector2(1.0, 1.0)})
 	return out
 
 

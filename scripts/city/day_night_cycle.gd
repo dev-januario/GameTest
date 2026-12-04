@@ -186,16 +186,18 @@ func _apply() -> void:
 
 	if _env != null:
 		var amb_day := Color(0.62, 0.70, 0.82)
-		var amb_night := Color(0.14, 0.18, 0.32)
+		# PISO NOTURNO: a noite precisa ser jogável (referência GTA San Andreas).
+		# Um azul-acinzentado "luar" mais claro garante leitura de calçadas,
+		# fachadas e do personagem mesmo longe dos postes. O céu NÃO é clareado
+		# (é controlado à parte, abaixo) — só o ambiente urbano sobe.
+		var amb_night := Color(0.34, 0.40, 0.54)
 		var amb_dusk := Color(0.55, 0.42, 0.42)
 		var amb := amb_night.lerp(amb_day, day)
 		amb = amb.lerp(amb_dusk, twilight * 0.4)
 		_env.ambient_light_color = amb
-		# Faixa alinhada ao Environment da cena (0.34 no World.tscn): com o
-		# tonemap e o céu contribuindo, 0.46 estourava as fachadas ao meio-dia.
-		# O piso noturno em 0.26 mantém a cidade legível sem perder o clima
-		# (o valor antigo de 0.20 era o único ponto mais claro que o de hoje).
-		_env.ambient_light_energy = lerpf(0.26, 0.34, day)
+		# Energia: piso noturno alto (0,62) para iluminar o tecido urbano sem
+		# depender dos postes; de dia mantém 0,34 (alinhado ao World.tscn).
+		_env.ambient_light_energy = lerpf(0.62, 0.34, day)
 		# Nevoeiro acompanha a luz do céu (evita "cinza" fixo à noite).
 		_env.fog_light_color = amb.lerp(Color(0.70, 0.76, 0.86), day * 0.8)
 		if _env.sky != null and _env.sky.sky_material is ProceduralSkyMaterial:

@@ -79,8 +79,12 @@ func ensure_built() -> void:
 	concrete_dark = _tex(Color(0.480, 0.475, 0.460), 0.94, TextureFactory.concrete(), 0.34)
 	wall = _tex(Color(0.585, 0.575, 0.550), 0.95, TextureFactory.concrete(), 0.28)
 
-	marking_white = _mat(Color(0.880, 0.880, 0.850), 0.80)
-	marking_yellow = _mat(Color(0.850, 0.700, 0.180), 0.80)
+	# Tinta de sinalização horizontal. Continua sendo TINTA sobre asfalto (não
+	# é fonte de luz), mas recebe uma leve auto-iluminação que simula a
+	# retrorrefletividade real da tinta viária: à noite, mesmo com pouca luz
+	# ambiente, a faixa branca continua legível e não fica preta.
+	marking_white = _marking_mat(Color(0.90, 0.90, 0.87), 0.78, Color(0.42, 0.42, 0.40), 0.55)
+	marking_yellow = _marking_mat(Color(0.86, 0.72, 0.20), 0.78, Color(0.30, 0.24, 0.06), 0.5)
 
 	metal = _tex(Color(0.620, 0.640, 0.670), 0.55, TextureFactory.metal(), 0.7, 0.7)
 	metal_dark = _tex(Color(0.280, 0.290, 0.310), 0.60, TextureFactory.metal(), 0.7, 0.5)
@@ -162,6 +166,19 @@ func _mat(color: Color, roughness: float, metallic: float = 0.0) -> StandardMate
 	m.albedo_color = color
 	m.roughness = roughness
 	m.metallic = metallic
+	return m
+
+
+## Material de sinalização horizontal: albedo claro + leve emissão (a tinta
+## reflete de volta a luz dos faróis/postes). A emissão é baixa para NÃO
+## transformar a faixa em objeto luminoso — só evita que ela fique preta à noite.
+func _marking_mat(albedo: Color, roughness: float, emit: Color, energy: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = albedo
+	m.roughness = roughness
+	m.emission_enabled = true
+	m.emission = emit
+	m.emission_energy_multiplier = energy
 	return m
 
 

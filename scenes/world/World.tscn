@@ -20,10 +20,10 @@ radiance_size = 2
 [sub_resource type="Environment" id="Env_main"]
 background_mode = 2
 sky = SubResource("Sky_main")
-ambient_light_source = 3
+ambient_light_source = 2
 ambient_light_color = Color(0.60, 0.68, 0.80, 1)
 ambient_light_energy = 0.34
-ambient_light_sky_contribution = 0.40
+ambient_light_sky_contribution = 0.0
 tonemap_mode = 2
 tonemap_exposure = 0.92
 tonemap_white = 6.0

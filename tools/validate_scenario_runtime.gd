@@ -47,6 +47,7 @@ func _initialize() -> void:
 	await _test_median_walkable()
 	await _test_no_fall_through()
 	await _test_hud_integration()
+	await _test_night_lighting()
 	_finish()
 
 
@@ -194,8 +195,10 @@ func _test_hud_integration() -> void:
 		"20. Relógio dia/noite ativo (%s)" % _world.time_of_day_label())
 	# Iluminação dos postes: uma luz persistente por poste, acionada só pela hora.
 	var lights := _world.get_node_or_null("ScenarioLights") as ScenarioLights
-	_check(lights != null and lights.head_count() == ScenarioPlan.lamp_specs().size(),
-		"21. Uma luz por poste (%d luminárias)" % (lights.head_count() if lights else 0))
+	# Uma luz por poste + 1 luz suave de preenchimento no centro do cruzamento.
+	var expected_lights := ScenarioPlan.lamp_specs().size() + 1
+	_check(lights != null and lights.head_count() == expected_lights,
+		"21. Uma luz por poste + preenchimento do cruzamento (%d)" % (lights.head_count() if lights else 0))
 	# Canteiro central: deve haver postes no canteiro (|z| pequeno, |x| fora do
 	# cruzamento), garantindo iluminação da avenida central.
 	var median_lamps := 0
@@ -252,6 +255,68 @@ func _test_hud_integration() -> void:
 			_check(lights.active_light_count() == total and absf(_world.day_night.current_hour() - 21.0) < 0.01,
 				"23b. Tecla N leva à noite e acende os postes (%.1fh)" % _world.day_night.current_hour())
 		_world.day_night.auto_advance = true
+
+
+# ------------------------------------------- Iluminação noturna (visual) --
+
+## Valida o que o jogador PERCEBE à noite: ambiente jogável, sinalização
+## branca legível, céu escuro e iluminação real no cruzamento. Renderiza um
+## frame noturno e mede a luminância de regiões-chave.
+func _test_night_lighting() -> void:
+	_world.day_night.auto_advance = false
+	_world.day_night.set_hour(22.5)
+	# Em modo headless não há framebuffer: validamos só o estado lógico
+	# (energia ambiente, céu) e pulamos as medições de imagem.
+	if DisplayServer.get_name() == "headless":
+		var env_h := _world.get_node_or_null("../WorldEnvironment") as WorldEnvironment
+		if env_h != null and env_h.environment != null:
+			_check(env_h.environment.ambient_light_energy >= 0.5,
+				"26. Ambiente noturno elevado (%.2f)" % env_h.environment.ambient_light_energy)
+		_world.day_night.auto_advance = true
+		return
+	# Vista de cima do cruzamento (mede faixas e centro).
+	var cam := Camera3D.new()
+	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+	cam.size = 34.0
+	cam.near = 0.1
+	cam.far = 100.0
+	_world.add_child(cam)
+	cam.global_position = Vector3(0, 40, 0)
+	cam.rotation = Vector3(-PI * 0.5, 0, 0)
+	cam.make_current()
+	for i in 12:
+		await process_frame
+	await RenderingServer.frame_post_draw
+	var img := _world.get_viewport().get_texture().get_image()
+	var sc := 720.0 / 34.0
+	var to_px := func(wx: float, wz: float) -> Vector2i:
+		return Vector2i(int(640 + wx * sc), int(360 + wz * sc))
+	var lum := func(wx: float, wz: float) -> float:
+		var p: Vector2i = to_px.call(wx, wz)
+		if p.x < 0 or p.y < 0 or p.x >= img.get_width() or p.y >= img.get_height():
+			return -1.0
+		var c := img.get_pixel(p.x, p.y)
+		return (c.r + c.g + c.b) / 3.0 * 255.0
+	# Faixa de pedestres: deve ser clara (branca), bem acima do asfalto.
+	var cw: float = lum.call(0.0, 15.0)
+	var asphalt: float = lum.call(6.0, 8.0)
+	_check(cw > 90.0, "24. Faixa de pedestres clara à noite (lum %.0f)" % cw)
+	_check(cw > asphalt * 2.0, "24b. Faixa contrasta com o asfalto (%.0f vs %.0f)" % [cw, asphalt])
+	# Centro do cruzamento: iluminado (não preto).
+	var center: float = lum.call(0.0, 0.0)
+	_check(center > 30.0, "25. Centro do cruzamento iluminado (lum %.0f)" % center)
+	# Ambiente noturno jogável: a energia ambiente é um piso alto.
+	var we := _world.get_node_or_null("../WorldEnvironment") as WorldEnvironment
+	if we != null and we.environment != null:
+		_check(we.environment.ambient_light_energy >= 0.5,
+			"26. Ambiente noturno elevado (%.2f)" % we.environment.ambient_light_energy)
+		var sky := we.environment.sky
+		if sky != null and sky.sky_material is ProceduralSkyMaterial:
+			var top := (sky.sky_material as ProceduralSkyMaterial).sky_top_color
+			_check((top.r + top.g + top.b) / 3.0 < 0.25,
+				"27. Céu permanece escuro à noite")
+	cam.queue_free()
+	_world.day_night.auto_advance = true
 
 
 # ------------------------------------------------------------- Helpers ----

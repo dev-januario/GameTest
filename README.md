@@ -102,17 +102,23 @@ calçada │ estacion. │ circ. │ circ. │ ciclovia │ canteiro │ ciclovi
 - **8 placas verticais** de referência brasileira: 2× **R-1 PARE** (só nas
   aproximações da rua), 2× orientação de via, 2× travessia de pedestres
   (A-32b) e 2× velocidade máxima (R-19).
-- **28 postes** de iluminação padronizados: 20 nas calçadas (avenida e rua) e
-  **8 no canteiro central** da avenida. Base tronco-cônica com plinto, mastro
-  esbelto com anéis, **braço curvo tipo "cobra"** e luminária afilada com
-  **difusor amarelo-âmbar** (~2800 K). O braço aponta **sempre para a pista**.
+- **32 postes** de iluminação padronizados: 20 nas calçadas (avenida e rua),
+  **8 no canteiro central** e **4 nas esquinas do cruzamento**. Base
+  tronco-cônica com plinto, mastro esbelto com anéis, **braço curvo tipo
+  "cobra"** e luminária afilada com **difusor amarelo-âmbar** (~2800 K). O
+  braço aponta **sempre para a pista** (as esquinas apontam para o centro).
 - **Iluminação noturna real e consistente** (`ScenarioLights`): **uma
-  `SpotLight3D` persistente por poste** (cone para baixo, poça de luz natural),
-  acionada **exclusivamente pelo horário** — todos os postes ficam ligados a
-  noite inteira e desligados de dia, **independentemente da posição do jogador
-  ou da câmera**. As superfícies horizontais são divididas em **tiles (~10 m)**
-  para que a luz alcance toda a via com o limite padrão do renderer
-  Compatibility (60 FPS).
+  `SpotLight3D` persistente por poste** (cone para baixo, poça de luz natural)
+  + **uma luz suave de preenchimento no centro do cruzamento**. Acionada
+  **exclusivamente pelo horário** — todos os postes ficam ligados a noite
+  inteira e desligados de dia, **independentemente da posição do jogador ou da
+  câmera**. As superfícies horizontais são divididas em **tiles (~10 m)** para
+  que a luz alcance toda a via com o limite padrão do renderer Compatibility
+  (**60 FPS à noite**).
+- **Ambiente noturno jogável** (referência GTA San Andreas): o ambiente usa
+  fonte de **cor** (não o céu) e tem **piso noturno elevado** (energia 0,62)
+  para iluminar calçadas, fachadas e o personagem longe dos postes — enquanto
+  **o céu permanece escuro**.
 
 ### Residências
 

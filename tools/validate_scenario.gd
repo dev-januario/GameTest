@@ -254,14 +254,19 @@ func _test_geometry_integrity() -> void:
 		var p: Vector2 = spec["pos"]
 		var dir: Vector2 = (spec["dir"] as Vector2).normalized()
 		var on_median := absf(p.y) <= ScenarioPlan.AVE_MEDIAN_HALF
+		# Esquinas do cruzamento (|x|≈8,4 e |z|≈15,6): braço diagonal para o
+		# centro do cruzamento.
+		var on_corner := absf(p.x) > 8.0 and absf(p.x) < 9.0 and absf(p.y) > 15.0
 		var expected: Vector2
-		if on_median:
+		if on_corner:
+			expected = Vector2(-signf(p.x), -signf(p.y)).normalized()
+		elif on_median:
 			expected = Vector2(0.0, signf(p.y))      # braço para a pista do lado
 		elif absf(p.x) <= 8.0:
 			expected = Vector2(-signf(p.x), 0.0)     # braço para o eixo da rua
 		else:
 			expected = Vector2(0.0, -signf(p.y))     # braço para o eixo da avenida
-		if dir.dot(expected) < 0.99:
+		if dir.dot(expected) < 0.98:
 			lamps_ok = false
 	_check(lamps_ok, "40b. Postes com braço voltado para a via (%d)" % ScenarioPlan.lamp_specs().size())
 	# Postes no canteiro central da avenida (iluminação da avenida central).

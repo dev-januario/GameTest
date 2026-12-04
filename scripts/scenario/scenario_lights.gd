@@ -28,9 +28,9 @@ class_name ScenarioLights
 ## Cor quente ~2800 K (âmbar suave).
 const LIGHT_COLOR := Color(1.0, 0.82, 0.52)
 ## Energia do cone de luz (SpotLight). Alta para ruas visivelmente mais claras.
-const LIGHT_ENERGY := 9.0
+const LIGHT_ENERGY := 10.0
 ## Alcance do cone em metros (do difusor até o chão e um pouco além).
-const SPOT_RANGE := 11.0
+const SPOT_RANGE := 15.0
 ## Abertura do cone em graus: cobre a pista e a calçada sob o poste.
 const SPOT_ANGLE := 60.0
 ## Suavidade da borda do cone (evita círculo de borda dura).
@@ -41,8 +41,6 @@ const SPOT_ATTENUATION := 1.0
 const HEAD_HEIGHT := 7.15
 ## Alcance do braço em direção à via (o difusor fica sobre a pista).
 const HEAD_REACH := 2.6
-## Sombra só nos postes a esta distância do jogador (custo), sem afetar o estado.
-const SHADOW_NEAR_DISTANCE := 40.0
 
 var day_night: DayNightCycle
 
@@ -52,8 +50,6 @@ var _lights: Array[SpotLight3D] = []
 var _heads: Array[Vector3] = []
 
 var _is_night: bool = false
-var _player: Node3D
-var _shadow_accum: float = 0.0
 
 
 func setup(day_night_cycle: DayNightCycle) -> void:
@@ -89,12 +85,33 @@ func _build_lights() -> void:
 		l.spot_angle = SPOT_ANGLE
 		l.spot_angle_attenuation = SPOT_ANGLE_ATTENUATION
 		l.spot_attenuation = SPOT_ATTENUATION
+		# Sombras dinâmicas desligadas: no renderer Compatibility, 10+ spot
+		# shadows custam caro e o ganho visual é pequeno (o cenário tem poucos
+		# volumes que projetariam sombra de poste). A iluminação em si continua.
 		l.shadow_enabled = false
 		# Levemente abaixo do difusor e apontando para BAIXO (-Y).
 		l.position = head - Vector3(0, 0.12, 0)
 		l.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
 		add_child(l)
 		_lights.append(l)
+
+	# Preenchimento do centro do cruzamento: os cones das esquinas não se
+	# encontram exatamente em (0,0), deixando um losango escuro. Uma única luz
+	# suave sobre a interseção fecha o vão, sem depender de um poste só.
+	var center := SpotLight3D.new()
+	center.name = "IntersectionFill"
+	center.light_color = LIGHT_COLOR
+	center.light_energy = 6.0
+	center.spot_range = 20.0
+	center.spot_angle = 62.0
+	center.spot_angle_attenuation = 1.2
+	center.spot_attenuation = 1.0
+	center.shadow_enabled = false
+	center.position = Vector3(0.0, 12.0, 0.0)
+	center.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
+	add_child(center)
+	_lights.append(center)
+	_heads.append(Vector3(0.0, 12.0, 0.0))
 
 
 # ------------------------------------------------- Acionamento (só horário) --
@@ -120,35 +137,15 @@ func _compute_is_night() -> bool:
 	return h < 6.5 or h >= 17.5
 
 
-# -------------------------------------------- Sombras dinâmicas (opcional) --
+# --------------------------------------------------- Sincronia com a hora --
 
-## Liga sombra apenas nas luzes próximas do jogador — mas SEM mexer na
-## visibilidade (estado ligado/desligado). É puramente de qualidade/custo.
-func _process(delta: float) -> void:
-	# Garante que o estado acompanhe a hora mesmo que a fase não tenha mudado
-	# de rótulo (ex.: testes que chamam set_hour direto).
+## Mantém o estado alinhado ao relógio mesmo que a fase não mude de rótulo
+## (ex.: testes que chamam set_hour direto). NÃO mexe em sombras nem em nada
+## dependente do jogador — apenas liga/desliga conforme o horário.
+func _process(_delta: float) -> void:
 	var night := _compute_is_night()
 	if night != _is_night:
 		_apply_night_state()
-	if not _is_night:
-		return
-	_shadow_accum += delta
-	if _shadow_accum >= 0.5:
-		_shadow_accum = 0.0
-		_update_shadows()
-
-
-func _update_shadows() -> void:
-	if _player == null or not is_instance_valid(_player):
-		_player = get_tree().get_first_node_in_group("player") as Node3D
-		if _player == null:
-			return
-	var pp := _player.global_position
-	for i in _lights.size():
-		var l := _lights[i]
-		# Só altera sombra; visibilidade continua controlada pela hora.
-		l.shadow_enabled = _heads[i].distance_squared_to(pp) \
-			< SHADOW_NEAR_DISTANCE * SHADOW_NEAR_DISTANCE
 
 
 # -------------------------------------------------------------- API ------

@@ -151,11 +151,15 @@ func _initialize() -> void:
 	var env := _city.get_node_or_null("../WorldEnvironment") as WorldEnvironment
 	var env_ok := env != null and env.environment != null
 	if env_ok:
+		# A energia ambiente é um PISO noturno (noite jogável) e o sol cobre o
+		# dia — então o ambiente pode ser >= de dia. O que importa é que a COR
+		# do ambiente mude entre dia e noite (azul-luar à noite).
 		_dn.set_hour(12.0)
-		var day_amb := env.environment.ambient_light_energy
+		var day_amb_col := env.environment.ambient_light_color
 		_dn.set_hour(0.0)
-		var night_amb := env.environment.ambient_light_energy
-		_check(day_amb > night_amb, "14. Ambiente acompanha o horário")
+		var night_amb_col := env.environment.ambient_light_color
+		_check(night_amb_col.b > night_amb_col.r and day_amb_col != night_amb_col,
+			"14. Ambiente acompanha o horário (cor muda dia→noite)")
 
 	var hud := main.get_node_or_null("HUD")
 	var clock := hud.get_node_or_null("Root/Clock") as Label if hud != null else null
