@@ -26,7 +26,10 @@ var kit: CityKit
 var _player: Node3D
 var _cars: Array[Dictionary] = []
 var _body_mm: MultiMeshInstance3D
-var _cabin_mm: MultiMeshInstance3D
+var _glass_mm: MultiMeshInstance3D
+var _wheel_mm: MultiMeshInstance3D
+var _rim_mm: MultiMeshInstance3D
+var _light_mm: MultiMeshInstance3D
 var _rng := RandomNumberGenerator.new()
 var _spawn_timer: float = 0.0
 var _roads_cache: Array[Dictionary] = []
@@ -46,35 +49,171 @@ func setup(city_data: CityMapData, city_kit: CityKit) -> void:
 			continue
 		_roads_cache.append(road)
 
-	_body_mm = kit.make_multimesh(_kit_box(), _kit_material(Color(1, 1, 1)), MAX_VEHICLES,
-		false, true)
+	# Carro em 4 MultiMesh (4 draw calls por veículo, custo constante):
+	#   body  — carroceria com capô, teto e porta-malas (cor por instância)
+	#   glass — para-brisa, vidros laterais e traseiro
+	#   wheel — 4 rodas com pneu escuro (a mesma malha para todas)
+	#   light — faróis dianteiros e lanternas traseiras
+	_body_mm = kit.make_multimesh(_car_body_mesh(), _kit_material(Color(1, 1, 1)),
+		MAX_VEHICLES, false, true)
 	_body_mm.name = "CarBodies"
 	_body_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_body_mm.custom_aabb = _car_aabb()
 	add_child(_body_mm)
 
-	_cabin_mm = kit.make_multimesh(_kit_box(), _kit_material(Color(0.10, 0.12, 0.16)),
-		MAX_VEHICLES, false, true)
-	_cabin_mm.name = "CarCabins"
-	_cabin_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(_cabin_mm)
+	# Vidro escuro e pouco metálico: em LDR (Compatibility) um vidro metálico
+	# claro reflete o céu e "estoura" para branco, escondendo a cabine.
+	_glass_mm = kit.make_multimesh(_car_glass_mesh(),
+		_kit_material(Color(0.06, 0.08, 0.11), 0.30, 0.20), MAX_VEHICLES, false, false)
+	_glass_mm.name = "CarGlass"
+	_glass_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_glass_mm.custom_aabb = _car_aabb()
+	add_child(_glass_mm)
+
+	_wheel_mm = kit.make_multimesh(_wheel_mesh(), _kit_material(Color(0.16, 0.16, 0.17), 0.85, 0.0),
+		MAX_VEHICLES * 4, false, false)
+	_wheel_mm.name = "CarWheels"
+	_wheel_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# AABB manual: o MultiMesh nasce com instâncias em escala zero; sem um
+	# AABB fixo o culling de frustum pode descartar as rodas.
+	_wheel_mm.custom_aabb = _car_aabb()
+	add_child(_wheel_mm)
+
+	# Aro claro, separado do pneu para o conjunto não virar um disco preto.
+	# NÃO metálico: no renderer Compatibility, metal sem sonda de reflexão fica
+	# quase preto (não há nada para refletir). Albedo claro + rugosidade média
+	# lê como aro de liga.
+	_rim_mm = kit.make_multimesh(_rim_mesh(), _kit_material(Color(0.80, 0.81, 0.83), 0.50, 0.0),
+		MAX_VEHICLES * 4, false, false)
+	_rim_mm.name = "CarRims"
+	_rim_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_rim_mm.custom_aabb = _car_aabb()
+	add_child(_rim_mm)
+
+	_light_mm = kit.make_multimesh(_car_light_mesh(), _kit_light_material(),
+		MAX_VEHICLES, false, false)
+	_light_mm.name = "CarLights"
+	_light_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_light_mm.custom_aabb = _car_aabb()
+	add_child(_light_mm)
 
 	for i in MAX_VEHICLES:
 		_body_mm.multimesh.set_instance_transform(i, _hidden())
-		_cabin_mm.multimesh.set_instance_transform(i, _hidden())
+		_glass_mm.multimesh.set_instance_transform(i, _hidden())
+		_light_mm.multimesh.set_instance_transform(i, _hidden())
+	for i in MAX_VEHICLES * 4:
+		_wheel_mm.multimesh.set_instance_transform(i, _hidden())
+		_rim_mm.multimesh.set_instance_transform(i, _hidden())
 
 
-func _kit_box() -> BoxMesh:
-	var b := BoxMesh.new()
-	b.size = Vector3.ONE
-	return b
+## AABB fixo que cobre toda a área onde os carros podem estar (mundo 5×5 km).
+## Evita que o frustum culling descarte MultiMeshes cujas instâncias nasceram
+## "escondidas" (escala zero).
+func _car_aabb() -> AABB:
+	return AABB(Vector3(-6000, -400, -6000), Vector3(12000, 1600, 12000))
 
 
-func _kit_material(c: Color) -> StandardMaterial3D:
+## Carroceria: capô, teto e porta-malas, com para-lamas e saias.
+## Dimensões em espaço local: 1.9 m de largura, 4.4 m de comprimento, Y p/ cima.
+func _car_body_mesh() -> ArrayMesh:
+	var b := MeshBuilder.new()
+	# Estrutura em degraus, como um carro de verdade. O ponto CRÍTICO é a
+	# altura da base: o piso da carroceria fica em y≈0.40, acima do centro da
+	# roda (0.34). Assim a metade inferior do pneu aparece por baixo da saia.
+	b.box(Vector3(1.30, 0.24, 4.05), Vector3(0, 0.52, 0))       # saia
+	b.box(Vector3(1.64, 0.28, 4.30), Vector3(0, 0.80, 0))       # cintura
+	b.box(Vector3(1.60, 0.22, 1.16), Vector3(0, 1.00, -1.36))   # capô
+	b.box(Vector3(1.60, 0.22, 0.92), Vector3(0, 1.00, 1.56))    # porta-malas
+	# Cabine (teto) — mais estreita que a cintura para os vidros aparecerem.
+	b.box(Vector3(1.46, 0.44, 1.84), Vector3(0, 1.22, 0.10))
+	# Colunas A/B/C: separam os vidros e sustentam o teto.
+	for sx in [-1.0, 1.0]:
+		b.box(Vector3(0.08, 0.44, 0.09), Vector3(0.73 * sx, 1.22, -0.80))
+		b.box(Vector3(0.08, 0.44, 0.09), Vector3(0.73 * sx, 1.22, 0.10))
+		b.box(Vector3(0.08, 0.44, 0.09), Vector3(0.73 * sx, 1.22, 0.98))
+	# Para-lamas: arcos curtos acima das rodas (não tapam o pneu).
+	for sx in [-1.0, 1.0]:
+		b.box(Vector3(0.10, 0.16, 0.92), Vector3(0.86 * sx, 0.72, -1.34))
+		b.box(Vector3(0.10, 0.16, 0.92), Vector3(0.86 * sx, 0.72, 1.40))
+	# Para-choques.
+	b.box(Vector3(1.70, 0.18, 0.18), Vector3(0, 0.56, -2.18))
+	b.box(Vector3(1.70, 0.18, 0.18), Vector3(0, 0.56, 2.18))
+	# Retrovisores.
+	for sx in [-1.0, 1.0]:
+		b.box(Vector3(0.14, 0.08, 0.09), Vector3(0.94 * sx, 1.16, -0.66))
+	return b.commit()
+
+
+## Vidros: para-brisa inclinado, vidros laterais e traseiro.
+func _car_glass_mesh() -> ArrayMesh:
+	var b := MeshBuilder.new()
+	# Para-brisa (inclinado para trás no topo).
+	var wb := _quad_strip(
+		Vector3(-0.72, 0.90, -0.98), Vector3(0.72, 0.90, -0.98),
+		Vector3(0.66, 1.32, -0.82), Vector3(-0.66, 1.32, -0.82))
+	b.add_quad(wb)
+	# Vidro traseiro.
+	var wb2 := _quad_strip(
+		Vector3(-0.66, 1.32, 1.02), Vector3(0.66, 1.32, 1.02),
+		Vector3(0.72, 0.92, 1.06), Vector3(-0.72, 0.92, 1.06))
+	b.add_quad(wb2)
+	# Vidros laterais (ligeiramente FORA da cabine para não serem ocultados).
+	for sx in [-1.0, 1.0]:
+		var side := _quad_strip(
+			Vector3(0.775 * sx, 0.93, -0.80), Vector3(0.775 * sx, 0.93, 0.88),
+			Vector3(0.775 * sx, 1.31, 0.88), Vector3(0.775 * sx, 1.31, -0.80))
+		b.add_quad(side)
+	return b.commit()
+
+
+## Roda: pneu escuro com duas tampas (malha própria, eixo em X).
+func _wheel_mesh() -> ArrayMesh:
+	var b := MeshBuilder.new()
+	b.cylinder_x(0.34, 0.135, Vector3.ZERO, 12)
+	return b.commit()
+
+
+## Aro: disco claro ligeiramente mais largo que o pneu (aparece dos dois lados).
+func _rim_mesh() -> ArrayMesh:
+	var b := MeshBuilder.new()
+	b.cylinder_x(0.20, 0.150, Vector3.ZERO, 10)
+	return b.commit()
+
+
+## Faróis e lanternas (emissivos).
+func _car_light_mesh() -> ArrayMesh:
+	var b := MeshBuilder.new()
+	for sx in [-1.0, 1.0]:
+		b.box(Vector3(0.34, 0.14, 0.06), Vector3(0.62 * sx, 0.72, -2.16))
+		b.box(Vector3(0.30, 0.12, 0.06), Vector3(0.66 * sx, 0.74, 2.16))
+	return b.commit()
+
+
+func _quad_strip(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> PackedVector3Array:
+	return PackedVector3Array([a, b, c, d])
+
+
+func _kit_material(c: Color, roughness: float = 0.55, metallic: float = 0.35) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = c
-	m.roughness = 0.55
-	m.metallic = 0.35
+	m.roughness = roughness
+	m.metallic = metallic
 	m.vertex_color_use_as_albedo = true
+	# Vidros são painéis finos: renderizar as duas faces evita que a face
+	# interna (voltada para a cabine) seja descartada pelo culling.
+	if roughness < 0.40:
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return m
+
+
+## Material das luzes do carro: branco-âmbar emissivo, sem custo de luz real.
+func _kit_light_material() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(1.0, 0.94, 0.80)
+	m.emission_enabled = true
+	m.emission = Color(1.0, 0.90, 0.72)
+	m.emission_energy_multiplier = 1.8
+	m.roughness = 0.25
 	return m
 
 
@@ -235,18 +374,36 @@ func _upload() -> void:
 		var basis := Basis(Vector3.UP, yaw)
 		var length: float = car["length"]
 		var ground := data.height_at(center)
-		_body_mm.multimesh.set_instance_transform(i, Transform3D(
-			basis * Basis.from_scale(Vector3(1.9, 0.62, length)),
-			Vector3(center.x, ground + 0.45, center.y)))
-		_cabin_mm.multimesh.set_instance_transform(i, Transform3D(
-			basis * Basis.from_scale(Vector3(1.6, 0.55, length * 0.5)),
-			Vector3(center.x, ground + 1.0, center.y)))
+		# A malha já tem dimensões reais (4,4 m); só ajustamos o comprimento.
+		var s_len := length / 4.4
+		var body_basis := basis * Basis.from_scale(Vector3(1.0, 1.0, s_len))
+		# +0.04 = ROAD_LIFT: o pneu pousa sobre o asfalto, não afunda nele.
+		var origin := Vector3(center.x, ground + 0.04, center.y)
+		_body_mm.multimesh.set_instance_transform(i, Transform3D(body_basis, origin))
+		_glass_mm.multimesh.set_instance_transform(i, Transform3D(body_basis, origin))
+		_light_mm.multimesh.set_instance_transform(i, Transform3D(body_basis, origin))
 		var c: Color = car["color"]
 		_body_mm.multimesh.set_instance_color(i, c)
-		_cabin_mm.multimesh.set_instance_color(i, Color(0.10, 0.12, 0.16))
+		# Rodas: 4 posições fixas no espaço local do carro.
+		var wheel_offsets := [
+			Vector3(-0.84, 0.34, -1.34), Vector3(0.84, 0.34, -1.34),
+			Vector3(-0.84, 0.34, 1.40), Vector3(0.84, 0.34, 1.40),
+		]
+		for w in 4:
+			var off: Vector3 = wheel_offsets[w]
+			var local := Vector3(off.x, off.y, off.z * s_len)
+			var wpos := origin + body_basis * local
+			_wheel_mm.multimesh.set_instance_transform(i * 4 + w,
+				Transform3D(basis, wpos))
+			_rim_mm.multimesh.set_instance_transform(i * 4 + w,
+				Transform3D(basis, wpos))
 	for i in range(count, MAX_VEHICLES):
 		_body_mm.multimesh.set_instance_transform(i, _hidden())
-		_cabin_mm.multimesh.set_instance_transform(i, _hidden())
+		_glass_mm.multimesh.set_instance_transform(i, _hidden())
+		_light_mm.multimesh.set_instance_transform(i, _hidden())
+	for i in range(count * 4, MAX_VEHICLES * 4):
+		_wheel_mm.multimesh.set_instance_transform(i, _hidden())
+		_rim_mm.multimesh.set_instance_transform(i, _hidden())
 
 
 func vehicle_count() -> int:
@@ -259,4 +416,8 @@ func clear_all() -> void:
 	if _body_mm != null:
 		for i in MAX_VEHICLES:
 			_body_mm.multimesh.set_instance_transform(i, _hidden())
-			_cabin_mm.multimesh.set_instance_transform(i, _hidden())
+			_glass_mm.multimesh.set_instance_transform(i, _hidden())
+			_light_mm.multimesh.set_instance_transform(i, _hidden())
+		for i in MAX_VEHICLES * 4:
+			_wheel_mm.multimesh.set_instance_transform(i, _hidden())
+			_rim_mm.multimesh.set_instance_transform(i, _hidden())

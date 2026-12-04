@@ -412,10 +412,12 @@ func _build_style_details(buildings: Array[Dictionary]) -> void:
 		var style := String(b.get("style", "generic"))
 		match style:
 			"house", "terrace":
-				var roof_h := minf(3.0, h * 0.35)
+				# Telhado de duas águas com beiral: cobre a casa inteira e
+				# projeta ~0,4 m além das paredes (leitura de casa, não de caixa).
+				var roof_h := clampf(minf(r.size.x, r.size.y) * 0.30, 0.9, 3.2)
 				pitched.append(Transform3D(
-					Basis.from_scale(Vector3(r.size.x * 0.78, roof_h, r.size.y * 0.78)),
-					Vector3(c.x, base_y + h + roof_h * 0.4, c.y)))
+					Basis.from_scale(Vector3(r.size.x + 0.8, roof_h, r.size.y + 0.8)),
+					Vector3(c.x, base_y + h + roof_h * 0.5, c.y)))
 			"shopfront", "mixed":
 				var front: Vector2 = b["front"]
 				var off := front * (r.size.y * 0.5 - 0.6)
@@ -439,7 +441,7 @@ func _build_style_details(buildings: Array[Dictionary]) -> void:
 					Basis.from_scale(Vector3(3.2, h * 1.5, 3.2)),
 					Vector3(c.x, base_y + h * 0.75, c.y)))
 
-	_mm_opt(pitched, _kit.roof_tile, "PitchedRoofs")
+	_mm_opt_mesh(pitched, _kit.roof_tile, _kit.unit_gable(), "PitchedRoofs")
 	_mm_opt(awnings, _kit.awning, "Awnings")
 	_mm_opt(spires, _kit.concrete, "Spires")
 	_mm_opt(tanks, _kit.metal, "WaterTanks")
@@ -447,9 +449,14 @@ func _build_style_details(buildings: Array[Dictionary]) -> void:
 
 
 func _mm_opt(transforms: Array[Transform3D], material: Material, node_name: String) -> void:
+	_mm_opt_mesh(transforms, material, _kit.unit_box(), node_name)
+
+
+func _mm_opt_mesh(transforms: Array[Transform3D], material: Material,
+		mesh: Mesh, node_name: String) -> void:
 	if transforms.is_empty():
 		return
-	var mm := _kit.make_multimesh(_kit.unit_box(), material, transforms.size())
+	var mm := _kit.make_multimesh(mesh, material, transforms.size())
 	mm.name = node_name
 	for i in transforms.size():
 		mm.multimesh.set_instance_transform(i, transforms[i])

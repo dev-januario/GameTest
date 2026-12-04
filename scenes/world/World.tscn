@@ -5,28 +5,40 @@
 [ext_resource type="Resource" path="res://resources/time_config.tres" id="3_time"]
 
 [sub_resource type="ProceduralSkyMaterial" id="SkyMat_main"]
-sky_top_color = Color(0.24, 0.42, 0.68, 1)
-sky_horizon_color = Color(0.70, 0.76, 0.83, 1)
-ground_bottom_color = Color(0.34, 0.36, 0.38, 1)
-ground_horizon_color = Color(0.62, 0.66, 0.70, 1)
+sky_top_color = Color(0.20, 0.38, 0.66, 1)
+sky_horizon_color = Color(0.66, 0.73, 0.82, 1)
+sky_curve = 0.13
+ground_bottom_color = Color(0.30, 0.32, 0.34, 1)
+ground_horizon_color = Color(0.58, 0.62, 0.67, 1)
 sun_angle_max = 12.0
 sun_curve = 0.12
 
 [sub_resource type="Sky" id="Sky_main"]
 sky_material = SubResource("SkyMat_main")
+radiance_size = 2
 
 [sub_resource type="Environment" id="Env_main"]
 background_mode = 2
 sky = SubResource("Sky_main")
-ambient_light_source = 2
-ambient_light_color = Color(0.62, 0.70, 0.82, 1)
-ambient_light_energy = 0.42
-tonemap_mode = 0
+ambient_light_source = 3
+ambient_light_color = Color(0.60, 0.68, 0.80, 1)
+ambient_light_energy = 0.34
+ambient_light_sky_contribution = 0.40
+tonemap_mode = 2
+tonemap_exposure = 0.92
+tonemap_white = 6.0
+ssao_enabled = false
+ssao_radius = 1.2
+ssao_intensity = 1.6
+ssao_power = 1.4
 fog_enabled = true
-fog_light_color = Color(0.68, 0.75, 0.84, 1)
-fog_density = 0.0016
+fog_light_color = Color(0.66, 0.73, 0.83, 1)
+fog_density = 0.0011
 fog_sky_affect = 0.0
-fog_aerial_perspective = 0.35
+fog_aerial_perspective = 0.5
+adjustment_enabled = true
+adjustment_contrast = 1.06
+adjustment_saturation = 1.10
 
 [node name="World" type="Node3D"]
 

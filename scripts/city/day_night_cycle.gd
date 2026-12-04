@@ -191,7 +191,11 @@ func _apply() -> void:
 		var amb := amb_night.lerp(amb_day, day)
 		amb = amb.lerp(amb_dusk, twilight * 0.4)
 		_env.ambient_light_color = amb
-		_env.ambient_light_energy = lerpf(0.20, 0.46, day)
+		# Faixa alinhada ao Environment da cena (0.34 no World.tscn): com o
+		# tonemap e o céu contribuindo, 0.46 estourava as fachadas ao meio-dia.
+		# O piso noturno em 0.26 mantém a cidade legível sem perder o clima
+		# (o valor antigo de 0.20 era o único ponto mais claro que o de hoje).
+		_env.ambient_light_energy = lerpf(0.26, 0.34, day)
 		# Nevoeiro acompanha a luz do céu (evita "cinza" fixo à noite).
 		_env.fog_light_color = amb.lerp(Color(0.70, 0.76, 0.86), day * 0.8)
 		if _env.sky != null and _env.sky.sky_material is ProceduralSkyMaterial:

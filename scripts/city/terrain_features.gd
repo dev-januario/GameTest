@@ -202,16 +202,45 @@ func _add_tree(pos: Vector2, ground_y: float, trunks: Array[Transform3D],
 func _commit_trees(trunks: Array[Transform3D], crowns: Array[Transform3D]) -> void:
 	if trunks.is_empty():
 		return
-	var tm := kit.make_multimesh(kit.unit_box(), kit.trunk, trunks.size())
+	var tm := kit.make_multimesh(_tree_trunk_mesh(), kit.trunk, trunks.size())
 	tm.name = "ForestTrunks"
 	for i in trunks.size():
 		tm.multimesh.set_instance_transform(i, trunks[i])
 	add_child(tm)
-	var cm := kit.make_multimesh(kit.unit_box(), kit.foliage, crowns.size())
+	var crown_mat := kit.foliage.duplicate() as StandardMaterial3D
+	crown_mat.vertex_color_use_as_albedo = true
+	var cm := kit.make_multimesh(_tree_crown_mesh(), crown_mat, crowns.size(),
+		false, true)
 	cm.name = "ForestCrowns"
+	cm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	for i in crowns.size():
 		cm.multimesh.set_instance_transform(i, crowns[i])
+		# Variação sutil de tom entre árvores (verde mais claro/escuro).
+		var t := _rng.randf()
+		cm.multimesh.set_instance_color(i, Color(1, 1, 1).lerp(Color(0.78, 0.92, 0.66), t))
 	add_child(cm)
+
+
+## Tronco: cilindro cônico (mais grosso na base) — uma malha para todas as
+## árvores, escalada por instância.
+func _tree_trunk_mesh() -> ArrayMesh:
+	var b := MeshBuilder.new()
+	b.loft([
+		{"y": -0.5, "rx": 0.62, "rz": 0.62},
+		{"y": -0.05, "rx": 0.42, "rz": 0.42},
+		{"y": 0.5, "rx": 0.34, "rz": 0.34},
+	], 7)
+	return b.commit()
+
+
+## Copa: três esferas sobrepostas em low poly (silhueta de árvore, não de cubo).
+func _tree_crown_mesh() -> ArrayMesh:
+	var b := MeshBuilder.new()
+	b.sphere_scaled(0.56, Vector3(0, 0.10, 0), Vector3(1.0, 0.92, 1.0), 9, 5)
+	b.sphere_scaled(0.44, Vector3(-0.34, -0.16, 0.20), Vector3(1.0, 0.90, 1.0), 8, 4)
+	b.sphere_scaled(0.42, Vector3(0.30, -0.12, -0.22), Vector3(1.0, 0.92, 1.0), 8, 4)
+	b.sphere_scaled(0.34, Vector3(0.05, 0.36, -0.10), Vector3(1.0, 0.90, 1.0), 8, 4)
+	return b.commit()
 
 
 func hill_count() -> int:

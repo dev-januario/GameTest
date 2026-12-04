@@ -142,7 +142,7 @@ func _build(scope: Rect2) -> void:
 			if not data.is_water(pt) and _in_scope(pt, scope):
 				var gy := data.height_at(pt)
 				signs.append(Transform3D(
-					Basis.from_scale(Vector3(0.10, 2.6, 0.10)),
+					Basis.from_scale(Vector3(1.0, 2.6, 1.0)),
 					Vector3(pt.x, gy + 1.3, pt.y)))
 			p += SIGN_SPACING
 		var q := BIN_SPACING
@@ -155,12 +155,12 @@ func _build(scope: Rect2) -> void:
 					Vector3(pt2.x, gy2 + 0.42, pt2.y)))
 			q += BIN_SPACING
 
-	_poles = _mm(kit.unit_box(), kit.metal_dark, poles)
-	_heads = _mm(kit.unit_box(), kit.lamp_led, heads)
-	_signal_poles = _mm(kit.unit_box(), kit.metal_dark, sig_poles)
-	_signal_lights = _mm(kit.unit_box(), _emissive(Color(0.20, 1.0, 0.35), 1.6), sig_lights)
-	_signs = _mm(kit.unit_box(), kit.metal, signs)
-	_bins = _mm(kit.unit_box(), kit.metal_dark, bins)
+	_poles = _mm(_pole_mesh(), kit.metal_dark, poles)
+	_heads = _mm(_lamp_head_mesh(), kit.lamp_led, heads)
+	_signal_poles = _mm(_signal_pole_mesh(), kit.metal_dark, sig_poles)
+	_signal_lights = _mm(_signal_head_mesh(), _emissive(Color(0.20, 1.0, 0.35), 1.6), sig_lights)
+	_signs = _mm(_sign_mesh(), kit.metal, signs)
+	_bins = _mm(_bin_mesh(), kit.metal_dark, bins)
 
 	_build_real_lights()
 
@@ -221,6 +221,68 @@ func _refresh_lights(force: bool) -> void:
 			l.visible = lp.distance_to(pp) < 180.0
 		else:
 			l.visible = false
+
+
+## Poste: cilindro cônico com base alargada (uma malha para todos os postes).
+func _pole_mesh() -> ArrayMesh:
+	var b := MeshBuilder.new()
+	b.loft([
+		{"y": -0.5, "rx": 0.75, "rz": 0.75},
+		{"y": -0.44, "rx": 0.58, "rz": 0.58},
+		{"y": 0.10, "rx": 0.44, "rz": 0.44},
+		{"y": 0.5, "rx": 0.36, "rz": 0.36},
+	], 8)
+	return b.commit()
+
+
+## Cabeça da luminária: caixa achatada com braço e difusor inferior.
+func _lamp_head_mesh() -> ArrayMesh:
+	var b := MeshBuilder.new()
+	b.box(Vector3(1.0, 0.34, 0.32), Vector3(0, 0.05, 0))
+	b.box(Vector3(0.34, 0.14, 0.22), Vector3(0, -0.18, 0))
+	return b.commit()
+
+
+## Poste de semáforo: mastro cilíndrico.
+func _signal_pole_mesh() -> ArrayMesh:
+	var b := MeshBuilder.new()
+	b.loft([
+		{"y": -0.5, "rx": 0.62, "rz": 0.62},
+		{"y": 0.5, "rx": 0.42, "rz": 0.42},
+	], 7)
+	return b.commit()
+
+
+## Semáforo: caixa com três lentes (a lente ativa é o material emissivo).
+func _signal_head_mesh() -> ArrayMesh:
+	var b := MeshBuilder.new()
+	b.box(Vector3(1.0, 1.0, 1.0), Vector3.ZERO)
+	b.box(Vector3(1.16, 0.10, 1.16), Vector3(0, 0.52, 0))
+	b.box(Vector3(1.16, 0.10, 1.16), Vector3(0, -0.52, 0))
+	return b.commit()
+
+
+## Placa: poste fino + chapa (a cor vem do material).
+func _sign_mesh() -> ArrayMesh:
+	var b := MeshBuilder.new()
+	b.loft([
+		{"y": -0.5, "rx": 0.038, "rz": 0.038},
+		{"y": 0.5, "rx": 0.030, "rz": 0.030},
+	], 6)
+	b.box(Vector3(0.56, 0.26, 0.04), Vector3(0, 0.30, 0))
+	return b.commit()
+
+
+## Lixeira: corpo cilíndrico com tampa.
+func _bin_mesh() -> ArrayMesh:
+	var b := MeshBuilder.new()
+	b.loft([
+		{"y": -0.5, "rx": 0.42, "rz": 0.42},
+		{"y": -0.42, "rx": 0.46, "rz": 0.46},
+		{"y": 0.34, "rx": 0.48, "rz": 0.48},
+		{"y": 0.5, "rx": 0.52, "rz": 0.52},
+	], 10)
+	return b.commit()
 
 
 func _in_scope(point: Vector2, scope: Rect2) -> bool:

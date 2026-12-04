@@ -144,8 +144,13 @@ func _build_ground() -> void:
 	var plane := PlaneMesh.new()
 	plane.size = land.size
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.34, 0.36, 0.30)
+	mat.albedo_color = Color(0.36, 0.42, 0.28)
 	mat.roughness = 0.98
+	mat.albedo_texture = TextureFactory.grass()
+	mat.uv1_triplanar = true
+	mat.uv1_world_triplanar = true
+	mat.uv1_scale = Vector3(0.14, 0.14, 0.14)
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	plane.material = mat
 	mesh.mesh = plane
 	mesh.position = Vector3(land.get_center().x, 0.01, land.get_center().y)
@@ -169,9 +174,15 @@ func _build_island_ground(ground: StaticBody3D) -> void:
 	if gw <= 0 or gh <= 0:
 		return
 
+	# Terreno: grama/terra com granulação procedural (antes era cor chapada).
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.34, 0.36, 0.30)
+	mat.albedo_color = Color(0.36, 0.42, 0.28)
 	mat.roughness = 0.98
+	mat.albedo_texture = TextureFactory.grass()
+	mat.uv1_triplanar = true
+	mat.uv1_world_triplanar = true
+	mat.uv1_scale = Vector3(0.14, 0.14, 0.14)
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()

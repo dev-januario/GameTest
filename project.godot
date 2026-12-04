@@ -87,6 +87,13 @@ common/physics_ticks_per_second=60
 
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
-anti_aliasing/quality/msaa_3d=0
+; Anti-aliasing leve (2x MSAA): suaviza as bordas dos prédios e personagens
+; com custo baixo. Pode ser desligado nas opções do projeto em PCs muito fracos.
+anti_aliasing/quality/msaa_3d=1
 lights_and_shadows/directional_shadow/size=2048
-lights_and_shadows/directional_shadow/soft_shadow_filter_quality=0
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality=1
+lights_and_shadows/directional_shadow/split_1=0.12
+lights_and_shadows/directional_shadow/split_2=0.32
+lights_and_shadows/directional_shadow/split_3=0.62
+textures/default_filters/anisotropic_filtering_level=2
+environment/defaults/default_clear_color=Color(0.55, 0.63, 0.74, 1)

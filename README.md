@@ -61,7 +61,62 @@ godot --path .                                                     # roda o jogo
 ```bash
 godot --path . --script tools/capture_city_views.gd -- --out=/tmp/city
 # gera /tmp/city_spawn.png, _aerial.png, _coast.png, _river.png, _hud.png
+
+godot --path . --script tools/capture_visual_check.gd -- --out=/tmp/vis
+# close-ups: _player_front.png, _player_side.png, _street.png, _car_close.png,
+#            _ped_close.png, _facade.png
+
+godot --path . --script tools/measure_performance.gd
+# imprime FPS e draw calls em spawn / rua / vista aérea (PERF ...)
 ```
+
+---
+
+## Revisão gráfica (estilo GTA San Andreas)
+
+A revisão foi **exclusivamente visual**: nenhuma mecânica, colisão, câmera,
+controle, HUD, mapa ou posicionamento de objeto mudou. Toda a geometria da
+cidade continua vindo dos mesmos dados (`CityMapData`), e a API do rig
+(`get_joint`, `reset_pose`, `joint_height`) permaneceu idêntica — por isso os
+testes de movimentação seguem passando sem alteração.
+
+### O que mudou
+
+| Área | Antes | Agora |
+|---|---|---|
+| **Personagem** | esferas/elipsoides lisas ("manequim de academia") | torso em *loft* anatômico (ombros largos → cintura), peitoral, deltoides, bíceps/antebraço cônicos, panturrilha, mãos com dedos e polegar, pés com solado/biqueira/cadarço, rosto com crânio, mandíbula, queixo, maçãs do rosto, nariz, olhos, sobrancelhas, boca, orelhas e cabelo |
+| **Pedestres** | 2 caixas (corpo + cabeça) | 4 malhas MultiMesh (pernas, tronco com braços e pescoço, cabeça, cabelo), com cor de camisa/calça/pele/cabelo por instância |
+| **Veículos** | 2 caixas (carroceria + cabine) | carroceria em degraus (saia, cintura, capô, porta-malas, teto, colunas A/B/C, retrovisores, para-choques), vidros, 4 rodas com pneu + aro e faróis/lanternas emissivos |
+| **Prédios** | caixa lisa com shader de janelas | shader com laje entre pavimentos, caixilho, peitoril sombreado, pilastras, parapeito e grão de reboco; telhados de duas águas com beiral nas casas |
+| **Superfícies** | cores chapadas | texturas procedurais (asfalto, calçada com placas, grama, areia, telha, concreto, madeira, folhagem, tecido, pele, metal) em mapeamento triplanar de mundo |
+| **Árvores** | cubo | tronco cônico + copa de várias esferas low-poly, com variação de tom |
+| **Mobiliário** | caixas | postes cônicos, luminárias com braço e difusor, semáforos com lentes, placas com mastro, lixeiras cilíndricas |
+| **Iluminação** | ambient chapado, sem tonemap | céu mais natural, tonemap filmic, correção de cor (contraste/saturação), nevoeiro por distância, sombras com 3 splits |
+| **Anti-aliasing** | desligado | MSAA 2× + filtro anisotrópico |
+
+### Custo e desempenho
+
+- Tudo é gerado **uma única vez** e compartilhado: as texturas ficam em cache
+  estático (`TextureFactory`), os materiais no `CityKit`, e cada tipo de objeto
+  continua sendo **um MultiMesh** (poucas draw calls).
+- As malhas de detalhe (carro, pedestre, poste, árvore) são construídas por
+  `MeshBuilder` em espaço local e reaproveitadas por todas as instâncias.
+- Medido neste ambiente (Intel Iris Xe, renderer Compatibility):
+  **~56–60 FPS** em spawn, rua e vista aérea; ~260–440 draw calls.
+- SSAO foi testado e **desligado**: derrubava o spawn para ~30 FPS sem ganho
+  visual relevante nesse estilo. O céu/ambiente/tonemap entregam o contraste
+  sem esse custo.
+
+### Onde ficam os arquivos
+
+- `scripts/gfx/texture_factory.gd` — texturas procedurais em cache.
+- `scripts/gfx/mesh_builder.gd` — acumulador de malhas (loft, esfera, caixa,
+  cilindro, telhado de duas águas, quads).
+- `scripts/city/city_kit.gd` — materiais compartilhados + `_tex_mat` triplanar.
+- `shaders/facade.gdshader` — detalhes arquitetônicos por matemática.
+- `scripts/player/humanoid_rig.gd` — anatomia do protagonista.
+- `scripts/city/pedestrian_system.gd`, `traffic_system.gd`,
+  `street_furniture.gd`, `terrain_features.gd` — malhas dos elementos urbanos.
 
 ---
 

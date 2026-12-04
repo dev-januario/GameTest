@@ -23,6 +23,13 @@ uniform float ground_floor_height : hint_range(2.5, 6.0) = 4.2;
 uniform float lit_ratio : hint_range(0.0, 1.0) = 0.20;
 uniform float default_glass_ratio : hint_range(0.0, 1.0) = 0.25;
 uniform float grime_strength : hint_range(0.0, 1.0) = 0.35;
+// Detalhes arquitetônicos (revisão gráfica):
+//   pilaster_ratio — fração da largura ocupada por pilastras de canto
+//   band_ratio     — espessura da faixa/laje entre andares
+//   sill_depth     — intensidade da sombra do peitoril sob a janela
+uniform float pilaster_ratio : hint_range(0.0, 0.30) = 0.055;
+uniform float band_ratio : hint_range(0.0, 0.30) = 0.10;
+uniform float sill_depth : hint_range(0.0, 1.0) = 0.55;
 
 varying vec3 world_pos;
 varying vec3 world_normal;
@@ -84,10 +91,25 @@ void fragment() {
 	float margin_y = 0.24;
 	float in_window = step(margin_x, cell_uv.x) * step(cell_uv.x, 1.0 - margin_x)
 		* step(margin_y, cell_uv.y) * step(cell_uv.y, 1.0 - margin_y);
-	float sill = (1.0 - step(margin_y, cell_uv.y)) * 0.6;
+
+	// --- Detalhes de fachada ------------------------------------------------
+	float is_ground = 1.0 - step(ground_floor_height, y);
+	// Faixa/laje horizontal a cada andar (leitura de pavimentos empilhados).
+	float band = (1.0 - step(band_ratio, cell_uv.y)) * (1.0 - is_ground);
+	// Caixilho claro em volta da janela.
+	float frame_x = step(margin_x - 0.055, cell_uv.x) * step(cell_uv.x, 1.0 - margin_x + 0.055)
+		* step(margin_y - 0.045, cell_uv.y) * step(cell_uv.y, 1.0 - margin_y + 0.045);
+	float frame = clamp(frame_x - in_window, 0.0, 1.0);
+	// Peitoril: sombra projetada logo abaixo da janela.
+	float sill = step(cell_uv.y, margin_y) * step(margin_y - 0.10, cell_uv.y);
+	// Pilastras verticais (reforço estrutural aparente), a cada ~6 janelas.
+	float pil = fract(horiz / max(2.5, ww * 6.0));
+	float pilaster = (1.0 - step(pilaster_ratio, pil)) * (1.0 - step(pil, 1.0 - pilaster_ratio))
+		* (1.0 - is_ground);
+	// Parapeito no topo do prédio (borda sólida acima da última janela).
+	float parapet = step(1.0 - 0.055, fract(y / (fh * 6.0)));
 
 	// --- Térreo comercial ---------------------------------------------------
-	float is_ground = 1.0 - step(ground_floor_height, y);
 	float shop_u = fract(horiz / 3.4);
 	float shop_v = y / ground_floor_height;
 	float shop_window = step(0.07, shop_u) * step(shop_u, 0.93)
@@ -102,7 +124,12 @@ void fragment() {
 
 	// --- Parede -------------------------------------------------------------
 	float grime = value_noise(vec2(horiz, y) * 0.075);
-	vec3 wall = tint * mix(1.0 - grime_strength * 0.35, 1.0 + grime_strength * 0.18, grime);
+	// Grão fino de reboco/pintura (quebra a superfície "de plástico").
+	float stucco = value_noise(vec2(horiz, y) * 5.5) * 0.5
+		+ value_noise(vec2(horiz, y) * 17.0) * 0.5;
+	// 0.80: compensa a exposição do tonemap — fachadas de GTA SA não são brancas.
+	vec3 wall = tint * 0.80 * mix(1.0 - grime_strength * 0.35, 1.0 + grime_strength * 0.18, grime);
+	wall *= mix(0.90, 1.10, stucco);
 
 	// --- Vidro --------------------------------------------------------------
 	float glass_mask = max(in_window, is_ground * shop_window);
@@ -117,10 +144,16 @@ void fragment() {
 	glass = mix(glass, lit_color * 1.25, lit * 0.75);
 
 	vec3 albedo = mix(wall, glass, glass_mask);
-	// Peitoril mais escuro sob cada janela.
-	albedo = mix(albedo, wall * 0.72, sill * 0.55 * (1.0 - is_ground));
-	float frame_band = (1.0 - step(margin_y * 0.42, cell_uv.y)) * (1.0 - is_ground);
-	albedo = mix(albedo, wall * 1.22, frame_band * 0.55);
+	// Caixilho claro em volta do vidro.
+	albedo = mix(albedo, wall * 1.30, frame * 0.55 * (1.0 - is_ground));
+	// Peitoril mais escuro sob cada janela (sombra de contato).
+	albedo = mix(albedo, wall * 0.66, sill * sill_depth * (1.0 - is_ground));
+	// Faixa/laje entre pavimentos.
+	albedo = mix(albedo, wall * 0.82, band * 0.6);
+	// Pilastras de canto mais claras (pedra/concreto aparente).
+	albedo = mix(albedo, wall * 1.15, pilaster * 0.45);
+	// Parapeito no topo.
+	albedo = mix(albedo, wall * 0.92, parapet * 0.7);
 	// Toldo escuro do comércio.
 	albedo = mix(albedo, wall * 0.45, awning * 0.75);
 

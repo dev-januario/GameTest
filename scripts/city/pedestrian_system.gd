@@ -22,6 +22,8 @@ var _player: Node3D
 var _peds: Array[Dictionary] = []
 var _body_mm: MultiMeshInstance3D
 var _head_mm: MultiMeshInstance3D
+var _legs_mm: MultiMeshInstance3D
+var _hair_mm: MultiMeshInstance3D
 var _rng := RandomNumberGenerator.new()
 var _spawn_timer: float = 0.0
 var _walkways: Array[Dictionary] = []
@@ -38,23 +40,99 @@ func setup(city_data: CityMapData, city_kit: CityKit) -> void:
 			continue
 		_walkways.append(road)
 
-	_body_mm = kit.make_multimesh(_box(), _mat(Color(1, 1, 1)), MAX_PEDS, false, true)
+	# Peças do pedestre (todas MultiMesh → poucas draw calls):
+	#   legs  — calça (cor por instância)
+	#   torso — camisa com ombros e braços (cor por instância)
+	#   head  — pele
+	#   hair  — cabelo
+	_legs_mm = kit.make_multimesh(_legs_mesh(), _mat(Color(1, 1, 1)), MAX_PEDS, false, true)
+	_legs_mm.name = "PedLegs"
+	_legs_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_legs_mm)
+	_body_mm = kit.make_multimesh(_torso_mesh(), _mat(Color(1, 1, 1)), MAX_PEDS, false, true)
 	_body_mm.name = "PedBodies"
 	_body_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_body_mm)
-	_head_mm = kit.make_multimesh(_box(), _mat(Color(0.76, 0.60, 0.48)), MAX_PEDS, false, true)
+	_head_mm = kit.make_multimesh(_head_mesh(), _mat(Color(0.76, 0.58, 0.46)), MAX_PEDS, false, true)
 	_head_mm.name = "PedHeads"
 	_head_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_head_mm)
+	_hair_mm = kit.make_multimesh(_hair_mesh(), _mat(Color(0.13, 0.10, 0.09)), MAX_PEDS, false, true)
+	_hair_mm.name = "PedHair"
+	_hair_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_hair_mm)
 	for i in MAX_PEDS:
+		_legs_mm.multimesh.set_instance_transform(i, _hidden())
 		_body_mm.multimesh.set_instance_transform(i, _hidden())
 		_head_mm.multimesh.set_instance_transform(i, _hidden())
+		_hair_mm.multimesh.set_instance_transform(i, _hidden())
 
 
-func _box() -> BoxMesh:
-	var b := BoxMesh.new()
-	b.size = Vector3.ONE
-	return b
+## Calça: duas pernas em loft (coxa → panturrilha), unidas num único mesh
+## para continuar sendo UMA draw call por pedestre.
+func _legs_mesh() -> ArrayMesh:
+	var builder := MeshBuilder.new()
+	# Pernas levemente afastadas (0.10 m entre os centros).
+	builder.loft([
+		{"y": 0.94, "rx": 0.075, "rz": 0.075},
+		{"y": 0.60, "rx": 0.068, "rz": 0.070},
+		{"y": 0.30, "rx": 0.055, "rz": 0.058},
+		{"y": 0.05, "rx": 0.045, "rz": 0.050},
+	], 10, Vector3(-0.058, 0, 0))
+	builder.loft([
+		{"y": 0.94, "rx": 0.075, "rz": 0.075},
+		{"y": 0.60, "rx": 0.068, "rz": 0.070},
+		{"y": 0.30, "rx": 0.055, "rz": 0.058},
+		{"y": 0.05, "rx": 0.045, "rz": 0.050},
+	], 10, Vector3(0.058, 0, 0))
+	# Calçados.
+	builder.box(Vector3(0.095, 0.075, 0.20), Vector3(-0.058, 0.035, -0.035))
+	builder.box(Vector3(0.095, 0.075, 0.20), Vector3(0.058, 0.035, -0.035))
+	return builder.commit()
+
+
+## Torso: camisa com ombros, mangas curtas e braços ao longo do corpo.
+func _torso_mesh() -> ArrayMesh:
+	var builder := MeshBuilder.new()
+	builder.loft([
+		{"y": 0.92, "rx": 0.105, "rz": 0.078},
+		{"y": 1.02, "rx": 0.100, "rz": 0.075},
+		{"y": 1.14, "rx": 0.112, "rz": 0.080},
+		{"y": 1.26, "rx": 0.128, "rz": 0.084},
+		{"y": 1.38, "rx": 0.130, "rz": 0.080},
+		{"y": 1.45, "rx": 0.098, "rz": 0.068},
+	], 12)
+	# Pescoço (liga o tronco à cabeça — sem ele a cabeça "flutua").
+	builder.loft([
+		{"y": 1.43, "rx": 0.045, "rz": 0.042},
+		{"y": 1.52, "rx": 0.038, "rz": 0.036},
+	], 8)
+	# Braços (levemente afastados do tronco).
+	for sx in [-1.0, 1.0]:
+		builder.loft([
+			{"y": 1.42, "rx": 0.040, "rz": 0.040},
+			{"y": 1.22, "rx": 0.036, "rz": 0.036},
+			{"y": 1.02, "rx": 0.030, "rz": 0.030},
+			{"y": 0.92, "rx": 0.028, "rz": 0.028},
+		], 8, Vector3(0.152 * sx, 0, 0))
+		# Mão.
+		builder.box(Vector3(0.052, 0.085, 0.030), Vector3(0.155 * sx, 0.865, 0.0))
+	return builder.commit()
+
+
+## Cabeça: crânio + mandíbula (leitura de rosto à distância).
+func _head_mesh() -> ArrayMesh:
+	var builder := MeshBuilder.new()
+	builder.sphere(0.090, Vector3(0, 1.615, 0.004))
+	builder.sphere(0.066, Vector3(0, 1.562, -0.020))
+	return builder.commit()
+
+
+## Cabelo: calota que cobre o topo da cabeça.
+func _hair_mesh() -> ArrayMesh:
+	var builder := MeshBuilder.new()
+	builder.sphere_scaled(0.095, Vector3(0, 1.648, 0.012), Vector3(1.0, 0.78, 1.05))
+	return builder.commit()
 
 
 func _mat(c: Color) -> StandardMaterial3D:
@@ -124,6 +202,8 @@ func _try_spawn(ppos: Vector3) -> void:
 			"phase": _rng.randf() * TAU,
 			"color": SHIRT_COLORS[_rng.randi_range(0, SHIRT_COLORS.size() - 1)],
 			"height": _rng.randf_range(0.92, 1.06),
+			"skin": _rng.randf(),
+			"hair": _rng.randf(),
 		})
 		return
 
@@ -172,19 +252,29 @@ func _upload(delta: float) -> void:
 		var h: float = ped["height"]
 		var yaw := atan2(fwd.x, fwd.y)
 		# Balanço sutil ao andar (bob vertical).
-		var bob := absf(sin(float(ped["phase"]))) * 0.03
+		var bob := absf(sin(float(ped["phase"]))) * 0.028
 		var basis := Basis(Vector3.UP, yaw)
 		var ground := data.height_at(center)
-		_body_mm.multimesh.set_instance_transform(i, Transform3D(
-			basis * Basis.from_scale(Vector3(0.42, 0.95 * h, 0.26)),
-			Vector3(center.x, ground + 0.50 * h + bob, center.y)))
-		_head_mm.multimesh.set_instance_transform(i, Transform3D(
-			basis * Basis.from_scale(Vector3(0.20, 0.22, 0.20)),
-			Vector3(center.x, ground + 1.06 * h + bob, center.y)))
-		_body_mm.multimesh.set_instance_color(i, ped["color"])
+		# Um único escalonamento vertical (altura natural do pedestre) + bob.
+		var xf := Transform3D(basis * Basis.from_scale(Vector3(h, h, h)),
+			Vector3(center.x, ground + bob, center.y))
+		_legs_mm.multimesh.set_instance_transform(i, xf)
+		_body_mm.multimesh.set_instance_transform(i, xf)
+		_head_mm.multimesh.set_instance_transform(i, xf)
+		_hair_mm.multimesh.set_instance_transform(i, xf)
+		var shirt: Color = ped["color"]
+		_body_mm.multimesh.set_instance_color(i, shirt)
+		_legs_mm.multimesh.set_instance_color(i, shirt.darkened(0.55))
+		# Pele e cabelo variam pouco entre pedestres (leve diversidade).
+		_head_mm.multimesh.set_instance_color(i,
+			Color(0.76, 0.58, 0.46).lightened(float(ped["skin"]) * 0.12))
+		_hair_mm.multimesh.set_instance_color(i,
+			Color(0.13, 0.10, 0.09).lerp(Color(0.42, 0.30, 0.18), float(ped["hair"])))
 	for i in range(count, MAX_PEDS):
+		_legs_mm.multimesh.set_instance_transform(i, _hidden())
 		_body_mm.multimesh.set_instance_transform(i, _hidden())
 		_head_mm.multimesh.set_instance_transform(i, _hidden())
+		_hair_mm.multimesh.set_instance_transform(i, _hidden())
 
 
 func pedestrian_count() -> int:
@@ -197,3 +287,5 @@ func clear_all() -> void:
 		for i in MAX_PEDS:
 			_body_mm.multimesh.set_instance_transform(i, _hidden())
 			_head_mm.multimesh.set_instance_transform(i, _hidden())
+			_legs_mm.multimesh.set_instance_transform(i, _hidden())
+			_hair_mm.multimesh.set_instance_transform(i, _hidden())
