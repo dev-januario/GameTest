@@ -110,23 +110,41 @@ func _lerp_params(a: Dictionary, b: Dictionary, t: float) -> Dictionary:
 
 
 ## Escolhe uma próxima condição plausível, respeitando dia/noite.
+##
+## Distribuição inspirada em GTA San Andreas / GTA IV: a maior parte do tempo é
+## CÉU ABERTO (sol/estrelas), nublado é ocasional e tempestade é rara. Isso
+## evita a sensação de "muitos cenários de clima" e de céu sempre carregado.
 func _pick_next(night: bool) -> String:
 	var pool: Array[String] = WeatherTypes.night_conditions() if night \
 		else WeatherTypes.day_conditions()
-	# Peso por proximidade climática (evita saltos absurdos, mas permite tudo).
+	# Peso base por condição (probabilidade relativa de ser escolhida).
+	var base_weight := {}
+	if night:
+		base_weight = {
+			WeatherTypes.NIGHT_CLEAR: 5.0,
+			WeatherTypes.NIGHT_PARTLY_CLOUDY: 3.0,
+			WeatherTypes.NIGHT_OVERCAST: 1.2,
+			WeatherTypes.NIGHT_FOG: 0.8,
+			WeatherTypes.NIGHT_RAIN: 1.0,
+			WeatherTypes.NIGHT_STORM: 0.35,
+		}
+	else:
+		base_weight = {
+			WeatherTypes.CLEAR: 5.0,
+			WeatherTypes.PARTLY_CLOUDY: 3.0,
+			WeatherTypes.OVERCAST: 1.2,
+			WeatherTypes.FOG: 0.5,
+			WeatherTypes.RAIN: 1.0,
+			WeatherTypes.STORM: 0.3,
+		}
 	var weights: Dictionary = {}
 	for id in pool:
-		var w := 1.0
+		var w := float(base_weight.get(id, 1.0))
 		var cov := float(WeatherTypes.get_preset(id)["cloud_coverage"])
 		var cur_cov := float(params.get("cloud_coverage", 0.1))
-		# Prefere condições com cobertura próxima da atual (transições naturais).
-		w = 1.0 / (0.25 + absf(cov - cur_cov) * 4.0)
-		# Tempestades são raras; céu limpo é comum.
-		if id in [WeatherTypes.STORM, WeatherTypes.SEVERE_STORM,
-				WeatherTypes.NIGHT_STORM, WeatherTypes.NIGHT_ELECTRIC_STORM]:
-			w *= 0.35
-		elif id in [WeatherTypes.CLEAR, WeatherTypes.NIGHT_CLEAR]:
-			w *= 1.6
+		# Favorece condições com cobertura próxima da atual (transições naturais,
+		# sem saltos de céu limpo para tempestade de um frame para outro).
+		w *= 1.0 / (0.55 + absf(cov - cur_cov) * 2.5)
 		weights[id] = w
 	# Sorteio ponderado.
 	var total := 0.0

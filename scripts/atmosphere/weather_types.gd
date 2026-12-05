@@ -24,28 +24,21 @@ class_name WeatherTypes
 ##   wetness          — alvo de molhagem das superfícies (0..1)
 ##   night_only       — só faz sentido à noite (para o seletor automático)
 
+## Catálogo ENXUTO, inspirado em GTA San Andreas / GTA IV: seis condições por
+## período. Menos variações = clima mais coerente e menos "show" de nuvens.
 const CLEAR := "clear"
 const PARTLY_CLOUDY := "partly_cloudy"
-const MOSTLY_CLOUDY := "mostly_cloudy"
 const OVERCAST := "overcast"
-const LIGHT_RAIN := "light_rain"
-const MODERATE_RAIN := "moderate_rain"
-const HEAVY_RAIN := "heavy_rain"
+const RAIN := "rain"
 const STORM := "storm"
-const SEVERE_STORM := "severe_storm"
-const MORNING_FOG := "morning_fog"
-const DENSE_FOG := "dense_fog"
+const FOG := "fog"
 
 const NIGHT_CLEAR := "night_clear"
 const NIGHT_PARTLY_CLOUDY := "night_partly_cloudy"
 const NIGHT_OVERCAST := "night_overcast"
-const NIGHT_DRIZZLE := "night_drizzle"
-const NIGHT_RAINY := "night_rainy"
-const NIGHT_HEAVY_RAIN := "night_heavy_rain"
+const NIGHT_RAIN := "night_rain"
 const NIGHT_STORM := "night_storm"
-const NIGHT_ELECTRIC_STORM := "night_electric_storm"
 const NIGHT_FOG := "night_fog"
-const NIGHT_COLD_FOGGY := "night_cold_foggy"
 
 
 static func _p(label: String, coverage: float, density: float, rain: float,
@@ -75,46 +68,28 @@ static func _p(label: String, coverage: float, density: float, rain: float,
 static func cloud_kind_for(id: String) -> float:
 	match id:
 		CLEAR:
-			return 0.6          # quase limpo: restos de cirrus/cumulus pequenos
+			return 1.6          # quase limpo: no máximo um cumulus distante
 		PARTLY_CLOUDY:
 			return 2.0          # cumulus bem definidos
-		MOSTLY_CLOUDY:
-			return 2.4          # cumulus mais altos, cobrindo mais
 		OVERCAST:
-			return 1.2          # camada contínua (stratus) predominante
-		LIGHT_RAIN:
-			return 1.6          # stratus com base de cumulus
-		MODERATE_RAIN:
-			return 2.2
-		HEAVY_RAIN:
-			return 2.7
+			return 1.1          # camada contínua (stratus) predominante
+		RAIN:
+			return 1.8          # stratus com base de cumulus
 		STORM:
 			return 3.0          # cumulonimbus
-		SEVERE_STORM:
-			return 3.0
-		MORNING_FOG:
-			return 1.0
-		DENSE_FOG:
+		FOG:
 			return 1.0
 		NIGHT_CLEAR:
-			return 0.4
+			return 1.4
 		NIGHT_PARTLY_CLOUDY:
 			return 2.0
 		NIGHT_OVERCAST:
-			return 1.2
-		NIGHT_DRIZZLE:
-			return 1.5
-		NIGHT_RAINY:
-			return 2.1
-		NIGHT_HEAVY_RAIN:
-			return 2.7
+			return 1.1
+		NIGHT_RAIN:
+			return 1.8
 		NIGHT_STORM:
 			return 3.0
-		NIGHT_ELECTRIC_STORM:
-			return 3.0
 		NIGHT_FOG:
-			return 1.0
-		NIGHT_COLD_FOGGY:
 			return 1.0
 	return 2.0
 
@@ -131,29 +106,22 @@ static func presets() -> Dictionary:
 static func _presets_raw() -> Dictionary:
 	return {
 		# ---------------------------------------------------- Diurnos ------
-		CLEAR: _p("Céu limpo", 0.08, 0.30, 0.0, 0.0, 0.0, 0.0, 0.15, 0.0, 1.0, false),
-		PARTLY_CLOUDY: _p("Parcialmente nublado", 0.38, 0.55, 0.0, 0.0, 0.0, 0.0, 0.3, 0.0, 1.1, false),
-		MOSTLY_CLOUDY: _p("Muito nublado", 0.68, 0.7, 0.0, 0.02, 0.05, 0.0, 0.4, 0.0, 1.2, false),
-		OVERCAST: _p("Encoberto", 0.9, 0.85, 0.0, 0.05, 0.15, 0.0, 0.35, 0.0, 1.0, false),
-		LIGHT_RAIN: _p("Chuva fraca", 0.72, 0.72, 0.28, 0.08, 0.15, 0.0, 0.4, 0.6, 1.1, false),
-		MODERATE_RAIN: _p("Chuva moderada", 0.82, 0.8, 0.55, 0.16, 0.25, 0.05, 0.5, 0.85, 1.2, false),
-		HEAVY_RAIN: _p("Chuva forte", 0.9, 0.88, 0.82, 0.26, 0.4, 0.15, 0.65, 1.0, 1.3, false),
-		STORM: _p("Tempestade", 0.96, 0.95, 0.95, 0.3, 0.85, 0.8, 0.85, 1.0, 1.5, false),
-		SEVERE_STORM: _p("Tempestade severa", 1.0, 1.0, 1.0, 0.42, 1.0, 1.0, 1.0, 1.0, 1.7, false),
-		MORNING_FOG: _p("Neblina matinal", 0.35, 0.5, 0.0, 0.55, 0.0, 0.0, 0.15, 0.2, 0.9, false),
-		DENSE_FOG: _p("Névoa densa", 0.55, 0.6, 0.0, 0.85, 0.0, 0.0, 0.1, 0.3, 0.7, false),
+		# Cobertura baixa: o céu de GTA é predominantemente ABERTO; nuvens são
+		# poucas, grandes e suaves — nunca um amontoado de bolinhas.
+		CLEAR: _p("Céu limpo", 0.0, 0.10, 0.0, 0.0, 0.0, 0.0, 0.12, 0.0, 1.0, false),
+		PARTLY_CLOUDY: _p("Parcialmente nublado", 0.20, 0.34, 0.0, 0.0, 0.0, 0.0, 0.22, 0.0, 1.1, false),
+		OVERCAST: _p("Nublado", 0.78, 0.72, 0.0, 0.05, 0.12, 0.0, 0.3, 0.0, 1.0, false),
+		RAIN: _p("Chuva", 0.84, 0.78, 0.62, 0.16, 0.28, 0.05, 0.45, 0.85, 1.2, false),
+		STORM: _p("Tempestade", 0.95, 0.9, 0.95, 0.3, 0.85, 0.8, 0.8, 1.0, 1.5, false),
+		FOG: _p("Neblina", 0.22, 0.4, 0.0, 0.6, 0.0, 0.0, 0.12, 0.2, 0.9, false),
 
 		# --------------------------------------------------- Noturnos ------
-		NIGHT_CLEAR: _p("Noite limpa e estrelada", 0.05, 0.25, 0.0, 0.0, 0.0, 0.0, 0.1, 0.0, 0.9, true),
-		NIGHT_PARTLY_CLOUDY: _p("Noite parcialmente nublada", 0.4, 0.55, 0.0, 0.0, 0.0, 0.0, 0.25, 0.0, 1.0, true),
-		NIGHT_OVERCAST: _p("Noite completamente nublada", 0.92, 0.9, 0.0, 0.08, 0.2, 0.0, 0.3, 0.0, 1.0, true),
-		NIGHT_DRIZZLE: _p("Noite com garoa", 0.7, 0.7, 0.2, 0.12, 0.15, 0.0, 0.35, 0.55, 1.0, true),
-		NIGHT_RAINY: _p("Noite chuvosa", 0.85, 0.82, 0.55, 0.18, 0.25, 0.05, 0.5, 0.9, 1.1, true),
-		NIGHT_HEAVY_RAIN: _p("Noite com chuva intensa", 0.92, 0.9, 0.85, 0.28, 0.4, 0.2, 0.7, 1.0, 1.2, true),
-		NIGHT_STORM: _p("Tempestade noturna", 0.97, 0.95, 0.95, 0.3, 0.85, 0.85, 0.85, 1.0, 1.4, true),
-		NIGHT_ELECTRIC_STORM: _p("Tempestade elétrica", 1.0, 1.0, 0.98, 0.34, 1.0, 1.0, 0.95, 1.0, 1.6, true),
-		NIGHT_FOG: _p("Neblina noturna", 0.4, 0.5, 0.0, 0.6, 0.0, 0.0, 0.15, 0.25, 0.8, true),
-		NIGHT_COLD_FOGGY: _p("Noite fria e nebulosa", 0.55, 0.6, 0.0, 0.5, 0.05, 0.0, 0.2, 0.3, 0.8, true),
+		NIGHT_CLEAR: _p("Noite estrelada", 0.0, 0.10, 0.0, 0.0, 0.0, 0.0, 0.1, 0.0, 0.9, true),
+		NIGHT_PARTLY_CLOUDY: _p("Noite parcialmente nublada", 0.20, 0.34, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0, 1.0, true),
+		NIGHT_OVERCAST: _p("Noite nublada", 0.8, 0.72, 0.0, 0.06, 0.15, 0.0, 0.28, 0.0, 1.0, true),
+		NIGHT_RAIN: _p("Noite chuvosa", 0.86, 0.78, 0.62, 0.18, 0.3, 0.08, 0.45, 0.9, 1.1, true),
+		NIGHT_STORM: _p("Tempestade noturna", 0.96, 0.9, 0.95, 0.3, 0.85, 0.85, 0.8, 1.0, 1.4, true),
+		NIGHT_FOG: _p("Neblina noturna", 0.24, 0.4, 0.0, 0.6, 0.0, 0.0, 0.12, 0.25, 0.8, true),
 	}
 
 

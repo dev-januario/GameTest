@@ -208,3 +208,82 @@ Medido com `tools/measure_performance.gd` (vsync desligado, Iris Xe):
 - `tools/validate_atmosphere.gd`, `tools/validate_scenario.gd` — novas verificações.
 - `tools/validate_occlusion.gd`, `tools/capture_refinement.gd`, `tools/capture_moon.gd` — novos.
 - `run_tests.sh` — inclui a suíte de oclusão.
+
+
+---
+
+## 9. Revisão (feedback do usuário) — raios solares e excesso de climas
+
+### 9.1. Raio de sol em leque (CORRIGIDO)
+
+**Sintoma:** ao amanhecer o céu mostrava um leque branco/quente enorme saindo do Sol.
+
+**Causa raiz (investigada por isolamento sistemático):** não era o god ray. Era a
+combinação de:
+1. **`glow_bloom = 0.10`** no Environment — esse parâmetro soma um borrão da CENA
+   INTEIRA e amplificava o disco do Sol em um leque;
+2. **banda de crepúsculo larga** no sky shader — o `mix` com `sunset_color` usava lobo
+   azimutal linear (`az`) e faixa vertical de até 0.30 de elevação, pintando uma cunha
+   quente que atravessava o céu;
+3. **halo solar amplo** (`exp(-sd*5.5)`) e disco em HDR alto (2.6), que o bloom inflava.
+
+**Correções:**
+- `glow_bloom = 0` em todos os presets; `glow_hdr_scale` 0.90–1.0 e limiar 1.20–1.40.
+- Disco solar com energia 0.85 (abaixo do limiar de bloom) e halo em duas escalas
+  curtas (`exp(-sd*90)` + `exp(-sd*22)`).
+- Crepúsculo com lobo azimutal ESTREITO (`pow(az, 8)`) e faixa vertical baixa (0.14),
+  intensidade 0.55 (antes 1.15).
+- Sun shafts refeitos: cone de ~7°, raios finos por ruído 1D de alta frequência,
+  curtos (`exp(-dist_s*9)`) e contribuição final de apenas 0.16 — um toque sutil,
+  como no GTA, em vez de feixes brancos.
+
+**Verificação:** cena idêntica à do usuário (06:36, neblina, olhando para o Sol) —
+capturas `24_dawn_fog_user.png` e `25_dawn_clear_user.png` em `docs/capturas/`.
+
+### 9.2. Excesso de cenários de clima (REDUZIDO)
+
+O catálogo tinha **21 condições** (11 diurnas + 10 noturnas), incluindo variações quase
+idênticas (chuva fraca/moderada/forte, garoa, tempestade severa, névoa densa, noite fria
+nebulosa…). Isso gerava a sensação de "muitos cenários" e céu quase sempre carregado.
+
+**Novo catálogo — 12 condições, 6 por período (referência GTA San Andreas / GTA IV):**
+
+| Dia | Noite |
+|---|---|
+| Céu limpo | Noite estrelada |
+| Parcialmente nublado | Noite parcialmente nublada |
+| Nublado | Noite nublada |
+| Chuva | Noite chuvosa |
+| Tempestade | Tempestade noturna |
+| Neblina | Neblina noturna |
+
+- Cobertura de nuvens do céu limpo reduzida para **0** (céu realmente aberto) e
+  parcialmente nublado para **0.20**.
+- O seletor automático foi rebalanceado: **céu aberto é o estado mais comum**
+  (peso 5 vs. 0.3 da tempestade), com preferência por transições suaves.
+
+### 9.3. Nuvens (REVISADAS NOVAMENTE)
+
+- **Agrupamento de larga escala** (`cluster_mask`): as nuvens agora formam MASSAS
+  discretas com céu limpo entre elas, em vez de um padrão uniforme repetido.
+- Escala da camada baixa reduzida (×0.34): nuvens grandes e poucas.
+- Erosão de borda com frequência MÉDIA (antes alta): sem franjas/serrilhado.
+- Limiar de cobertura com transição mais larga (bordas macias).
+- Cirrus mais raros e suaves (`pow(cir, 3)`).
+- **Otimização:** ruído das nuvens migrado de 3D para **2D** (metade dos hashes por
+  oitava) — sem perda visual, já que os campos de nuvem são 2D.
+
+### 9.4. Desempenho após a revisão (Iris Xe, vsync off, sem processos concorrentes)
+
+| Preset | FPS (spawn / cruzamento / aéreo) | Prims |
+|---|---|---|
+| Econômico | 60 / 60 / 60 (cap) | ~129k |
+| Equilibrado | 167 / 175 / 159 | ~132k |
+| **Alto** | **109 / 116 / 114** | ~216k |
+
+> Observação de medição: uma instância do jogo aberta em paralelo derrubava as medições
+> para ~50 FPS. Com a máquina livre, o preset Alto mantém 109–116 FPS.
+
+### 9.5. Testes
+- `./run_tests.sh`: **7 suítes, 0 falhas** (atmosfera com 79 verificações).
+- Novas verificações: catálogo enxuto (6+6=12, ≤14) e céu limpo realmente aberto.

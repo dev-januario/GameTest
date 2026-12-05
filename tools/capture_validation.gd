@@ -40,7 +40,7 @@ func _initialize() -> void:
 		{"h": 15.0, "w": WeatherTypes.PARTLY_CLOUDY, "tag": "afternoon_cloudy"},
 		{"h": 18.2, "w": WeatherTypes.CLEAR, "tag": "sunset"},
 		{"h": 22.5, "w": WeatherTypes.NIGHT_CLEAR, "tag": "night_starry"},
-		{"h": 22.0, "w": WeatherTypes.NIGHT_RAINY, "tag": "night_rain"},
+		{"h": 22.0, "w": WeatherTypes.NIGHT_RAIN, "tag": "night_rain"},
 		{"h": 22.0, "w": WeatherTypes.NIGHT_FOG, "tag": "night_fog"},
 		{"h": 22.0, "w": WeatherTypes.NIGHT_STORM, "tag": "night_storm"},
 	]

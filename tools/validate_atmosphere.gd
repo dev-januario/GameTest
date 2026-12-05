@@ -127,9 +127,11 @@ func _test_weather_catalog() -> void:
 	var day := WeatherTypes.day_conditions()
 	var night := WeatherTypes.night_conditions()
 	var all := WeatherTypes.all_ids()
-	_check(day.size() >= 11, "10. Climas diurnos disponíveis (%d)" % day.size())
-	_check(night.size() >= 10, "11. Climas noturnos disponíveis (%d)" % night.size())
-	_check(all.size() >= 21, "12. Total de condições (%d)" % all.size())
+	_check(day.size() == 6, "10. Climas diurnos: catálogo enxuto (%d)" % day.size())
+	_check(night.size() == 6, "11. Climas noturnos: catálogo enxuto (%d)" % night.size())
+	_check(all.size() == 12, "12. Total de condições enxuto (%d)" % all.size())
+	# O catálogo deve ser ENXUTO (referência GTA): nada de 20+ variações.
+	_check(all.size() <= 14, "12b. Catálogo não é inflado (%d ≤ 14)" % all.size())
 	# Todo preset tem os campos obrigatórios.
 	var ok := true
 	for id in all:
@@ -143,6 +145,14 @@ func _test_weather_catalog() -> void:
 	var storm_rain := float(WeatherTypes.get_preset(WeatherTypes.STORM)["rain"])
 	var clear_rain := float(WeatherTypes.get_preset(WeatherTypes.CLEAR)["rain"])
 	_check(storm_rain > clear_rain, "14. Tempestade chove mais que céu limpo")
+	# Céu limpo deve ser predominante: cobertura baixa o suficiente para o céu
+	# ficar aberto (referência GTA, não um céu sempre carregado).
+	var clear_cov := float(WeatherTypes.get_preset(WeatherTypes.CLEAR)["cloud_coverage"])
+	_check(clear_cov <= 0.10,
+		"14b. Céu limpo realmente aberto (cobertura %.2f)" % clear_cov)
+	var partly_cov := float(WeatherTypes.get_preset(WeatherTypes.PARTLY_CLOUDY)["cloud_coverage"])
+	_check(partly_cov <= 0.35,
+		"14c. Parcialmente nublado com poucas nuvens (%.2f)" % partly_cov)
 
 
 # --------------------------------------------------------- Integração -----
@@ -314,7 +324,7 @@ func _test_wetness() -> void:
 	var dry_rough := asphalt.roughness
 	var dry_albedo := asphalt.albedo_color
 	# Molha: aplica a chuva forte e avança a molhagem.
-	_atmo.set_weather(WeatherTypes.HEAVY_RAIN, true)
+	_atmo.set_weather(WeatherTypes.RAIN, true)
 	for i in 200:
 		_atmo._apply_wetness(_atmo.weather.params, 0.5)
 	var wet_rough := asphalt.roughness

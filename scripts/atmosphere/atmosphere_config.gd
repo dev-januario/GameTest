@@ -26,11 +26,11 @@ class_name AtmosphereConfig
 
 @export_group("Raios solares e bloom")
 ## Intensidade base dos god rays (feixes de luz solares). 0 desliga.
-@export var godray_strength: float = 0.9
+@export var godray_strength: float = 0.55
 ## Intensidade do bloom (glow) global.
-@export var bloom_intensity: float = 0.55
+@export var bloom_intensity: float = 0.32
 ## Limiar HDR do bloom (quanto mais alto, só o que é muito brilhante floresce).
-@export var bloom_threshold: float = 1.0
+@export var bloom_threshold: float = 1.25
 
 @export_group("Lua")
 ## Energia da luz lunar direcional (iluminação noturna suave).

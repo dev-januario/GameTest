@@ -62,7 +62,7 @@ func _initialize() -> void:
 	await _sky_shot("07_overcast", 13.0, WeatherTypes.OVERCAST, 0.5)
 	await _sky_shot("08_day_storm", 15.0, WeatherTypes.STORM, 0.5)
 	await _sky_shot("09_night_storm", 22.0, WeatherTypes.NIGHT_STORM, 0.5)
-	await _sky_shot("10_clouds_cumulus", 10.0, WeatherTypes.MOSTLY_CLOUDY, 0.5)
+	await _sky_shot("10_clouds_cumulus", 10.0, WeatherTypes.PARTLY_CLOUDY, 0.5)
 
 	# 2) Iluminação pública perto de edificações (vista de rua à noite).
 	cam.global_position = Vector3(7.6, 2.2, 33.0)

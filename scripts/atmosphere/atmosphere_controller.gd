@@ -102,14 +102,15 @@ func _configure_environment_tonemap() -> void:
 	_env.adjustment_contrast = 1.0
 	_env.adjustment_saturation = 1.0
 	# BLOOM (Glow): realça fontes luminosas (sol, lua, lâmpadas, raios) com
-	# halo suave. Limiar alto para NÃO lavar o cenário — só o que é realmente
-	# brilhante floresce.
+	# halo suave. `glow_bloom` fica em 0: ele soma um borrão da CENA INTEIRA e
+	# era o que transformava o Sol num "leque branco" cobrindo o céu. Com o
+	# limiar alto, só o que é realmente brilhante (disco, lâmpadas) floresce.
 	_env.glow_enabled = true
 	_env.glow_intensity = config.bloom_intensity
 	_env.glow_strength = 1.0
-	_env.glow_bloom = 0.10
+	_env.glow_bloom = 0.0
 	_env.glow_hdr_threshold = config.bloom_threshold
-	_env.glow_hdr_scale = 2.0
+	_env.glow_hdr_scale = 1.0
 	_env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 
 

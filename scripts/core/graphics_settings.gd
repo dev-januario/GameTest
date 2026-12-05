@@ -43,6 +43,7 @@ var _builder: ScenarioBuilder
 ##
 ## Chaves:
 ##  • bloom_intensity / bloom_threshold — bloom (glow).
+##  • glow_hdr_scale                   — espalhamento HDR do glow (baixo = contido).
 ##  • godray_strength                   — raios solares no céu.
 ##  • cloud_detail                      — oitavas/detalhe das nuvens (1 = cheio).
 ##  • celestial_detail                  — detalhe de Sol/Lua no céu (0..1).
@@ -53,24 +54,27 @@ var _builder: ScenarioBuilder
 ##  • msaa / fps_cap                    — anti-aliasing e limitador de FPS.
 const PRESETS := {
 	Preset.ECONOMY: {
-		"bloom_intensity": 0.0, "bloom_threshold": 1.2,
+		"bloom_intensity": 0.0, "bloom_threshold": 1.4,
 		"godray_strength": 0.0, "cloud_detail": 0.6, "celestial_detail": 0.0,
+		"glow_hdr_scale": 1.0,
 		"lamp_shadow_budget": 2, "shadow_atlas": 2048,
 		"tree_detail": 0,
 		"shadow_size": 1024, "shadow_distance": 140.0,
 		"msaa": 0, "fps_cap": 60,
 	},
 	Preset.BALANCED: {
-		"bloom_intensity": 0.55, "bloom_threshold": 1.0,
-		"godray_strength": 0.9, "cloud_detail": 1.0, "celestial_detail": 0.55,
+		"bloom_intensity": 0.32, "bloom_threshold": 1.25,
+		"godray_strength": 0.55, "cloud_detail": 1.0, "celestial_detail": 0.55,
+		"glow_hdr_scale": 0.95,
 		"lamp_shadow_budget": 4, "shadow_atlas": 4096,
 		"tree_detail": 0,
 		"shadow_size": 2048, "shadow_distance": 220.0,
 		"msaa": 1, "fps_cap": 0,
 	},
 	Preset.HIGH: {
-		"bloom_intensity": 0.75, "bloom_threshold": 0.9,
-		"godray_strength": 1.2, "cloud_detail": 1.0, "celestial_detail": 1.0,
+		"bloom_intensity": 0.40, "bloom_threshold": 1.20,
+		"godray_strength": 0.85, "cloud_detail": 1.0, "celestial_detail": 1.0,
+		"glow_hdr_scale": 0.90,
 		"lamp_shadow_budget": 8, "shadow_atlas": 4096,
 		"tree_detail": 1,
 		"shadow_size": 4096, "shadow_distance": 320.0,
@@ -161,6 +165,10 @@ func apply() -> void:
 		_env.glow_enabled = float(def["bloom_intensity"]) > 0.001
 		_env.glow_intensity = float(def["bloom_intensity"])
 		_env.glow_hdr_threshold = float(def["bloom_threshold"])
+		_env.glow_hdr_scale = float(def.get("glow_hdr_scale", 1.0))
+		# `glow_bloom` soma um borrão da cena inteira; com ele o disco do Sol
+		# virava um "leque branco". Mantido em 0 em todos os presets.
+		_env.glow_bloom = 0.0
 	if _atmo != null and _atmo.config != null:
 		_atmo.config.bloom_intensity = float(def["bloom_intensity"])
 		_atmo.config.bloom_threshold = float(def["bloom_threshold"])

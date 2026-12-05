@@ -65,7 +65,7 @@ func _initialize() -> void:
 			{"h": 18.3, "w": WeatherTypes.CLEAR, "tag": "sunset"},
 			{"h": 22.0, "w": WeatherTypes.NIGHT_CLEAR, "tag": "night_clear"},
 			{"h": 22.0, "w": WeatherTypes.STORM, "tag": "storm"},
-			{"h": 7.0, "w": WeatherTypes.MORNING_FOG, "tag": "fog"},
+			{"h": 7.0, "w": WeatherTypes.FOG, "tag": "fog"},
 		]
 		for s in scenes:
 			dn.set_hour(float(s["h"]))
