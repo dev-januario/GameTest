@@ -181,6 +181,23 @@ func _test_residences() -> void:
 		# O paredão deve envolver o cenário, não cortar os lotes.
 		ok_wall_outside = aabb.size.x >= 100.0 and aabb.size.z >= 100.0
 	_check(ok_wall_outside, "28. Sem muros frontais entre casas (fachadas abertas)")
+	# Nenhuma peça de casa pode cair sobre a pista: telhado, rodapé, porta,
+	# garagem, vidro e caminho são autorados em espaço local, então cada
+	# acumulador precisa receber a transformação do lote. Se algum esquecer,
+	# a peça fica empilhada na origem (meio do cruzamento).
+	var house_parts := ["roof_tile", "roof_dark", "trim", "door", "garage",
+		"glass", "path"]
+	var intruding := 0
+	for key in house_parts:
+		for c in _world.scenario_root.get_children():
+			if not (c is MeshInstance3D) or String(c.name) != "M_" + key:
+				continue
+			var verts: PackedVector3Array = (c as MeshInstance3D).mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+			for v in verts:
+				if absf(v.x) <= ScenarioPlan.STREET_HALF and absf(v.z) <= ScenarioPlan.AVE_HALF:
+					intruding += 1
+					break
+	_check(intruding == 0, "28b. Peças de casa dentro dos lotes (nenhuma sobre a pista)")
 
 
 func _test_no_agents() -> void:

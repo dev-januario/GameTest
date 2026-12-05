@@ -447,7 +447,13 @@ func _build_house(frame: Dictionary, idx: int) -> void:
 	var yaw := float(frame["yaw"])
 	var center := frame["center"] as Vector3
 
-	body.push_transform(Transform3D(Basis(Vector3.UP, yaw), center))
+	# Cada material tem seu próprio acumulador (e sua própria pilha de
+	# transformação). A casa é autorada em espaço local, então TODOS os
+	# acumuladores usados aqui precisam receber a mesma transformação do lote.
+	var parts: Array[ScenarioMesh] = [body, roof, trim, door, garage, glass]
+	var xf := Transform3D(Basis(Vector3.UP, yaw), center)
+	for m in parts:
+		m.push_transform(xf)
 
 	# Fundação (evita "casa flutuando" sobre o gramado).
 	trim.box_on_ground(Vector2.ZERO, Vector3(w + 0.3, 0.12, d + 0.3), 0.0)
@@ -485,6 +491,11 @@ func _build_house(frame: Dictionary, idx: int) -> void:
 			Vector3(1.6, 0.12, 0.5))
 
 	body.pop_transform()
+	roof.pop_transform()
+	trim.pop_transform()
+	door.pop_transform()
+	garage.pop_transform()
+	glass.pop_transform()
 	# Colisão do corpo da casa (caixa girada). O jogador não atravessa paredes.
 	_add_collision_rot(Vector2(center.x, center.z), Vector2(w, d), yaw,
 		base + h, 0.0)
@@ -506,7 +517,10 @@ func _build_small_building(frame: Dictionary, idx: int) -> void:
 	var yaw := float(frame["yaw"])
 	var center := frame["center"] as Vector3
 
-	body.push_transform(Transform3D(Basis(Vector3.UP, yaw), center))
+	var parts: Array[ScenarioMesh] = [body, trim, glass, roof]
+	var xf := Transform3D(Basis(Vector3.UP, yaw), center)
+	for m in parts:
+		m.push_transform(xf)
 	trim.box_on_ground(Vector2.ZERO, Vector3(w + 0.4, 0.14, d + 0.4), 0.0)
 	body.box(Vector3(0, base + h * 0.5, 0), Vector3(w, h, d))
 	# Platibanda (borda no topo) em vez de telhado inclinado.
@@ -514,7 +528,8 @@ func _build_small_building(frame: Dictionary, idx: int) -> void:
 	# Entrada com dossel.
 	trim.box(Vector3(0, base + 2.5, -d * 0.5 - 0.9), Vector3(2.4, 0.16, 1.8))
 	glass.box(Vector3(0, base + 1.2, -d * 0.5 - 0.04), Vector3(1.6, 2.2, 0.08))
-	body.pop_transform()
+	for m in parts:
+		m.pop_transform()
 	_add_collision_rot(Vector2(center.x, center.z), Vector2(w, d), yaw,
 		base + h + 0.36, 0.0)
 
