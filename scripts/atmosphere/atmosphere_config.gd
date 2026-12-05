@@ -24,6 +24,14 @@ class_name AtmosphereConfig
 ## Cor do Sol "noturna" (luz residual azulada; quase apagada).
 @export var sun_color_night := Color(0.38, 0.46, 0.68)
 
+@export_group("Raios solares e bloom")
+## Intensidade base dos god rays (feixes de luz solares). 0 desliga.
+@export var godray_strength: float = 0.9
+## Intensidade do bloom (glow) global.
+@export var bloom_intensity: float = 0.55
+## Limiar HDR do bloom (quanto mais alto, só o que é muito brilhante floresce).
+@export var bloom_threshold: float = 1.0
+
 @export_group("Lua")
 ## Energia da luz lunar direcional (iluminação noturna suave).
 @export var moon_energy_max: float = 0.30
@@ -40,9 +48,9 @@ class_name AtmosphereConfig
 ## Energia ambiente de dia.
 @export var ambient_energy_day: float = 0.34
 ## Energia ambiente de noite (piso alto: a noite precisa ser jogável).
-@export var ambient_energy_night: float = 0.62
+@export var ambient_energy_night: float = 0.70
 ## Piso absoluto da energia ambiente mesmo em tempestade/noite sem lua.
-@export var ambient_energy_floor: float = 0.50
+@export var ambient_energy_floor: float = 0.55
 
 @export_group("Céu")
 ## Cor do zênite de dia.

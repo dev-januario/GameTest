@@ -1,19 +1,21 @@
-# MyGameMyLife — v0.7.0 · O Recomeço (Cenário Urbano Experimental)
+# MyGameMyLife — v1.0 · Refinamento Atmosférico, Astronômico, Iluminação e Vegetação
 
 Protótipo de mundo aberto 3D, single-player, câmera em terceira pessoa.
 **Godot 4.x + GDScript + renderer Compatibility** (roda em PCs básicos).
 
-> **Escopo atual: v0.7.0 — Reconstrução controlada do ambiente urbano.**
-> O mapa de ~25 km² foi substituído por um **cenário experimental de 100 × 100 m
-> (10.000 m²)**, construído à mão e validado geometricamente. O objetivo deixou
-> de ser quantidade e passou a ser **qualidade, coerência e acabamento** de um
-> pequeno bairro residencial com uma avenida principal, uma rua perpendicular e
-> um cruzamento completo.
+> **Escopo atual: v1.0 — Refinamento de céu, Sol, Lua, nuvens, iluminação
+> pública e vegetação.** Correção de defeitos da v0.9.0 sem reconstruir nada:
+> a luz dos postes deixa de atravessar paredes (sombras reais com orçamento),
+> a Lua tem **quatro fases** com textura/crateras e iluminação coerente, as
+> nuvens ganham formas orgânicas em quatro morfologias, o Sol deixa de ser uma
+> esfera branca e a vegetação é revisada em todo o mapa (sem árvores dentro de
+> casas) com geometria mais orgânica. **Os aprimoramentos ficam restritos ao
+> preset ALTO.** **Preservado integralmente:** movimentação, câmera, HUD,
+> minimapa, mapa, GPS, ciclo dia/noite, clima, color grading, colisões e o
+> cenário.
 >
-> **Preservado integralmente:** movimentação, controles, câmera, animações,
-> corrida/caminhada, colisão do personagem, identidade visual, iluminação,
-> HUD, minimapa, mapa completo (M) e GPS. Nada disso mudou de comportamento —
-> a nova cena apenas fornece ao jogo existente um mundo diferente.
+> Relatório completo: [`docs/RELATORIO-refinamento-v1.md`](docs/RELATORIO-refinamento-v1.md)
+> · Capturas: [`docs/capturas/`](docs/capturas/)
 
 ---
 
@@ -28,10 +30,12 @@ Protótipo de mundo aberto 3D, single-player, câmera em terceira pessoa.
 ```bash
 ./run_game.sh          # abre o jogo (bairro experimental — Main.tscn)
 ./run_arena.sh         # abre a ARENA DE TESTES de movimentação
-./run_tests.sh         # roda TODOS os testes (6 suítes)
+./run_tests.sh         # roda TODOS os testes (7 suítes)
 ./run_game.sh -e       # abre o editor
 ./run_game.sh --shot   # gera screenshot em /tmp/mygame_shot.png
 ./run_game.sh --sky    # captura o céu em horários/climas (requer display)
+./run_game.sh --ref    # capturas de validação v1.0 (céu, Sol, Lua, postes, vegetação)
+./run_game.sh --moon   # close das quatro fases da Lua (requer display)
 ```
 
 Os scripts procuram o Godot em `$GODOT`, no `PATH` ou no binário local.
@@ -45,7 +49,7 @@ godot --headless --path . --script tools/validate_movement.gd        # movimenta
 godot --headless --path . --script tools/validate_scenario.gd        # cenário: dados + geometria (47)
 godot --headless --path . --script tools/validate_scenario_runtime.gd # física do cenário (25)
 godot --headless --path . --script tools/validate_time.gd            # escala de tempo (22)
-godot --headless --path . --script tools/validate_atmosphere.gd      # céu, sol, lua, clima (49)
+godot --headless --path . --script tools/validate_atmosphere.gd      # céu, sol, lua, clima (65)
 godot --path .                                                       # roda o jogo
 ```
 
@@ -111,7 +115,7 @@ calçada │ estacion. │ circ. │ circ. │ ciclovia │ canteiro │ ciclovi
   braço aponta **sempre para a pista** (as esquinas apontam para o centro).
 - **Iluminação noturna real e consistente** (`ScenarioLights`): **uma
   `SpotLight3D` persistente por poste** (cone para baixo, poça de luz natural)
-  + **uma luz suave de preenchimento no centro do cruzamento**. Acionada
+  - **uma luz suave de preenchimento no centro do cruzamento**. Acionada
   **exclusivamente pelo horário** — todos os postes ficam ligados a noite
   inteira e desligados de dia, **independentemente da posição do jogador ou da
   câmera**. As superfícies horizontais são divididas em **tiles (~10 m)** para
@@ -141,7 +145,7 @@ calçada │ estacion. │ circ. │ circ. │ ciclovia │ canteiro │ ciclovi
 O cenário é modular e separado por responsabilidade:
 
 | Arquivo | Papel |
-|---|---|
+| --- | --- |
 | `scripts/scenario/scenario_plan.gd` | **Fonte única das medidas**: larguras, alturas, layout dos lotes, posições de placas/postes/semáforos. Não desenha nada. |
 | `scripts/scenario/scenario_mesh.gd` | Acumulador de geometria com pilha de transformação; primitivas (caixa, telhado, cilindro, disco, placa) em espaço de mundo. |
 | `scripts/scenario/scenario_kit.gd` | Materiais compartilhados (reaproveita `TextureFactory` e o shader de fachada). |
@@ -180,7 +184,7 @@ Tudo em um único sky shader (sem texturas) — pensado para o renderer
 **Compatibility** a 60 FPS.
 
 | Arquivo | Papel |
-|---|---|
+| --- | --- |
 | `shaders/sky_atmosphere.gdshader` | Céu completo: gradiente dia/noite/crepúsculo, disco solar + halo, **Lua com fase geométrica** e crateras, estrelas em 3 camadas, Via Láctea, **nuvens em 2 camadas** com movimento independente, escurecimento e relâmpago. |
 | `scripts/atmosphere/celestial_system.gd` | Matemática pura: direção/elevação do Sol (nasce no **leste +X**, põe no **oeste −X**), arco da Lua, fase lunar pelo calendário simulado. |
 | `scripts/atmosphere/weather_types.gd` | Catálogo dos presets (11 diurnos + 10 noturnos): cobertura, densidade, chuva, neblina, tempestade, vento, molhagem. |
@@ -212,10 +216,41 @@ Tudo em um único sky shader (sem texturas) — pensado para o renderer
 
 ---
 
-## Controles (inalterados + clima)
+## Refinamento visual (v0.9.0)
+
+Evolução de qualidade gráfica **sem reconstruir** o cenário nem os sistemas.
+
+| Arquivo | Papel |
+| --- | --- |
+| `shaders/color_grade.gdshader` | Pós-processo fullscreen: exposição, **saturação por canal** (R/G/B), contraste em S, balanço de branco, split-toning (sombras frias / luzes quentes) e vinheta sutil. |
+| `scripts/atmosphere/color_grade.gd` | `CanvasLayer` que dirige o shader de grade e o adapta ao **horário e ao clima** (manhã quente, meio-dia neutro, tarde dourada, noite azulada, chuva dessaturada). Camada abaixo da HUD (não tinge a interface). |
+| `scripts/core/graphics_settings.gd` | Presets de qualidade **Econômico / Equilibrado / Alto** (bloom, god rays, sombras, MSAA, nuvens) + **limitador de FPS** (60/0/120). Tecla `G` cicla. |
+| `shaders/sky_atmosphere.gdshader` | Ganhou **god rays** (feixes solares dependentes da posição real do Sol, mais fortes com Sol baixo/neblina) e `cloud_detail` (qualidade das nuvens). |
+| `scripts/scenario/scenario_lights.gd` | Postes com **acendimento gradual** (17h→19h), intensidade maior, e **halos luminosos** (billboards aditivos) — a luz realmente ilumina a via. |
+| `scripts/scenario/scenario_mesh.gd` | Novo `commit_smooth()` (welding + normais suavizadas) usado nas **copas das árvores** — silhueta arredondada, sem facetas. |
+| `scripts/scenario/scenario_builder.gd` | Copas com **5 lóbulos irregulares** (jitter aleatório, escala variada) em vez de 3 blocos; tronco com mais segmentos. |
+
+### Diagnóstico da "caixa vermelha"
+
+As caixas vermelhas das imagens de referência **não eram gizmos de depuração**:
+são a **ciclovia vermelha** e a **grama do canteiro central** vistas em ângulo
+rasgado junto ao personagem. Não existe nenhum `DebugDraw`/bounding box no
+projeto; o rig do personagem é geometria real. A validação `63. Sem caixas
+vermelhas de depuração no personagem` confirma isso.
+
+### Desempenho (medido)
+
+- **Vsync ligado:** 60 FPS estáveis em todas as vistas.
+- **Sem limite (headroom real, Intel Iris Xe):** ~70–97 FPS em spawn/cruzamento/vista aérea.
+- Bloom custa ~6 FPS, color grade ~1 FPS — ambos desligáveis no preset **Econômico**.
+- Primitivas ~120 mil (copas arredondadas) — ainda folgado para o Compatibility.
+
+---
+
+## Controles (inalterados + clima + gráficos)
 
 | Tecla | Função |
-|-------|--------|
+| ------- | -------- |
 | `W` `A` `S` `D` | Movimentação (relativa à câmera) |
 | `Shift` | Correr (mantém) |
 | `Ctrl` | Agachar (mantém) |
@@ -224,6 +259,7 @@ Tudo em um único sky shader (sem texturas) — pensado para o renderer
 | `N` | **Atalho de hora** — alterna Noite → Anoitecer → Dia → Amanhecer (para testar a iluminação sem esperar) |
 | `T` | **Atalho de clima** — percorre as condições do período atual (dia/noite) |
 | `L` | **Atalho de lua** — percorre as 8 fases lunares |
+| `G` | **Qualidade gráfica** — alterna Econômico → Equilibrado → Alto |
 | `M` | Abrir/fechar o mapa completo (painel centralizado; libera o cursor) |
 | Mouse | Câmera (no jogo) / clique em estabelecimento (mapa aberto) |
 | `Esc` | Fecha o mapa (quando aberto) / libera o cursor (no jogo) |
@@ -236,13 +272,13 @@ Tudo em um único sky shader (sem texturas) — pensado para o renderer
 `./run_tests.sh` executa seis suítes (todas headless):
 
 | Suíte | O que valida |
-|---|---|
+| --- | --- |
 | `validate_project.gd` | Cena principal, renderer, jogador, câmera, HUD, colisão e física básica. |
 | `validate_movement.gd` | Módulo de movimentação completo (198 checagens na arena). |
 | `validate_scenario.gd` | Dimensões, seções das vias, sinalização, residências, ausência de agentes, limites, integridade geométrica e orientação dos postes (47 checagens). |
 | `validate_scenario_runtime.gd` | Física do jogador sobre as superfícies, colisão de casas, contenção do paredão, travessia pela faixa, canteiro caminhável e iluminação dos postes (25 checagens). |
 | `validate_time.gd` | Escala de tempo e ciclo dia/noite (22 checagens). |
-| `validate_atmosphere.gd` | Céu procedural, trajetória solar, fases lunares, climas diurnos/noturnos, transições, relâmpagos, chuva, molhagem e preservação dos sistemas (49 checagens). |
+| `validate_atmosphere.gd` | Céu procedural, trajetória solar, fases lunares, climas diurnos/noturnos, transições, relâmpagos, chuva, molhagem, color grading, bloom, god rays, postes e configuração gráfica (65 checagens). |
 
 Os testes do gerador antigo de 25 km² foram preservados em
 `tools/legacy_city/` e **não** fazem parte da suíte atual.
@@ -259,3 +295,7 @@ Os testes do gerador antigo de 25 km² foram preservados em
   Sol (leste→oeste), Lua com fases, estrelas e Via Láctea, 21 climas dinâmicos
   com transições suaves, chuva, relâmpagos, trovões e superfícies molhadas.
   Relógio único preservado; 60 FPS.
+- **v0.9.0 — Refinamento Visual** — Color grading cinematográfico (saturação por
+  canal e por horário), tonemap filmico, bloom e god rays; postes com
+  acendimento gradual e halos; copas arredondadas com smooth shading; sistema
+  de qualidade gráfica com presets e limite de FPS. 60 FPS estáveis.

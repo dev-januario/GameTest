@@ -176,13 +176,19 @@ static func house_frame(lot: Dictionary) -> Dictionary:
 	}
 
 
-## Árvores do canteiro central (z = 0, |x| ≥ 12).
+## Árvores do canteiro central (nas FAIXAS DE GRAMA, z = ±2,1).
+##
+## Antes as árvores ficavam em z = 0 — no meio da calçada central do canteiro
+## (pedestres passavam por dentro da copa). Agora ficam nas faixas de grama
+## laterais, alternando de lado, longe da passarela central.
 static func median_tree_positions() -> Array[Vector2]:
 	var out: Array[Vector2] = []
+	var side := 1.0
 	for sxv in [1.0, -1.0]:
 		var sx := float(sxv)
 		for xv in [12.0, 21.0, 30.0, 39.0, 47.0]:
-			out.append(Vector2(sx * float(xv), 0.0))
+			out.append(Vector2(sx * float(xv), 2.1 * side))
+			side = -side
 	return out
 
 

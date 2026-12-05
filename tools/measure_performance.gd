@@ -15,12 +15,33 @@ func _initialize() -> void:
 		if arg.begins_with("--out="):
 			_prefix = arg.trim_prefix("--out=")
 
+	# Desativa vsync e limite de FPS para medir o HEADROOM real (senão a
+	# medição fica presa em 60 FPS e não revela a capacidade da máquina).
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps = 0
+
 	var main: Node = load("res://scenes/main/Main.tscn").instantiate()
 	root.add_child(main)
 	for i in 120:
 		await process_frame
+	# Reaplica após o mundo configurar (GraphicsSettings define max_fps).
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps = 0
 
+	# Preset opcional (--preset=high|balanced|economy) para comparar qualidade.
+	var preset_arg := ""
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--preset="):
+			preset_arg = arg.trim_prefix("--preset=")
 	var city := main.get_node("World/CityWorld") as CityWorld
+	if preset_arg != "" and city is ScenarioWorld and (city as ScenarioWorld).graphics != null:
+		var gs: GraphicsSettings = (city as ScenarioWorld).graphics
+		match preset_arg:
+			"high": gs.set_preset(GraphicsSettings.Preset.HIGH, false)
+			"economy": gs.set_preset(GraphicsSettings.Preset.ECONOMY, false)
+			_: gs.set_preset(GraphicsSettings.Preset.BALANCED, false)
+		for i in 30:
+			await process_frame
 	var player := main.get_node("Player") as CharacterBody3D
 
 	# 1) Spawn (visão de terceira pessoa na calçada).

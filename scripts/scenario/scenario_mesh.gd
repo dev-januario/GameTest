@@ -174,6 +174,84 @@ func blob(center: Vector3, radius: float, scale: Vector3, segments: int = 8,
 			tri(top[s], bot[s2], top[s2])
 
 
+## Copa ORGÂNICA: esfera com deformação por RUÍDO DE VALOR 3D determinístico.
+##
+## Cada vértice é deslocado ao longo do raio por duas oitavas de ruído (lobos
+## grandes + detalhe fino), gerando uma silhueta irregular — sem "bolas" nem
+## "cubos". O ruído é uma função pura da direção e de `seed_phase`, então a
+## geometria é estável entre execuções (o cenário é reproduzível).
+##
+## `irregularity` controla a amplitude; `lobes` realça as protuberâncias.
+func blob_organic(center: Vector3, radius: float, scale: Vector3,
+		segments: int, rings: int, seed_phase: float,
+		irregularity: float = 0.20, lobes: float = 0.5) -> void:
+	var grid: Array[PackedVector3Array] = []
+	for r in range(rings + 1):
+		var v := float(r) / float(rings)
+		var phi := v * PI
+		var ry := cos(phi)
+		var rr := sin(phi)
+		var ring := PackedVector3Array()
+		for s in segments:
+			var a := TAU * float(s) / float(segments)
+			var dir := Vector3(cos(a) * rr, ry, sin(a) * rr)
+			# Deformação radial por ruído de valor 3D em duas escalas.
+			var n := 0.0
+			# Oitava ampla (deforma o VOLUME da copa).
+			n += (_vnoise3(dir * 1.7 + Vector3(seed_phase, seed_phase * 0.7,
+				seed_phase * 1.3)) - 0.5) * 2.0
+			# Oitava média (assimetria suave — sem "espinhos").
+			n += (_vnoise3(dir * 3.4 + Vector3(seed_phase * 1.7, 3.1,
+				seed_phase)) - 0.5) * 0.55
+			# Lobos verticais (protuberâncias de folhagem nas laterais/baixo).
+			var lobe := maxf(0.0, 1.0 - absf(dir.y)) * lobes
+			n += lobe * (_vnoise3(dir * 2.4 + Vector3(seed_phase * 2.3, 7.7,
+				seed_phase * 0.5)) - 0.5) * 0.9
+			var rr2 := radius * (1.0 + n * irregularity)
+			var p := dir * rr2
+			ring.append(center + Vector3(p.x * scale.x, p.y * scale.y, p.z * scale.z))
+		grid.append(ring)
+	for r in rings:
+		var top := grid[r]
+		var bot := grid[r + 1]
+		for s in segments:
+			var s2 := (s + 1) % segments
+			tri(top[s], bot[s], bot[s2])
+			tri(top[s], bot[s2], top[s2])
+
+
+# --------------------------------------------------- Ruído de valor 3D -----
+
+func _hash3(ix: int, iy: int, iz: int) -> float:
+	var h := ix * 374761393 + iy * 668265263 + iz * 2147483647
+	h = (h ^ (h >> 13)) * 1274126177
+	h = h ^ (h >> 16)
+	return float(h & 0x7fffffff) / float(0x7fffffff)
+
+
+func _vnoise3(p: Vector3) -> float:
+	var i := Vector3i(floori(p.x), floori(p.y), floori(p.z))
+	var f := p - Vector3(i)
+	# Smoothstep quíntico (derivadas contínuas → sem arestas).
+	var u := Vector3(
+		f.x * f.x * f.x * (f.x * (f.x * 6.0 - 15.0) + 10.0),
+		f.y * f.y * f.y * (f.y * (f.y * 6.0 - 15.0) + 10.0),
+		f.z * f.z * f.z * (f.z * (f.z * 6.0 - 15.0) + 10.0))
+	var c000 := _hash3(i.x, i.y, i.z)
+	var c100 := _hash3(i.x + 1, i.y, i.z)
+	var c010 := _hash3(i.x, i.y + 1, i.z)
+	var c110 := _hash3(i.x + 1, i.y + 1, i.z)
+	var c001 := _hash3(i.x, i.y, i.z + 1)
+	var c101 := _hash3(i.x + 1, i.y, i.z + 1)
+	var c011 := _hash3(i.x, i.y + 1, i.z + 1)
+	var c111 := _hash3(i.x + 1, i.y + 1, i.z + 1)
+	var x00 := lerpf(c000, c100, u.x)
+	var x10 := lerpf(c010, c110, u.x)
+	var x01 := lerpf(c001, c101, u.x)
+	var x11 := lerpf(c011, c111, u.x)
+	return lerpf(lerpf(x00, x10, u.y), lerpf(x01, x11, u.y), u.z)
+
+
 ## Tubo ao longo de uma curva (braço curvo do poste, canos, cabos).
 ##
 ## `points` é a linha central no espaço LOCAL; `radius_fn` devolve o raio numa
@@ -262,6 +340,67 @@ func commit() -> ArrayMesh:
 ## Faces para colisão trimesh (as mesmas posições, em triângulos simples).
 func collision_faces() -> PackedVector3Array:
 	return _pos
+
+
+## Finaliza a malha com normais SUAVIZADAS (welding por posição).
+##
+## Ideal para superfícies curvas (copas de árvore): solda vértices coincidentes
+## e calcula a normal média, produzindo sombreamento suave em vez de facetado.
+## O compromisso é que arestas vivas também ficam suaves — por isso é usado
+## apenas onde a forma é orgânica (folhagem), não em paredes/estruturas.
+func commit_smooth() -> ArrayMesh:
+	var am := ArrayMesh.new()
+	if _pos.is_empty():
+		return am
+	# Welding por posição quantizada (evita duplicar quinas idênticas).
+	var key_to_index := {}
+	var verts := PackedVector3Array()
+	var remap := PackedInt32Array()
+	remap.resize(_pos.size())
+	for i in _pos.size():
+		var v := _pos[i]
+		var key := Vector3i(roundi(v.x * 1000.0), roundi(v.y * 1000.0), roundi(v.z * 1000.0))
+		if key_to_index.has(key):
+			remap[i] = key_to_index[key]
+		else:
+			var idx := verts.size()
+			key_to_index[key] = idx
+			remap[i] = idx
+			verts.append(v)
+	# Acumula normais por face (produto direto, negado — mesma convenção do commit).
+	var normals := PackedVector3Array()
+	normals.resize(verts.size())
+	for i in verts.size():
+		normals[i] = Vector3.ZERO
+	for i in range(0, _pos.size(), 3):
+		var a := _pos[i]
+		var b := _pos[i + 1]
+		var c := _pos[i + 2]
+		var n := (c - a).cross(b - a)
+		if n.length_squared() > 0.0000001:
+			n = n.normalized()
+			normals[remap[i]] += n
+			normals[remap[i + 1]] += n
+			normals[remap[i + 2]] += n
+	for i in normals.size():
+		normals[i] = normals[i].normalized() if normals[i].length_squared() > 0.0000001 \
+			else Vector3.UP
+	var indices := PackedInt32Array()
+	indices.resize(_pos.size())
+	for i in _pos.size():
+		indices[i] = remap[i]
+	var uv := PackedVector2Array()
+	uv.resize(verts.size())
+	for i in verts.size():
+		uv[i] = Vector2(verts[i].x, verts[i].z) * 0.25
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TEX_UV] = uv
+	arrays[Mesh.ARRAY_INDEX] = indices
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return am
 
 
 ## Finaliza a malha em VÁRIOS pedaços (tiles) por uma grade XZ de `tile_size`

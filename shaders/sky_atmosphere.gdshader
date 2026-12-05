@@ -6,21 +6,24 @@ render_mode disable_fog;
 //
 // Desenha TUDO em um único shader de céu, sem texturas:
 //   • gradiente de céu que acompanha a elevação do Sol (dia / crepúsculo / noite);
-//   • disco solar com halo quente e "glow" lateral no nascer/pôr;
-//   • Lua com FASES reais (iluminação calculada pela geometria Sol–Lua),
-//     crateras sutis e halo atmosférico discreto;
-//   • campo de estrelas em duas camadas (brilho e cintilação variáveis);
+//   • disco solar com gradiente de núcleo, halo atmosférico em duas escalas e
+//     brilho de horizonte no nascer/pôr (não é mais uma bola branca);
+//   • Lua com iluminação FISICAMENTE coerente (terminador calculado pela normal
+//     da esfera lunar contra a direção do Sol), maria, crateras e limb darkening;
+//   • campo de estrelas em três camadas (brilho e cintilação variáveis);
 //   • Via Láctea sutil (banda galáctica modulada por ruído);
-//   • NUVENS PROCEDURAIS em duas camadas com movimento independente, formatos
-//     e densidades variáveis, iluminação coerente com o Sol;
+//   • NUVENS PROCEDURAIS em DUAS CAMADAS com perspectiva real, domain warping
+//     (formas orgânicas, sem blocos), erosão de borda, sombreamento vertical e
+//     quatro MORFOLOGIAS (cirrus, stratus, cumulus, cumulonimbus);
 //   • escurecimento/relâmpago para tempestades.
 //
 // Todos os parâmetros vêm de uniforms controlados por `AtmosphereController`
 // (GDScript). O shader NÃO usa TIME: a animação das nuvens é feita por
 // `cloud_time`, avançado pelo controlador — assim podemos pausar e testar.
 //
-// Custo: FBM de 4 oitavas apenas acima do horizonte; nada é calculado abaixo
-// dele além do gradiente. Pensado para rodar a 60 FPS em GPU integrada.
+// Qualidade: `cloud_detail` (nuvens) e `celestial_detail` (Sol/Lua) são 0..1 e
+// vêm do preset gráfico. Só o preset ALTO usa o conjunto completo; os presets
+// Econômico/Equilibrado reduzem oitavas/halo sem mudar o comportamento.
 // ============================================================================
 
 // --- Astros ---------------------------------------------------------------
@@ -34,6 +37,8 @@ uniform float day_factor = 1.0;
 uniform float sun_visibility = 1.0;
 uniform float moon_brightness = 0.0;
 uniform float moon_phase = 0.5;
+// Detalhe dos astros (0..1): crateras, halo, gradiente do disco.
+uniform float celestial_detail = 1.0;
 
 // --- Estrelas / Via Láctea -----------------------------------------------
 uniform float star_intensity = 0.0;
@@ -45,6 +50,12 @@ uniform float cloud_density = 0.5;
 uniform float cloud_speed = 0.02;
 uniform float cloud_time = 0.0;
 uniform float storminess = 0.0;
+// Escala de detalhe das nuvens (qualidade). 1 = padrão; < 1 = menos oitavas.
+uniform float cloud_detail = 1.0;
+// Morfologia dominante: 0 cirrus, 1 stratus, 2 cumulus, 3 cumulonimbus.
+uniform float cloud_kind = 2.0;
+// Altura relativa das camadas (parallax/profundidade).
+uniform float cloud_projection = 1.7;
 
 // --- Paletas (controladas pelo horário) ----------------------------------
 uniform vec3 day_zenith : source_color = vec3(0.16, 0.36, 0.66);
@@ -56,6 +67,10 @@ uniform vec3 ground_color : source_color = vec3(0.045, 0.055, 0.070);
 
 // --- Relâmpago (0..1, decai no controlador) ------------------------------
 uniform float flash = 0.0;
+
+// --- God rays (raios solares volumétricos fakes) -------------------------
+uniform float godray_strength = 0.0;
+uniform float godray_occlusion = 0.0;
 
 // ============================================================ Ruído ========
 
@@ -74,7 +89,9 @@ float hash13(vec3 p3) {
 float vnoise(vec2 p) {
 	vec2 i = floor(p);
 	vec2 f = fract(p);
-	vec2 u = f * f * (3.0 - 2.0 * f);
+	// Quintic smoothstep: derivadas contínuas → bordas mais suaves que a
+	// interpolação cúbica (menos "facetas").
+	vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
 	float a = hash12(i);
 	float b = hash12(i + vec2(1.0, 0.0));
 	float c = hash12(i + vec2(0.0, 1.0));
@@ -82,7 +99,7 @@ float vnoise(vec2 p) {
 	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-// FBM de 4 oitavas — barato o suficiente para o Compatibility.
+// FBM de 4 oitavas (céu/estrelas/via láctea).
 float fbm(vec2 p) {
 	float v = 0.0;
 	float a = 0.5;
@@ -94,12 +111,86 @@ float fbm(vec2 p) {
 	return v;
 }
 
+// ------------------------------------------------- Ruído 3D (nuvens) ------
+//
+// As nuvens usam ruído 3D (não 2D): evita o "padrão de grade" do ruído 2D
+// esticado no céu e dá formas mais orgânicas aos volumes.
+float vnoise3(vec3 p) {
+	vec3 i = floor(p);
+	vec3 f = fract(p);
+	vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+	float n000 = hash13(i + vec3(0.0, 0.0, 0.0));
+	float n100 = hash13(i + vec3(1.0, 0.0, 0.0));
+	float n010 = hash13(i + vec3(0.0, 1.0, 0.0));
+	float n110 = hash13(i + vec3(1.0, 1.0, 0.0));
+	float n001 = hash13(i + vec3(0.0, 0.0, 1.0));
+	float n101 = hash13(i + vec3(1.0, 0.0, 1.0));
+	float n011 = hash13(i + vec3(0.0, 1.0, 1.0));
+	float n111 = hash13(i + vec3(1.0, 1.0, 1.0));
+	float nx00 = mix(n000, n100, u.x);
+	float nx10 = mix(n010, n110, u.x);
+	float nx01 = mix(n001, n101, u.x);
+	float nx11 = mix(n011, n111, u.x);
+	return mix(mix(nx00, nx10, u.y), mix(nx01, nx11, u.y), u.z);
+}
+
+float fbm3d(vec3 p, int octaves) {
+	float v = 0.0;
+	float a = 0.5;
+	for (int i = 0; i < 5; i++) {
+		if (i >= octaves) {
+			break;
+		}
+		v += a * vnoise3(p);
+		p = p * 2.07 + vec3(1.7, 9.2, 4.3);
+		a *= 0.5;
+	}
+	return v;
+}
+
+// Billow 3D: lóbulos arredondados (silhueta de cumulus).
+float billow3d(vec3 p, int octaves) {
+	float v = 0.0;
+	float a = 0.5;
+	for (int i = 0; i < 4; i++) {
+		if (i >= octaves) {
+			break;
+		}
+		v += a * (1.0 - abs(vnoise3(p) * 2.0 - 1.0));
+		p = p * 2.05 + vec3(3.1, 7.7, 5.9);
+		a *= 0.5;
+	}
+	return v;
+}
+
 // ============================================================ Lua ==========
 
+// Crateras: alguns discos por célula de grade (barato e estável).
+float crater_field(vec2 uv, float scale) {
+	vec2 g = uv * scale;
+	vec2 cell = floor(g);
+	vec2 f = fract(g) - 0.5;
+	float h = hash12(cell);
+	// Só ~35% das células têm cratera.
+	if (h > 0.65) {
+		return 0.0;
+	}
+	vec2 c = (vec2(hash12(cell + 11.3), hash12(cell + 27.1)) - 0.5) * 0.55;
+	float r = 0.12 + 0.22 * hash12(cell + 5.7);
+	float d = length(f - c);
+	// Borda iluminada + interior levemente escuro (relevo).
+	float rim = smoothstep(r, r * 0.55, d) * smoothstep(r * 0.25, r * 0.7, d);
+	float bowl = smoothstep(r * 0.95, 0.0, d);
+	return bowl * 0.55 - rim * 0.35;
+}
+
 // Cor/iluminação da superfície lunar para a direção de visão `d`.
-// A FASE é calculada analiticamente (terminador elíptico), o que garante as
-// oito fases visuais corretas (nova → crescente → cheia → minguante) sem
-// depender de texturas. `disk_mask` recebe a cobertura do disco (0..1).
+//
+// A FASE é calculada por GEOMETRIA: a normal da esfera lunar é comparada com a
+// direção do Sol no referencial da Lua. Isso gera o terminador correto para
+// qualquer fase (nova, crescente, cheia, minguante) com COERÊNCIA de
+// iluminação — não são quatro imagens independentes.
+// `disk_mask` recebe a cobertura do disco (0..1).
 float moon_surface(vec3 d, out float disk_mask) {
 	disk_mask = 0.0;
 	vec3 m = normalize(moon_direction);
@@ -111,29 +202,59 @@ float moon_surface(vec3 d, out float disk_mask) {
 	right = normalize(right);
 	vec3 up = normalize(cross(m, right));
 
-	float radius = 0.052; // raio angular da Lua (um pouco maior que o real)
+	// Raio angular do disco (um pouco maior que o real para leitura à distância).
+	float radius = 0.060;
 	vec2 q = vec2(dot(to_d, right), dot(to_d, up)) / radius;
 	float rr = dot(q, q);
 	if (rr > 1.0) {
 		return 0.0;
 	}
-	disk_mask = smoothstep(1.0, 0.90, rr);
+	// Borda do disco suave (antialiasing do limbo).
+	disk_mask = smoothstep(1.0, 0.93, rr);
 
-	// --- Terminador elíptico (fase) ------------------------------------
-	// k = cos(2π·fase): +1 nova, 0 quarto, -1 cheia.
+	// --- Normal da esfera lunar no ponto visível -------------------------
+	// q é a posição no disco ([-1,1]); z aponta para o observador.
+	float nz = sqrt(max(0.0, 1.0 - rr));
+	vec3 n = normalize(vec3(q.x, q.y, nz));
+
+	// --- Direção do Sol no referencial da Lua ----------------------------
+	// k = cos(2π·fase) = (1 - 2·iluminação): +1 = Lua nova (Sol atrás da Lua),
+	// -1 = Lua cheia (Sol atrás do observador). A componente Z do Sol local é
+	// portanto -k (z aponta para o observador).
 	float k = cos(TAU * moon_phase);
-	// Crescente ilumina à direita; minguante à esquerda.
-	float x = (moon_phase < 0.5) ? q.x : -q.x;
-	float term = k * sqrt(max(0.0, 1.0 - q.y * q.y));
-	float lit = smoothstep(term - 0.03, term + 0.03, x);
+	// Componente lateral: crescente ilumina à direita, minguante à esquerda.
+	float side = (moon_phase < 0.5) ? 1.0 : -1.0;
+	vec3 sun_local = normalize(vec3(side * sqrt(max(0.0, 1.0 - k * k)), 0.0, -k));
+	// Inclina levemente o eixo de iluminação (evita terminador perfeitamente
+	// vertical, que parece artificial).
+	sun_local = normalize(sun_local + vec3(0.0, 0.10, 0.0));
 
-	// Crateras/maria sutis (ruído em coordenadas da superfície).
-	float maria = fbm(q * 2.6 + 4.0);
-	float crater = fbm(q * 9.0 + 11.0);
-	float albedo = mix(0.62, 1.0, maria) * mix(0.88, 1.0, crater);
+	float ndl = dot(n, sun_local);
+	// Terminador com penumbra pequena (a Lua não tem atmosfera: borda nítida).
+	float lit = smoothstep(-0.03, 0.07, ndl);
 
-	// Borda do disco levemente mais escura (limb darkening).
-	float limb = mix(0.75, 1.0, disk_mask);
+	// --- Superfície: maria (manchas escuras) + crateras + limb -------------
+	// Coordenadas de superfície "achatadas" para não esticar no limbo.
+	vec2 surf = q * (0.65 + 0.35 * nz);
+	float maria = fbm(surf * 1.9 + 4.0);
+	float maria2 = fbm(surf * 4.3 + 9.0);
+	// Maria: grandes regiões mais escuras (basaltos), com bordas suaves.
+	float maria_mask = smoothstep(0.38, 0.70, maria * 0.75 + maria2 * 0.35);
+	// Maria bem mais escuras que os highlands (contraste visível após tonemap).
+	float albedo = mix(0.48, 1.0, 1.0 - maria_mask * 0.80);
+	// Terreno claro (highlands) com variação fina.
+	albedo *= mix(0.82, 1.0, fbm(surf * 11.0 + 2.0));
+
+	if (celestial_detail > 0.35) {
+		// Crateras em duas escalas (só no preset que liga o detalhe).
+		float c1 = crater_field(surf, 5.0);
+		float c2 = crater_field(surf * 1.7 + 13.0, 9.0);
+		float crater = (c1 + c2 * 0.6);
+		albedo *= 1.0 + crater * mix(0.12, 0.30, celestial_detail);
+	}
+
+	// Limb darkening: borda do disco levemente mais escura e fria.
+	float limb = mix(0.62, 1.0, pow(nz, 0.55));
 
 	return lit * albedo * limb;
 }
@@ -145,23 +266,38 @@ float star_layer(vec3 d, float scale, float threshold) {
 	vec3 cell = floor(p);
 	vec3 f = fract(p);
 	float h = hash13(cell);
-	// Só as células que passam do limiar têm estrela (densidade controlada).
 	if (h < threshold) {
 		return 0.0;
 	}
-	// Posição da estrela dentro da célula (0..1) — comparada com a posição do
-	// raio dentro da MESMA célula. Técnica clássica de starfield: cada direção
-	// de visão cai em uma célula e vê a estrela se estiver perto do ponto.
 	vec3 star_pos = vec3(hash13(cell + 1.7), hash13(cell + 7.3), hash13(cell + 13.9));
 	float dist = length(f - star_pos);
-	// Tamanho angular da estrela (menor com escala maior).
 	float point = smoothstep(0.16, 0.0, dist);
-	// Cintilação e variação de brilho por estrela.
 	float twinkle = 0.7 + 0.3 * sin(cloud_time * 2.2 + h * 63.0);
 	return point * twinkle * (0.45 + 0.55 * hash13(cell + 3.1));
 }
 
-// ============================================================ Céu ==========
+// ============================================================ Nuvens =======
+
+// Coordenadas da camada de nuvens por PROJEÇÃO PLANA suavizada.
+//
+// A direção de visão é projetada num plano horizontal na altura da camada:
+//   p = d.xz / (d.y + k) · h
+// O termo k evita o esticamento infinito junto ao horizonte (sem raios
+// radiais) e o plano não tem polo no zênite (sem anéis). O resultado é a
+// perspectiva natural: nuvens grandes no alto, pequenas e convergentes no
+// horizonte.
+vec2 cloud_layer(vec3 d, float h) {
+	float y = max(d.y, 0.0);
+	return d.xz / (y + 0.12) * h;
+}
+
+// Sombra interna aproximada: compara a densidade com a densidade deslocada na
+// direção do Sol. Dá volume (topo claro, base escura) sem iluminação real.
+float cloud_shade2d(vec2 p, vec2 wind, vec2 to_sun, int octaves) {
+	float here = fbm3d(vec3(p, 0.0) + vec3(wind, 0.0), octaves);
+	float lit = fbm3d(vec3(p + to_sun * 0.22, 0.0) + vec3(wind, 0.0), octaves);
+	return clamp((here - lit) * 6.0, -1.0, 1.0);
+}
 
 void sky() {
 	vec3 d = normalize(EYEDIR);
@@ -170,9 +306,11 @@ void sky() {
 	// Fatores de horário.
 	float day = clamp(day_factor, 0.0, 1.0);
 	float night = 1.0 - day;
-	float sun_h = normalize(sun_direction).y;
-	// Quanto o Sol está baixo (crepúsculo) — 1 no horizonte, 0 no zênite.
+	vec3 s = normalize(sun_direction);
+	float sun_h = s.y;
 	float twilight = 1.0 - smoothstep(0.0, 0.32, abs(sun_h));
+	// Crepúsculo "dourado" forte: Sol logo acima/abaixo do horizonte.
+	float golden = smoothstep(0.45, 0.0, abs(sun_h)) * smoothstep(-0.18, 0.02, sun_h);
 
 	// --- Gradiente base --------------------------------------------------
 	float t = pow(clamp(up, 0.0, 1.0), 0.42);
@@ -182,13 +320,13 @@ void sky() {
 
 	// Aquecimento do horizonte no lado do Sol (nascer/pôr).
 	vec2 flat_d = normalize(vec2(d.x, d.z) + vec2(1e-4));
-	vec2 flat_s = normalize(vec2(normalize(sun_direction).x, normalize(sun_direction).z) + vec2(1e-4));
+	vec2 flat_s = normalize(vec2(s.x, s.z) + vec2(1e-4));
 	float az = 0.5 + 0.5 * dot(flat_d, flat_s);
 	float low_band = 1.0 - smoothstep(0.0, 0.30, abs(up));
 	col = mix(col, sunset_color, twilight * az * low_band * 1.15);
 	// Faixa dourada extra junto ao horizonte, bem baixa.
-	float gold = (1.0 - smoothstep(0.0, 0.12, abs(up))) * twilight * az;
-	col += sunset_color * gold * 0.25;
+	float gold_band = (1.0 - smoothstep(0.0, 0.12, abs(up))) * golden * az;
+	col += sunset_color * gold_band * 0.35;
 
 	// Abaixo do horizonte: escurece para o "chão".
 	col = mix(col, ground_color, smoothstep(0.02, -0.18, up));
@@ -197,15 +335,12 @@ void sky() {
 	float night_sky = night * smoothstep(-0.02, 0.12, up);
 	if (night_sky > 0.001) {
 		vec3 sdir = d;
-		// Três camadas: poucas estrelas grandes/brilhantes + muitas pequenas.
 		float s1 = star_layer(sdir, 90.0, 0.90);
 		float s2 = star_layer(sdir, 200.0, 0.94);
 		float s3 = star_layer(sdir, 420.0, 0.965);
 		float stars = (s1 * 1.0 + s2 * 0.75 + s3 * 0.55) * star_intensity * night_sky;
-		// HDR moderado: pontos nítidos sobrevivem ao tonemap ACES sem virar névoa.
 		stars *= 2.4;
 
-		// Banda da Via Láctea (plano galáctico inclinado).
 		vec3 galactic = normalize(vec3(0.32, 0.48, 0.82));
 		float band_axis = dot(sdir, galactic);
 		float band = exp(-pow(band_axis / 0.17, 2.0));
@@ -216,69 +351,177 @@ void sky() {
 		col += vec3(0.42, 0.48, 0.78) * mw * 0.30;
 	}
 
-	// --- Sol (disco + halo) ---------------------------------------------
-	vec3 s = normalize(sun_direction);
+	// --- Sol (disco com gradiente + halo + brilho de horizonte) ----------
 	float sd = distance(d, s);
 	float sun_above = smoothstep(-0.06, 0.03, sun_h);
-	float sun_disk = smoothstep(0.028, 0.016, sd) * sun_above * sun_visibility;
-	float sun_glow = pow(max(0.0, 1.0 - sd * 1.35), 6.0) * sun_above;
-	col += sun_color * (sun_disk * 2.4 + sun_glow * 0.45 * sun_visibility);
+	// Raio angular do disco: um pouco maior no preset de detalhe alto.
+	float disk_r = mix(0.017, 0.021, clamp(celestial_detail, 0.0, 1.0));
+	float disk_edge = smoothstep(disk_r, disk_r * 0.62, sd);
+	float disk_core = smoothstep(disk_r * 0.70, 0.0, sd);
+	// Núcleo quase branco, borda com a cor do Sol (gradiente, não mancha).
+	vec3 sun_core = mix(sun_color, vec3(1.0, 0.99, 0.96), 0.65);
+	vec3 disk_col = mix(sun_color, sun_core, disk_core);
+	float disk_energy = 2.0 + 0.6 * clamp(celestial_detail, 0.0, 1.0);
+	col += disk_col * (disk_edge * disk_energy + disk_core * 1.4) * sun_above * sun_visibility;
 
-	// --- Lua (disco com fase + halo) ------------------------------------
+	// Halo atmosférico em duas escalas: núcleo próximo forte + coroa ampla.
+	float halo_near = exp(-sd * 26.0);
+	float halo_wide = exp(-sd * 5.5);
+	float halo_amt = (halo_near * 0.85 + halo_wide * 0.22) * sun_above * sun_visibility;
+	halo_amt *= mix(0.65, 1.35, twilight);
+	halo_amt *= mix(0.7, 1.0, clamp(celestial_detail, 0.0, 1.0));
+	vec3 halo_col = mix(sun_color, sunset_color, twilight * 0.65);
+	col += halo_col * halo_amt;
+
+	// Glow horizontal junto ao horizonte no nascer/pôr (efeito cinematográfico).
+	float horizon_glow = exp(-abs(up) * 16.0) * pow(az, 3.0) * golden;
+	col += mix(sun_color, sunset_color, 0.6) * horizon_glow * 0.55 * sun_visibility;
+
+	// --- God rays: feixes radiais emanando do Sol ------------------------
+	if (godray_strength > 0.001 && sun_above > 0.01) {
+		vec3 gr_right = normalize(cross(vec3(0.0, 1.0, 0.0), s) + vec3(1e-4));
+		vec3 gr_up = normalize(cross(s, gr_right));
+		vec2 rel = vec2(dot(d, gr_right), dot(d, gr_up));
+		float ang = atan(rel.y, rel.x);
+		float dist_s = length(rel);
+		// Feixes: ruído angular + alongamento radial (raios longos).
+		float rays = fbm(vec2(ang * 3.0, dist_s * 0.35 + cloud_time * 0.04));
+		rays = pow(clamp(rays, 0.0, 1.0), 1.5);
+		float radial = exp(-dist_s * 1.15) * smoothstep(0.0, 0.10, dist_s + 0.02);
+		float low_sun = 1.0 - smoothstep(0.05, 0.45, sun_h);
+		float occl = mix(1.0, 0.55, godray_occlusion);
+		float rays_amount = rays * radial * low_sun * occl * godray_strength;
+		col += sun_color * rays_amount * 2.8;
+	}
+
+	// --- Lua (disco com fase + halo discreto) ---------------------------
 	vec3 mdir = normalize(moon_direction);
 	float moon_above = smoothstep(-0.03, 0.05, mdir.y);
 	float md = distance(d, mdir);
 	float disk_mask = 0.0;
 	float surf = moon_surface(d, disk_mask);
 	float moon_disk = surf * disk_mask * moon_above * moon_brightness;
-	float halo = pow(max(0.0, 1.0 - md * 1.15), 9.0) * moon_above * moon_brightness;
-	// HDR: o disco da Lua deve sobreviver ao tonemap ACES e brilhar de verdade.
-	col += moon_color * (moon_disk * 3.2 + halo * 0.55);
+	// Halo lunar: bem mais discreto que o solar (a Lua não tem atmosfera densa,
+	// mas há um leve espalhamento atmosférico da Terra).
+	float moon_halo = exp(-md * 22.0) * 0.45 + exp(-md * 6.0) * 0.10;
+	moon_halo *= moon_above * moon_brightness;
+	// O disco NÃO deve estourar para branco puro: mantém a textura (maria,
+	// crateras, limb) visível mesmo após o tonemap filmico + bloom. O brilho
+	// do luar direcional (MoonLight) cuida da iluminação do cenário.
+	col += moon_color * (moon_disk * 0.78 + moon_halo * 0.5);
 
-	// --- Nuvens procedurais (duas camadas) ------------------------------
-	if (up > -0.05) {
-		// Projeção CILÍNDRICA: mapeia a direção para uma "cúpula" contínua em
-		// todo o céu (sem colapsar no zênite como a projeção planar). O vento
-		// desloca a amostragem, então as nuvens se movem de verdade.
-		float azim = atan(d.z, d.x);
-		float elev = asin(clamp(up, -1.0, 1.0));
-		// Domo: azimute → x, elevação comprimida → y.
-		vec2 dome = vec2(azim * 1.4, elev * 2.2);
-
-		vec2 wind1 = vec2(cloud_time * cloud_speed, cloud_time * cloud_speed * 0.12);
-		vec2 wind2 = vec2(-cloud_time * cloud_speed * 1.3, cloud_time * cloud_speed * 0.35);
-		float n1 = fbm(dome * 0.9 + wind1);
-		float n2 = fbm(dome * 2.1 + wind2);
-		// Mistura das camadas: base ampla (stratus/cumulus) + detalhe.
-		float shape = mix(n1, n2, 0.4);
-
+	// --- Nuvens procedurais (duas camadas, quatro morfologias) -----------
+	if (up > -0.02) {
 		float cov = clamp(cloud_coverage, 0.0, 1.0);
+		float dens = clamp(cloud_density, 0.0, 1.0);
+		float storm = clamp(storminess, 0.0, 1.0);
+		float det = clamp(cloud_detail, 0.0, 1.0);
+		int oct_low = det > 0.85 ? 4 : 3;
+		int oct_erode = det > 0.85 ? 3 : 2;
+
+		// Vento em 2D (duas direções → cisalhamento entre camadas).
+		vec2 wind1 = vec2(cloud_time * cloud_speed, cloud_time * cloud_speed * 0.12);
+		vec2 wind2 = vec2(-cloud_time * cloud_speed * 1.2, cloud_time * cloud_speed * 0.3);
+		// Direção do Sol projetada no plano (para o sombreamento).
+		vec2 to_sun = normalize(vec2(s.x, s.z) + vec2(1e-4));
+
+		// --- Camada BAIXA (cumulus/stratus/cumulonimbus) ----------------
+		vec2 p_low = cloud_layer(d, 1.0 * cloud_projection);
+		// Domain warping: desloca a amostra por ruído de baixa frequência.
+		// É o que transforma "blocos" em formas orgânicas.
+		vec2 warp = vec2(
+			fbm3d(vec3(p_low * 0.35 + wind2, 0.0) + vec3(3.7, 1.1, 0.0), 3),
+			fbm3d(vec3(p_low * 0.35 + wind2, 0.0) + vec3(9.1, 4.4, 2.2), 3)) - 0.5;
+		float warp_amt = mix(0.55, 1.15, clamp(cloud_kind - 1.0, 0.0, 2.0) * 0.5);
+		vec2 pw = p_low + warp * warp_amt;
+
+		// Densidade base: billow (lóbulos) + fbm (variedade).
+		float n_base = mix(fbm3d(vec3(pw * 0.8 + wind1, 0.0), oct_low),
+			billow3d(vec3(pw * 0.9 + wind1, 0.0), oct_low), 0.55);
+		// Erosão de borda: ruído de alta frequência que quebra as bordas.
+		float n_erode = fbm3d(vec3(pw * 3.2 + wind2, 0.0), oct_erode);
+		float shape_low = n_base - n_erode * mix(0.16, 0.28, det);
+
+		// --- Camada ALTA (cirrus finos) ---------------------------------
+		vec2 p_high = cloud_layer(d, 2.4 * cloud_projection);
+		// Cirrus: alongados (compressão numa direção) e delicados (ridged).
+		vec2 pc = vec2(p_high.x * 0.45, p_high.y * 1.3) + wind2 * 1.4;
+		float cir = 1.0 - abs(fbm3d(vec3(pc * 0.9, 0.0) + vec3(5.0, 0.0, 0.0), 3) * 2.0 - 1.0);
+		cir = pow(clamp(cir, 0.0, 1.0), 2.2);
+		float cir_amt = smoothstep(0.35, 0.85, cir);
+
+		// --- Morfologia dominante (mistura contínua) --------------------
+		// k=0 cirrus, 1 stratus, 2 cumulus, 3 cumulonimbus.
+		float kind = clamp(cloud_kind, 0.0, 3.0);
+		float w_stratus = clamp(1.0 - abs(kind - 1.0), 0.0, 1.0);
+		float w_cumulus = clamp(1.0 - abs(kind - 2.0), 0.0, 1.0);
+		float w_cumulonim = clamp(1.0 - abs(kind - 3.0), 0.0, 1.0);
+		float w_cirrus = clamp(1.0 - kind, 0.0, 1.0);
+
+		// Stratus: camada uniforme e extensa → transição mais larga.
+		// Cumulus: lóbulos com bordas mais definidas.
+		float soft = mix(0.26, 0.14, w_cumulus) + w_stratus * 0.12 + w_cumulonim * 0.18;
 		float thr = mix(1.02, 0.02, cov);
-		float c = smoothstep(thr, thr + 0.18, shape);
-		c *= mix(0.55, 1.0, clamp(cloud_density, 0.0, 1.0));
 
-		// Esmaece nuvens junto ao horizonte (profundidade/atmosfera).
-		float hfade = smoothstep(-0.05, 0.10, up);
-		c *= hfade;
+		// Combina as morfologias na densidade efetiva.
+		float dens_field = shape_low;
+		// Stratus suaviza o campo (menos irregularidade volumétrica).
+		dens_field = mix(dens_field, mix(shape_low, 0.62, 0.35), w_stratus);
+		// Cumulonimbus: mais cobertura/espessura e base muito densa.
+		dens_field = mix(dens_field, max(shape_low, cov * 0.95), w_cumulonim);
 
-		// Iluminação das nuvens coerente com o Sol.
+		float c_low = smoothstep(thr, thr + soft, dens_field);
+		// Cirrus é uma camada SEPARADA, adicionada por cima (não compete com a
+		// cobertura baixa): aparece mesmo em céu parcialmente limpo.
+		float c_high = cir_amt * w_cirrus * smoothstep(0.1, 0.7, cov + 0.15);
+		c_high *= (1.0 - storm * 0.8);
+
+		// Opacidade final das duas camadas.
+		float alpha_low = c_low * mix(0.62, 1.0, dens);
+		float alpha_high = c_high * 0.55 * mix(0.6, 1.0, det);
+
+		// Esmaece junto ao horizonte (profundidade/atmosfera).
+		float hfade = smoothstep(-0.02, 0.14, up);
+		alpha_low *= hfade;
+		alpha_high *= smoothstep(0.03, 0.22, up);
+
+		// --- Iluminação das nuvens (coerente com Sol/Lua/horário) -------
 		float sun_side = clamp(dot(d, s), 0.0, 1.0);
-		vec3 cloud_lit = mix(vec3(0.045, 0.055, 0.090), vec3(0.97, 0.98, 1.0), day);
-		cloud_lit = mix(cloud_lit, sunset_color * 1.15, twilight * 0.85);
-		// Bordas voltadas ao Sol ficam mais quentes/brilhantes.
-		cloud_lit += sunset_color * pow(sun_side, 3.0) * twilight * 0.6;
+		vec3 cloud_top = mix(vec3(0.045, 0.055, 0.090), vec3(1.00, 0.99, 0.97), day);
+		vec3 cloud_base = cloud_top * mix(0.38, 0.62, day);
+		// Crepúsculo: bordas voltadas ao Sol ficam quentes.
+		vec3 warm = sunset_color * 1.15;
+		cloud_top = mix(cloud_top, warm, twilight * 0.75);
+		cloud_base = mix(cloud_base, warm * 0.55, twilight * 0.55);
+		// Rim lighting: borda voltada ao Sol mais quente/brilhante.
+		cloud_top += warm * pow(sun_side, 4.0) * twilight * 0.75;
+		// Luar: iluminação discreta e azulada.
+		cloud_top = mix(cloud_top, moon_color * 0.30, night * 0.55);
+		cloud_base = mix(cloud_base, moon_color * 0.10, night * 0.6);
+
+		// Sombreamento vertical: base escura, topo claro (fake volumétrico).
+		float shade_low = cloud_shade2d(pw, wind1, to_sun, oct_erode + 1);
+		float lit_low = smoothstep(-0.35, 0.45, shade_low);
+		vec3 cloud_low_col = mix(cloud_base, cloud_top, lit_low);
+		// Cumulonimbus: base MUITO mais escura e densa.
+		vec3 cb_base = mix(vec3(0.05, 0.055, 0.075), vec3(0.32, 0.33, 0.36), day);
+		cloud_low_col = mix(cloud_low_col, cb_base, w_cumulonim * (1.0 - lit_low) * 0.85);
+
 		// Tempestade: nuvens carregadas e escuras.
-		cloud_lit = mix(cloud_lit, vec3(0.10, 0.11, 0.13), clamp(storminess, 0.0, 1.0) * 0.8);
-
-		// Sombreado interno (base da nuvem mais escura que o topo).
-		vec3 cloud_shadow = cloud_lit * mix(0.42, 0.70, day);
-		vec3 cloud_col = mix(cloud_shadow, cloud_lit, smoothstep(thr, thr + 0.35, shape));
+		vec3 storm_col = mix(vec3(0.06, 0.065, 0.080), vec3(0.20, 0.21, 0.24), day);
+		cloud_low_col = mix(cloud_low_col, storm_col, storm * 0.75);
 		// Relâmpago ilumina a nuvem de dentro.
-		cloud_col += vec3(0.7, 0.75, 0.95) * flash * (0.3 + c * 0.7);
+		cloud_low_col += vec3(0.75, 0.80, 1.0) * flash * (0.35 + c_low * 0.65);
 
-		// Composição: nuvens cobrem céu, estrelas e astros.
-		float occ = c * 0.96;
-		col = mix(col, cloud_col, occ);
+		// Cirrus: branco/rosado fino, levemente translúcido.
+		vec3 cir_col = mix(vec3(0.10, 0.12, 0.18), vec3(1.0, 0.99, 0.98), day);
+		cir_col = mix(cir_col, warm, twilight * 0.9);
+		cir_col = mix(cir_col, moon_color * 0.35, night * 0.6);
+		cir_col += warm * pow(sun_side, 6.0) * twilight * 0.5;
+
+		// --- Composição: alta (fina) depois baixa (densa) ----------------
+		col = mix(col, cir_col, alpha_high * 0.85);
+		col = mix(col, cloud_low_col, alpha_low * 0.97);
 	}
 
 	// Relâmpago no céu aberto (clareia o fundo durante o flash).

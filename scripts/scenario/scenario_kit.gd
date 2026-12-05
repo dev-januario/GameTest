@@ -31,6 +31,12 @@ var metal_dark: StandardMaterial3D
 var pole: StandardMaterial3D
 var trunk: StandardMaterial3D
 var foliage: StandardMaterial3D
+## Variantes de folhagem (variação de tonalidade controlada, sem custo de
+## materiais únicos por árvore): três verdes + um verde-amarelado.
+var foliage_light: StandardMaterial3D
+var foliage_mid: StandardMaterial3D
+var foliage_dark: StandardMaterial3D
+var foliage_olive: StandardMaterial3D
 var roof_tile: StandardMaterial3D
 var roof_dark: StandardMaterial3D
 var glass: StandardMaterial3D
@@ -90,7 +96,12 @@ func ensure_built() -> void:
 	metal_dark = _tex(Color(0.280, 0.290, 0.310), 0.60, TextureFactory.metal(), 0.7, 0.5)
 	pole = _tex(Color(0.360, 0.370, 0.390), 0.55, TextureFactory.metal(), 0.6, 0.5)
 	trunk = _tex(Color(0.400, 0.300, 0.210), 0.96, TextureFactory.wood(), 1.6)
-	foliage = _tex(Color(0.270, 0.450, 0.220), 0.95, TextureFactory.foliage(), 0.7)
+	foliage = _foliage_mat(Color(0.300, 0.490, 0.235))
+	# Variações de copa: mesma textura, tons diferentes (identidade coerente).
+	foliage_light = _foliage_mat(Color(0.380, 0.575, 0.265))
+	foliage_mid = _foliage_mat(Color(0.300, 0.480, 0.230))
+	foliage_dark = _foliage_mat(Color(0.225, 0.385, 0.195))
+	foliage_olive = _foliage_mat(Color(0.375, 0.450, 0.205))
 
 	roof_tile = _tex(Color(0.520, 0.290, 0.220), 0.92, TextureFactory.roof_tile(), 0.5)
 	roof_dark = _tex(Color(0.300, 0.300, 0.315), 0.90, TextureFactory.roof_tile(), 0.5)
@@ -118,7 +129,7 @@ func ensure_built() -> void:
 	lamp_led = _emissive(Color(0.930, 0.960, 1.0), 2.4)
 	# Poste de iluminação padrão: metal claro + difusor amarelo-âmbar quente.
 	lamp_pole = _tex(Color(0.640, 0.650, 0.670), 0.52, TextureFactory.metal(), 0.7, 0.55)
-	lamp_lens = _emissive(Color(1.0, 0.86, 0.42), 3.2)
+	lamp_lens = _emissive(Color(1.0, 0.82, 0.42), 5.0)
 	lamp_lens.roughness = 0.35
 
 	# Fachadas: o shader já desenha janelas/porta/telhado por matemática.
@@ -179,6 +190,21 @@ func _marking_mat(albedo: Color, roughness: float, emit: Color, energy: float) -
 	m.emission_enabled = true
 	m.emission = emit
 	m.emission_energy_multiplier = energy
+	return m
+
+
+## Material de folhagem: textura de folhas + leve "translucência" (rim light)
+## para a copa não virar uma massa preta nas partes em sombra. Sem custo extra
+## de luz — só o sombreamento difuso do material.
+func _foliage_mat(color: Color) -> StandardMaterial3D:
+	var m := _tex(color, 0.88, TextureFactory.foliage(), 0.7)
+	# Backface culling desligado: copas vistas por dentro (câmera no meio da
+	# árvore) não abrem "buracos".
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# Rim light sutil realça a silhueta da copa contra o céu.
+	m.rim_enabled = true
+	m.rim = 0.28
+	m.rim_tint = 0.55
 	return m
 
 

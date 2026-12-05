@@ -44,7 +44,7 @@ var _state: int = UiState.GAMEPLAY
 func _ready() -> void:
 	_title.text = GameInfo.DISPLAY_NAME
 	_subtitle.text = "protótipo %s · %s" % [GameInfo.VERSION, GameInfo.STAGE]
-	_hint.text = "WASD mover · Shift correr · Ctrl agachar/afundar · Alt furtivo · Espaço pular/nadar · N dia/noite · T clima · L lua · M mapa/GPS · F1 debug"
+	_hint.text = "WASD mover · Shift correr · Ctrl agachar/afundar · Alt furtivo · Espaço pular/nadar · N dia/noite · T clima · L lua · G gráficos · M mapa/GPS · F1 debug"
 	_debug_panel.visible = _debug_visible
 	_gps_label.text = ""
 	_build_full_map()
@@ -123,6 +123,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		_cycle_moon_phase()
 		get_viewport().set_input_as_handled()
 		return
+	if event.is_action_pressed("graphics_cycle"):
+		_cycle_graphics()
+		get_viewport().set_input_as_handled()
+		return
 	if event.is_action_pressed("map_toggle"):
 		if _full_map != null:
 			_full_map.toggle()
@@ -197,15 +201,26 @@ func _cycle_weather() -> void:
 		_world.day_night.current_hour() if _world.day_night else 12.0)
 
 
-## Avança a fase lunar em oitavos (nova → crescente → ... → minguante).
+## Avança a fase lunar entre as QUATRO fases principais
+## (nova → crescente → cheia → minguante).
 func _cycle_moon_phase() -> void:
 	if _world == null or _world.atmosphere == null:
 		return
 	var atmo: AtmosphereController = _world.atmosphere
 	atmo.set_manual(true)
-	var next := fposmod(atmo.moon_phase() + 0.125, 1.0)
+	var next := fposmod(atmo.moon_phase() + 0.25, 1.0)
 	atmo.set_moon_phase(next)
 	_flash_time_notice("Lua: " + CelestialSystem.phase_name(next),
+		_world.day_night.current_hour() if _world.day_night else 0.0)
+
+
+## Cicla a qualidade gráfica (Econômico → Equilibrado → Alto).
+func _cycle_graphics() -> void:
+	if _world == null or _world.graphics == null:
+		return
+	var gs: GraphicsSettings = _world.graphics
+	gs.cycle_preset()
+	_flash_time_notice("Gráficos: " + gs.current_preset_name(),
 		_world.day_night.current_hour() if _world.day_night else 0.0)
 
 
@@ -330,4 +345,10 @@ func _update_debug() -> void:
 			atmo.moon_phase_illumination() * 100.0])
 		lines.append("Sol %.2f · Lua %.2f · Chuva %.2f" % [
 			atmo.sun_energy(), atmo.moon_energy(), atmo.rain_intensity()])
+	if _world != null and _world.graphics != null:
+		var gs: GraphicsSettings = _world.graphics
+		var fps := Engine.get_frames_per_second()
+		var cap := "sem limite" if gs.fps_cap <= 0 else "%d" % gs.fps_cap
+		lines.append("Gráficos: %s · %d FPS (cap %s)" % [
+			gs.current_preset_name(), int(fps), cap])
 	_debug_info.text = "\n".join(lines)

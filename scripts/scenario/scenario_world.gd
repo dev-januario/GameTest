@@ -16,6 +16,8 @@ var builder: ScenarioBuilder
 var kit: ScenarioKit
 ## Controlador atmosférico (céu procedural, Sol/Lua, clima dinâmico).
 var atmosphere: AtmosphereController
+## Qualidade gráfica + limite de FPS.
+var graphics: GraphicsSettings
 
 
 func generate() -> void:
@@ -36,6 +38,10 @@ func generate() -> void:
 
 	# 2) Geometria do cenário (asfalto, calçadas, casas, sinalização…).
 	builder = ScenarioBuilder.new()
+	# Detalhe da vegetação: só o preset ALTO usa a geometria refinada. O valor
+	# é lido do arquivo de configuração gráfica (antes de existir o nó
+	# `GraphicsSettings`), para que o build já saia no nível certo.
+	builder.tree_detail = _initial_tree_detail()
 	builder.build(self, kit, data.city_seed)
 	scenario_root = builder.root
 
@@ -82,6 +88,13 @@ func generate() -> void:
 	add_child(lights)
 	lights.setup(day_night)
 
+	# 4c) Qualidade gráfica e limite de FPS (presets econômico/equilibrado/alto).
+	graphics = GraphicsSettings.new()
+	graphics.name = "GraphicsSettings"
+	add_child(graphics)
+	var moon := get_node_or_null("../MoonLight") as DirectionalLight3D
+	graphics.attach(atmosphere, we.environment if we != null else null, sun, moon)
+
 	# 5) Posiciona o jogador no ponto de nascimento do cenário.
 	var player := get_tree().get_first_node_in_group("player")
 	if player != null:
@@ -92,6 +105,18 @@ func generate() -> void:
 
 	_report(1.0, "Pronto")
 	city_ready.emit(data)
+
+
+## Lê o preset gráfico persistido ANTES de criar o nó `GraphicsSettings`, para
+## decidir o nível de detalhe da vegetação já no build do cenário.
+##
+## Regra do módulo: só o preset ALTO recebe a vegetação refinada. Econômico e
+## Equilibrado preservam a geometria anterior (mais leve).
+func _initial_tree_detail() -> int:
+	var cfg := ConfigFile.new()
+	if cfg.load(GraphicsSettings.CFG_PATH) == OK:
+		return 1 if int(cfg.get_value("graphics", "preset", 1)) == GraphicsSettings.Preset.HIGH else 0
+	return 0
 
 
 ## Preenche `CityMapData` com a malha viária e os POIs do cenário.

@@ -53,6 +53,7 @@ run_suite tools/validate_scenario.gd "Validação do cenário (dados + geometria
 run_suite tools/validate_scenario_runtime.gd "Validação de runtime do cenário" || STATUS=1
 run_suite tools/validate_time.gd "Validação da escala de tempo e ciclo dia/noite" || STATUS=1
 run_suite tools/validate_atmosphere.gd "Validação do sistema atmosférico" || STATUS=1
+run_suite tools/validate_occlusion.gd "Validação gráfica da oclusão dos postes" || STATUS=1
 
 echo ""
 if [[ $STATUS -eq 0 ]]; then

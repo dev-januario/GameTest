@@ -19,37 +19,64 @@ class_name ScenarioLights
 ##    mais fraca nas bordas), sem "círculos de borda dura".
 ##  - Cor quente ~2800 K, coerente com o difusor amarelo do poste.
 ##  - O difusor emissivo do próprio poste (`lamp_lens`) simula a fonte luminosa.
-##  - Sombras desligadas por padrão (custo); podem ser ligadas nos postes
-##    próximos sem afetar o estado lógico da iluminação.
 ##
-## IMPORTANTE: NÃO há pool por distância. Um pool por distância era a causa
-## dos postes que "apagavam e acendiam" conforme o jogador andava.
+## OCLUSÃO (luz não atravessa paredes):
+##  - O renderer Compatibility DESTA build aplica sombras de SpotLight3D
+##    (verificado por sonda: até ~8 luzes com sombra simultâneas funcionam).
+##  - Como sombra em 33 luzes custa caro, existe um ORÇAMENTO de sombras: só as
+##    luminárias mais próximas do jogador projetam sombra. O orçamento é
+##    definido pelo preset gráfico (ver `set_shadow_budget`).
+##  - O halo do difusor é um billboard COM teste de profundidade: ele não
+##    aparece mais através das fachadas.
+##
+## IMPORTANTE: NÃO há pool por distância das LUZES. Um pool por distância era a
+## causa dos postes que "apagavam e acendiam" conforme o jogador andava. O que
+## é redistribuído por distância é apenas QUEM projeta sombra — a luz em si
+## continua sempre ligada/desligada só pelo horário.
 
 ## Cor quente ~2800 K (âmbar suave).
-const LIGHT_COLOR := Color(1.0, 0.82, 0.52)
+const LIGHT_COLOR := Color(1.0, 0.80, 0.48)
 ## Energia do cone de luz (SpotLight). Alta para ruas visivelmente mais claras.
-const LIGHT_ENERGY := 10.0
+const LIGHT_ENERGY := 16.0
 ## Alcance do cone em metros (do difusor até o chão e um pouco além).
-const SPOT_RANGE := 15.0
+const SPOT_RANGE := 19.0
 ## Abertura do cone em graus: cobre a pista e a calçada sob o poste.
-const SPOT_ANGLE := 60.0
+const SPOT_ANGLE := 64.0
 ## Suavidade da borda do cone (evita círculo de borda dura).
-const SPOT_ANGLE_ATTENUATION := 0.6
+const SPOT_ANGLE_ATTENUATION := 0.55
 ## Atenuação ao longo do alcance (> 1 concentra a luz perto da fonte).
-const SPOT_ATTENUATION := 1.0
+const SPOT_ATTENUATION := 0.9
 ## Altura do difusor em relação ao solo do poste (topo do braço).
 const HEAD_HEIGHT := 7.15
 ## Alcance do braço em direção à via (o difusor fica sobre a pista).
 const HEAD_REACH := 2.6
+## Janela de acendimento gradual (horas): começa a acender às 17h e atinge o
+## máximo às 19h; apaga suavemente entre 5h e 7h. Fora da janela, apagado.
+const DUSK_START := 17.0
+const DUSK_FULL := 19.0
+const DAWN_START := 5.0
+const DAWN_END := 7.0
+
+## Quantas luminárias projetam sombra ao mesmo tempo. O preset gráfico define
+## (ver `GraphicsSettings`). 0 desliga as sombras de poste (presets baixos).
+var shadow_budget: int = 6
+## Quanto tempo (s) entre reavaliações de quais luzes projetam sombra. A
+## redistribuição é feita por distância ao jogador, de forma barata.
+const SHADOW_REFRESH := 0.35
 
 var day_night: DayNightCycle
 
 ## Uma luz persistente por luminária (mesma ordem de `ScenarioPlan.lamp_specs`).
 var _lights: Array[SpotLight3D] = []
+## Halos luminosos (billboards aditivos) por luminária.
+var _halos: Array[MeshInstance3D] = []
 ## Posições das luminárias (para sombras dinâmicas opcionais).
 var _heads: Array[Vector3] = []
 
 var _is_night: bool = false
+## Multiplicador de intensidade 0..1 (rampa do anoitecer/amanhecer).
+var _intensity: float = 0.0
+var _halo_mat: StandardMaterial3D
 
 
 func setup(day_night_cycle: DayNightCycle) -> void:
@@ -62,12 +89,14 @@ func setup(day_night_cycle: DayNightCycle) -> void:
 	set_process(true)
 
 
-## Cria UMA luz persistente por poste (nunca reatribuída).
+## Cria UMA luz persistente + halo por poste (nunca reatribuída).
 func _build_lights() -> void:
 	for child in get_children():
 		child.queue_free()
 	_lights.clear()
+	_halos.clear()
 	_heads.clear()
+	_build_halo_material()
 
 	for spec in ScenarioPlan.lamp_specs():
 		var p: Vector2 = spec["pos"]
@@ -85,15 +114,25 @@ func _build_lights() -> void:
 		l.spot_angle = SPOT_ANGLE
 		l.spot_angle_attenuation = SPOT_ANGLE_ATTENUATION
 		l.spot_attenuation = SPOT_ATTENUATION
-		# Sombras dinâmicas desligadas: no renderer Compatibility, 10+ spot
-		# shadows custam caro e o ganho visual é pequeno (o cenário tem poucos
-		# volumes que projetariam sombra de poste). A iluminação em si continua.
+		# SOMBRA: desligada aqui e atribuída por orçamento em
+		# `_update_shadow_assignments()` (só as mais próximas do jogador). O
+		# viés/normal bias são ajustados para o cone de poste (evita "peter
+		# panning" e acne nas fachadas).
 		l.shadow_enabled = false
+		l.shadow_bias = 0.03
+		l.shadow_normal_bias = 1.2
+		l.shadow_blur = 1.0
+		l.shadow_opacity = 1.0
+		l.distance_fade_enabled = false
 		# Levemente abaixo do difusor e apontando para BAIXO (-Y).
 		l.position = head - Vector3(0, 0.12, 0)
 		l.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
 		add_child(l)
 		_lights.append(l)
+
+		# Halo luminoso (billboard aditivo) no difusor: dá a "dispersão"
+		# atmosférica visível mesmo sem neblina volumétrica (Compatibility).
+		_halos.append(_make_halo(head - Vector3(0, 0.18, 0)))
 
 	# Preenchimento do centro do cruzamento: os cones das esquinas não se
 	# encontram exatamente em (0,0), deixando um losango escuro. Uma única luz
@@ -101,17 +140,65 @@ func _build_lights() -> void:
 	var center := SpotLight3D.new()
 	center.name = "IntersectionFill"
 	center.light_color = LIGHT_COLOR
-	center.light_energy = 6.0
-	center.spot_range = 20.0
-	center.spot_angle = 62.0
-	center.spot_angle_attenuation = 1.2
-	center.spot_attenuation = 1.0
+	center.light_energy = 9.0
+	center.spot_range = 24.0
+	center.spot_angle = 64.0
+	center.spot_angle_attenuation = 1.1
+	center.spot_attenuation = 0.9
 	center.shadow_enabled = false
+	center.shadow_bias = 0.03
+	center.shadow_normal_bias = 1.2
+	center.shadow_blur = 1.0
 	center.position = Vector3(0.0, 12.0, 0.0)
 	center.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
 	add_child(center)
 	_lights.append(center)
 	_heads.append(Vector3(0.0, 12.0, 0.0))
+
+
+## Material do halo: billboard aditivo, sem sombra, sempre de frente.
+func _build_halo_material() -> void:
+	_halo_mat = StandardMaterial3D.new()
+	_halo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_halo_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_halo_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	_halo_mat.albedo_color = Color(1.0, 0.82, 0.5, 0.0)
+	# Teste de profundidade LIGADO: o halo é um brilho no ar ao redor do
+	# difusor e precisa ser ocluído por fachadas/muros. Sem isso, ele aparecia
+	# como um ponto branco "atravessando" as paredes.
+	_halo_mat.no_depth_test = false
+	_halo_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# Textura radial suave (gerada uma vez) para um halo redondo.
+	_halo_mat.albedo_texture = _make_halo_texture()
+
+
+## Gera uma textura radial (brilho no centro, transparente nas bordas).
+func _make_halo_texture() -> Texture2D:
+	var size := 64
+	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var c := float(size - 1) * 0.5
+	for y in size:
+		for x in size:
+			var d := Vector2(float(x) - c, float(y) - c).length() / c
+			var a := clampf(1.0 - d, 0.0, 1.0)
+			a = a * a  # queda suave
+			img.set_pixel(x, y, Color(1, 1, 1, a))
+	return ImageTexture.create_from_image(img)
+
+
+func _make_halo(head: Vector3) -> MeshInstance3D:
+	var quad := QuadMesh.new()
+	quad.size = Vector2(2.2, 2.2)
+	var mi := MeshInstance3D.new()
+	mi.name = "LampHalo"
+	mi.mesh = quad
+	mi.material_override = _halo_mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.position = head
+	mi.visible = false
+	add_child(mi)
+	return mi
 
 
 # ------------------------------------------------- Acionamento (só horário) --
@@ -121,31 +208,99 @@ func _on_phase_changed(_phase: String) -> void:
 	_apply_night_state()
 
 
-## Lê o horário do ciclo e aplica liga/desliga em TODAS as luzes.
-## Chamado na inicialização e a cada mudança de fase. Nada mais altera isso.
+## Calcula a intensidade 0..1 do acendimento gradual conforme a hora.
+## - Anoitecer: 0 em 17h, 1 em 19h.
+## - Noite: 1.
+## - Amanhecer: 1 em 5h, 0 em 7h.
+## - Dia: 0.
+func _compute_intensity() -> float:
+	if day_night == null:
+		return 0.0
+	var h := day_night.current_hour()
+	if h >= DUSK_FULL or h < DAWN_START:
+		return 1.0
+	if h >= DUSK_START and h < DUSK_FULL:
+		return smoothstep(DUSK_START, DUSK_FULL, h)
+	if h >= DAWN_START and h < DAWN_END:
+		return 1.0 - smoothstep(DAWN_START, DAWN_END, h)
+	return 0.0
+
+
+## Lê o horário do ciclo e aplica a intensidade em TODAS as luzes/halos.
 func _apply_night_state() -> void:
-	var night := _compute_is_night()
-	_is_night = night
+	_intensity = _compute_intensity()
+	_is_night = _intensity > 0.001
 	for l in _lights:
-		l.visible = night
+		l.visible = _is_night
+		l.light_energy = LIGHT_ENERGY * _intensity
+	for h in _halos:
+		h.visible = _is_night
+	# Todos os halos compartilham o mesmo material: ajusta o alpha uma vez.
+	if _halo_mat != null:
+		_halo_mat.albedo_color = Color(1.0, 0.82, 0.5, 0.55 * _intensity)
 
 
 func _compute_is_night() -> bool:
-	if day_night == null:
-		return false
-	var h := day_night.current_hour()
-	return h < 6.5 or h >= 17.5
+	return _compute_intensity() > 0.001
 
 
 # --------------------------------------------------- Sincronia com a hora --
 
-## Mantém o estado alinhado ao relógio mesmo que a fase não mude de rótulo
-## (ex.: testes que chamam set_hour direto). NÃO mexe em sombras nem em nada
-## dependente do jogador — apenas liga/desliga conforme o horário.
+## Mantém o estado alinhado ao relógio a cada frame (rampa suave). Barato:
+## só recalcula quando a intensidade muda de forma perceptível.
 func _process(_delta: float) -> void:
-	var night := _compute_is_night()
-	if night != _is_night:
+	var ni := _compute_intensity()
+	if absf(ni - _intensity) > 0.004:
 		_apply_night_state()
+	_shadow_timer -= _delta
+	if _shadow_timer <= 0.0:
+		_shadow_timer = SHADOW_REFRESH
+		_update_shadow_assignments()
+
+
+## Distribui o ORÇAMENTO de sombras pelas luminárias mais próximas do jogador.
+##
+## A luz de cada poste continua sempre ligada à noite (estado só depende do
+## horário). O que muda é QUEM projeta sombra: como o renderer Compatibility
+## tem um limite prático de luzes com sombra simultâneas, só as mais próximas
+## recebem sombra. Longe do jogador, a ausência de sombra é imperceptível —
+## e perto (onde o problema "luz atravessando parede" aparece) ela existe.
+func _update_shadow_assignments() -> void:
+	var budget := maxi(0, shadow_budget)
+	if budget == 0 or _lights.is_empty():
+		for l in _lights:
+			l.shadow_enabled = false
+		return
+	# Origem de referência: jogador (ou câmera) — nunca altera o estado lógico.
+	var ref := Vector3.ZERO
+	var player := get_tree().get_first_node_in_group("player") if is_inside_tree() else null
+	if player is Node3D:
+		ref = (player as Node3D).global_position
+	elif is_inside_tree() and get_viewport() != null and get_viewport().get_camera_3d() != null:
+		ref = get_viewport().get_camera_3d().global_position
+	# Ordena os índices por distância (N pequeno: 33 luzes, custo desprezível).
+	var order: Array[int] = []
+	for i in _heads.size():
+		order.append(i)
+	order.sort_custom(func(a: int, b: int) -> bool:
+		return _heads[a].distance_squared_to(ref) < _heads[b].distance_squared_to(ref))
+	for rank in _lights.size():
+		var l := _lights[rank]
+		if not l.visible:
+			l.shadow_enabled = false
+			continue
+		var idx := order.find(rank)
+		l.shadow_enabled = idx >= 0 and idx < budget
+
+
+var _shadow_timer: float = 0.0
+
+
+## Define o orçamento de sombras (chamado pelo preset gráfico).
+func set_shadow_budget(n: int) -> void:
+	shadow_budget = maxi(0, n)
+	_shadow_timer = 0.0
+	_update_shadow_assignments()
 
 
 # -------------------------------------------------------------- API ------

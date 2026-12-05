@@ -27,6 +27,8 @@ var _env: Environment
 var _sky_mat: ShaderMaterial
 var _kit: ScenarioKit
 var _day_night: DayNightCycle
+## Pós-processamento de color grading (criado e possuído por este controlador).
+var color_grade: ColorGrade
 
 var _celestial: Dictionary = {}
 var _cloud_time: float = 0.0
@@ -64,6 +66,14 @@ func setup(sun: DirectionalLight3D, environment: Environment, kit: ScenarioKit,
 	fx.name = "FX"
 	add_child(fx)
 	fx.flash_seconds = config.lightning_flash_seconds
+
+	# Pós-processamento de color grading (cinematográfico, compatível com o
+	# renderer Compatibility). Fica na árvore como CanvasLayer de camada baixa.
+	color_grade = ColorGrade.new()
+	color_grade.name = "ColorGrade"
+	add_child(color_grade)
+
+	_configure_environment_tonemap()
 	set_process(true)
 	_apply_all(0.0)
 
@@ -71,6 +81,36 @@ func setup(sun: DirectionalLight3D, environment: Environment, kit: ScenarioKit,
 func bind_day_night(dn: DayNightCycle) -> void:
 	_day_night = dn
 	_apply_all(0.0)
+
+
+## Configura o Environment para a nova identidade visual: tonemap filmico,
+## ajustes NEUTROS (a saturação/contraste agora vêm do shader de grade, por
+## canal e por horário) e GLOW (bloom) controlado — que também realça o Sol,
+## a Lua, os relâmpagos e as luminárias.
+func _configure_environment_tonemap() -> void:
+	if _env == null:
+		return
+	# Filmic: preserva detalhes nas altas-luzes (evita o "estouro" do ACES
+	# quando combinado com saturação alta). Exposição um pouco abaixo de 1.
+	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	_env.tonemap_exposure = 0.85
+	_env.tonemap_white = 6.0
+	# Ajustes do Environment NEUTROS: o color grading por shader assume o
+	# controle (antes era saturation 1.10 = causa do exagero de cor).
+	_env.adjustment_enabled = true
+	_env.adjustment_brightness = 1.0
+	_env.adjustment_contrast = 1.0
+	_env.adjustment_saturation = 1.0
+	# BLOOM (Glow): realça fontes luminosas (sol, lua, lâmpadas, raios) com
+	# halo suave. Limiar alto para NÃO lavar o cenário — só o que é realmente
+	# brilhante floresce.
+	_env.glow_enabled = true
+	_env.glow_intensity = config.bloom_intensity
+	_env.glow_strength = 1.0
+	_env.glow_bloom = 0.10
+	_env.glow_hdr_threshold = config.bloom_threshold
+	_env.glow_hdr_scale = 2.0
+	_env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 
 
 # ------------------------------------------------------------ Construção ---
@@ -228,6 +268,10 @@ func _apply_all(delta: float) -> void:
 	_apply_wetness(wp, delta)
 	_apply_rain(wp)
 
+	# 5) Color grading cinematográfico (acompanha hora e clima).
+	if color_grade != null:
+		color_grade.update_grade(hour, day_factor, wp)
+
 
 func _apply_sky(day_factor: float, wp: Dictionary, delta: float) -> void:
 	if _sky_mat == null:
@@ -259,6 +303,26 @@ func _apply_sky(day_factor: float, wp: Dictionary, delta: float) -> void:
 	_sky_mat.set_shader_parameter("cloud_speed", config.cloud_speed)
 	_sky_mat.set_shader_parameter("storminess", storm)
 	_sky_mat.set_shader_parameter("flash", _flash)
+	# Morfologia das nuvens (cirrus/stratus/cumulus/cumulonimbus) por clima.
+	# O WeatherSystem interpola `cloud_kind` durante a transição, então a forma
+	# das nuvens evolui suavemente junto com a cobertura (nunca "troca de golpe").
+	_sky_mat.set_shader_parameter("cloud_kind", float(wp.get("cloud_kind", 2.0)))
+	_sky_mat.set_shader_parameter("cloud_projection", config.cloud_projection)
+
+	# God rays: mais evidentes com o Sol baixo (amanhecer/pôr) e em atmosferas
+	# com neblina/nuvens; reduzidos em céu totalmente limpo ao meio-dia. A
+	# intensidade é modulada pela config (settings de qualidade) e pela altura
+	# do Sol — nunca estáticos.
+	var sun_elev := float(_celestial["sun_elevation"])
+	var fog_i := clampf(float(wp.get("fog", 0.0)), 0.0, 1.0)
+	var low_sun := 1.0 - smoothstep(0.02, 0.5, absf(sun_elev))
+	var base_rays := config.godray_strength
+	var rays := base_rays * (0.35 + 0.65 * low_sun) * (0.6 + 0.4 * fog_i + 0.3 * coverage)
+	# Ao meio-dia com céu limpo, feixes quase invisíveis (evita "mancha").
+	if sun_elev > 0.6 and coverage < 0.3:
+		rays *= 0.35
+	_sky_mat.set_shader_parameter("godray_strength", clampf(rays, 0.0, 2.0))
+	_sky_mat.set_shader_parameter("godray_occlusion", clampf(coverage * 0.7 + storm * 0.6, 0.0, 1.0))
 
 	# Estrelas: mais visíveis em noites limpas (pouca nuvem/neblina).
 	var clear := 1.0 - clampf(coverage, 0.0, 1.0)
@@ -429,6 +493,34 @@ func current_weather_id() -> String:
 
 func weather_label() -> String:
 	return weather.target_label() if weather != null else ""
+
+
+## Ajusta a escala de detalhe das nuvens (qualidade). 1 = padrão; < 1 usa
+## menos oitavas (mais barato). O shader lê `cloud_detail`.
+func set_cloud_scale(scale: float) -> void:
+	_cloud_scale = clampf(scale, 0.3, 1.0)
+	if _sky_mat != null:
+		_sky_mat.set_shader_parameter("cloud_detail", _cloud_scale)
+
+
+var _cloud_scale: float = 1.0
+
+
+## Ajusta o detalhe dos ASTROS (Sol/Lua) no céu: crateras da Lua, halo e
+## gradiente do disco solar. Só o preset ALTO liga o conjunto completo; os
+## presets inferiores usam um Sol/Lua mais simples (sem custo extra de ruído).
+func set_celestial_detail(detail: float) -> void:
+	_celestial_detail = clampf(detail, 0.0, 1.0)
+	if _sky_mat != null:
+		_sky_mat.set_shader_parameter("celestial_detail", _celestial_detail)
+
+
+var _celestial_detail: float = 1.0
+
+
+## Detalhe atual dos astros (para testes/HUD).
+func celestial_detail() -> float:
+	return _celestial_detail
 
 
 func flash_value() -> float:

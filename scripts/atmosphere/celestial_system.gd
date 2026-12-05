@@ -6,8 +6,8 @@ class_name CelestialSystem
 ##   • direção do Sol (nasce no LESTE +X, culmina perto do zênite, põe no OESTE −X);
 ##   • elevação do Sol e fator dia/noite (com crepúsculo suave);
 ##   • direção da Lua (arco próprio, defasado do Sol) e sua elevação;
-##   • fase lunar (0 = nova, 0.25 = quarto crescente, 0.5 = cheia, ...) a partir
-##     do calendário simulado (`lunar_cycle_days`);
+##   • fase lunar reduzida às QUATRO fases principais (nova, crescente,
+##     cheia, minguante) a partir do calendário simulado (`lunar_cycle_days`);
 ##   • brilho aparente da Lua (combina elevação e fração iluminada).
 ##
 ## Nenhum nó é criado aqui; o `AtmosphereController` usa estes resultados para
@@ -81,21 +81,39 @@ static func _arc_dir(phi: float, declination: float) -> Vector3:
 	return Vector3(cp, sp * cd, sp * sd).normalized()
 
 
-## Nome da fase lunar para exibição (8 fases).
+## Nome da fase lunar para exibição — APENAS as QUATRO fases principais.
+##
+## A iluminação do disco continua CONTÍNUA (o shader calcula o terminador a
+## partir de `moon_phase`); estas quatro fases são só a classificação exibida
+## na HUD. Mapeamento por quartos do ciclo (com uma pequena faixa em torno da
+## lua nova, que é quando o disco quase desaparece):
+##   0.000–0.125 / 0.875–1.000 → Lua nova
+##   0.125–0.375               → Lua crescente (quarto crescente)
+##   0.375–0.625               → Lua cheia
+##   0.625–0.875               → Lua minguante (quarto minguante)
 static func phase_name(phase: float) -> String:
 	var p := fposmod(phase, 1.0)
-	if p < 0.0625 or p >= 0.9375:
+	if p < 0.125 or p >= 0.875:
 		return "Lua nova"
-	if p < 0.1875:
+	if p < 0.375:
 		return "Lua crescente"
-	if p < 0.3125:
-		return "Quarto crescente"
-	if p < 0.4375:
-		return "Gibosa crescente"
-	if p < 0.5625:
+	if p < 0.625:
 		return "Lua cheia"
-	if p < 0.6875:
-		return "Gibosa minguante"
-	if p < 0.8125:
-		return "Quarto minguante"
 	return "Lua minguante"
+
+
+## Índice da fase principal (0 nova, 1 crescente, 2 cheia, 3 minguante).
+static func phase_index(phase: float) -> int:
+	var p := fposmod(phase, 1.0)
+	if p < 0.125 or p >= 0.875:
+		return 0
+	if p < 0.375:
+		return 1
+	if p < 0.625:
+		return 2
+	return 3
+
+
+## Todas as fases principais (para o seletor manual e para os testes).
+static func main_phases() -> Array[float]:
+	return [0.0, 0.25, 0.5, 0.75]

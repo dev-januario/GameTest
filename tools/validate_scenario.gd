@@ -49,6 +49,7 @@ func _initialize() -> void:
 	_test_no_agents()
 	_test_boundaries()
 	_test_geometry_integrity()
+	_test_vegetation()
 	_test_preserved_systems(main)
 	_finish()
 
@@ -298,6 +299,91 @@ func _test_geometry_integrity() -> void:
 	# nós sobe por isso, mas segue controlado (não há milhares de objetos).
 	_check(int(_builder.stats.get("draw_nodes", 0)) <= 260,
 		"41. Geometria organizada em nós controlados (%d draw nodes)" % int(_builder.stats.get("draw_nodes", 0)))
+
+
+# --------------------------------------------------------- Vegetação ------
+
+## Valida a distribuição da vegetação em TODO o mapa (item 6 do pedido):
+## nenhuma árvore dentro de casas/edifícios, nem flutuando, nem enterrada,
+## nem sobre a pista. A checagem usa as MESMAS regras do construtor, mas
+## reavalia cada árvore de forma independente (não confia no próprio filtro).
+func _test_vegetation() -> void:
+	var specs: Array = _builder._tree_specs
+	_check(specs.size() >= 30, "47. Vegetação distribuída pelo mapa (%d árvores)" % specs.size())
+
+	var in_building := 0
+	var on_pavement := 0
+	var floating := 0
+	var buried := 0
+	for spec in specs:
+		var p: Vector2 = spec["pos"]
+		var params: Dictionary = _builder._tree_params(String(spec["species"]),
+			float(spec["scale"]))
+		var crown_r := float(params["crown_radius"])
+		var trunk_h := float(params["height"])
+		var ground_y := float(spec["ground_y"])
+		# 1) Dentro de alguma edificação (retângulo girado), considerando a copa.
+		if _point_in_any_building(p, crown_r * 0.5):
+			in_building += 1
+		# 2) Sobre pista/calçada/ciclovia.
+		if _builder._is_paved(p):
+			on_pavement += 1
+		# 3) Flutuando: base do tronco acima do solo local (tolerância 0,2 m).
+		var local_ground := ScenarioPlan.ground_y(p)
+		if ground_y > local_ground + 0.2:
+			floating += 1
+		# 4) Enterrada: base do tronco bem abaixo do solo (não deveria ocorrer).
+		if ground_y < local_ground - 0.2:
+			buried += 1
+		# 5) Sanidade geométrica: altura e copa positivas.
+		if trunk_h <= 0.5 or crown_r <= 0.3:
+			buried += 1
+
+	_check(in_building == 0, "48. Nenhuma árvore dentro de casas/edifícios (%d)" % in_building)
+	_check(on_pavement == 0, "49. Nenhuma árvore sobre pista/calçada (%d)" % on_pavement)
+	_check(floating == 0, "50. Nenhuma árvore flutuando (%d)" % floating)
+	_check(buried == 0, "51. Nenhuma árvore enterrada/degenerada (%d)" % buried)
+
+	# Variedade visual: espécies, escalas e fases distintas.
+	var species := {}
+	var scales := {}
+	for spec in specs:
+		species[String(spec["species"])] = true
+		scales[roundi(float(spec["scale"]) * 10.0)] = true
+	_check(species.size() >= 3, "52. Vegetação com variedade de espécies (%d)" % species.size())
+	_check(scales.size() >= 4, "53. Vegetação com variação de tamanho (%d faixas)" % scales.size())
+
+	# As copas estão agrupadas em malhas por variante de cor (poucas draw calls).
+	var veg := _world.get_node_or_null("Scenario/Vegetation")
+	_check(veg != null, "54. Vegetação agrupada em nó dedicado")
+	if veg != null:
+		var crown_nodes := 0
+		for c in veg.get_children():
+			if c is MeshInstance3D and String(c.name).begins_with("Trees_Crowns"):
+				crown_nodes += 1
+		_check(crown_nodes >= 2 and crown_nodes <= 4,
+			"55. Copas agrupadas por variante de cor (%d malhas)" % crown_nodes)
+
+
+## Ponto dentro de alguma edificação (retângulo girado), com margem.
+func _point_in_any_building(p: Vector2, margin: float) -> bool:
+	for lot in ScenarioPlan.lot_layout():
+		var frame := ScenarioPlan.house_frame(lot)
+		var c := frame["center"] as Vector3
+		var yaw := float(frame["yaw"])
+		var w := float(frame["width"])
+		var d := float(frame["depth"])
+		if String(lot["kind"]) == "building":
+			w *= 0.92
+			d *= 0.92
+		var rel := p - Vector2(c.x, c.z)
+		var ca := cos(-yaw)
+		var sa := sin(-yaw)
+		var lx := rel.x * ca - rel.y * sa
+		var lz := rel.x * sa + rel.y * ca
+		if absf(lx) <= w * 0.5 + margin and absf(lz) <= d * 0.5 + margin:
+			return true
+	return false
 
 
 func _test_preserved_systems(main: Node) -> void:

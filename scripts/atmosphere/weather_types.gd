@@ -66,8 +66,69 @@ static func _p(label: String, coverage: float, density: float, rain: float,
 	}
 
 
+## MORFOLOGIA DOMINANTE das nuvens por condição (0..3):
+##   0 = cirrus (finos, alongados)   1 = stratus (camada extensa)
+##   2 = cumulus (volumes arredondados)  3 = cumulonimbus (vertical, base escura)
+##
+## O shader mistura as morfologias de forma CONTÍNUA, então valores intermediários
+## (ex.: 2.6) geram cumulus evoluindo para cumulonimbus — transições naturais.
+static func cloud_kind_for(id: String) -> float:
+	match id:
+		CLEAR:
+			return 0.6          # quase limpo: restos de cirrus/cumulus pequenos
+		PARTLY_CLOUDY:
+			return 2.0          # cumulus bem definidos
+		MOSTLY_CLOUDY:
+			return 2.4          # cumulus mais altos, cobrindo mais
+		OVERCAST:
+			return 1.2          # camada contínua (stratus) predominante
+		LIGHT_RAIN:
+			return 1.6          # stratus com base de cumulus
+		MODERATE_RAIN:
+			return 2.2
+		HEAVY_RAIN:
+			return 2.7
+		STORM:
+			return 3.0          # cumulonimbus
+		SEVERE_STORM:
+			return 3.0
+		MORNING_FOG:
+			return 1.0
+		DENSE_FOG:
+			return 1.0
+		NIGHT_CLEAR:
+			return 0.4
+		NIGHT_PARTLY_CLOUDY:
+			return 2.0
+		NIGHT_OVERCAST:
+			return 1.2
+		NIGHT_DRIZZLE:
+			return 1.5
+		NIGHT_RAINY:
+			return 2.1
+		NIGHT_HEAVY_RAIN:
+			return 2.7
+		NIGHT_STORM:
+			return 3.0
+		NIGHT_ELECTRIC_STORM:
+			return 3.0
+		NIGHT_FOG:
+			return 1.0
+		NIGHT_COLD_FOGGY:
+			return 1.0
+	return 2.0
+
+
 ## Todos os presets. Ordem = ordem de exibição no seletor manual.
 static func presets() -> Dictionary:
+	var out := _presets_raw()
+	# Injeta a morfologia das nuvens em cada preset (interpolável na transição).
+	for id in out.keys():
+		out[id]["cloud_kind"] = cloud_kind_for(String(id))
+	return out
+
+
+static func _presets_raw() -> Dictionary:
 	return {
 		# ---------------------------------------------------- Diurnos ------
 		CLEAR: _p("Céu limpo", 0.08, 0.30, 0.0, 0.0, 0.0, 0.0, 0.15, 0.0, 1.0, false),

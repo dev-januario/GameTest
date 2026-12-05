@@ -39,6 +39,22 @@ case "${1:-}" in
 		OUT="${2:-/tmp/atmo}"
 		exec "$GODOT_BIN" --path . --script tools/capture_atmosphere.gd -- --out="$OUT"
 		;;
+	--val)
+		OUT="${2:-/tmp/val}"
+		exec "$GODOT_BIN" --path . --script tools/capture_validation.gd -- --out="$OUT"
+		;;
+	--ref)
+		OUT="${2:-/tmp/ref}"
+		exec "$GODOT_BIN" --path . --script tools/capture_refinement.gd -- --out="$OUT"
+		;;
+	--moon)
+		OUT="${2:-/tmp/moon}"
+		exec "$GODOT_BIN" --path . --script tools/capture_moon.gd -- --out="$OUT"
+		;;
+	--player)
+		OUT="${2:-/tmp/plr}"
+		exec "$GODOT_BIN" --path . --script tools/capture_player.gd -- --out="$OUT"
+		;;
 	*)
 		exec "$GODOT_BIN" --path .
 		;;
