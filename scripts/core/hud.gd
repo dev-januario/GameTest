@@ -44,7 +44,7 @@ var _state: int = UiState.GAMEPLAY
 func _ready() -> void:
 	_title.text = GameInfo.DISPLAY_NAME
 	_subtitle.text = "protótipo %s · %s" % [GameInfo.VERSION, GameInfo.STAGE]
-	_hint.text = "WASD mover · Shift correr · Ctrl agachar/afundar · Alt furtivo · Espaço pular/nadar · N dia/noite · M mapa/GPS · F1 debug"
+	_hint.text = "WASD mover · Shift correr · Ctrl agachar/afundar · Alt furtivo · Espaço pular/nadar · N dia/noite · T clima · L lua · M mapa/GPS · F1 debug"
 	_debug_panel.visible = _debug_visible
 	_gps_label.text = ""
 	_build_full_map()
@@ -115,6 +115,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		_cycle_time_of_day()
 		get_viewport().set_input_as_handled()
 		return
+	if event.is_action_pressed("weather_cycle"):
+		_cycle_weather()
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("moon_phase_cycle"):
+		_cycle_moon_phase()
+		get_viewport().set_input_as_handled()
+		return
 	if event.is_action_pressed("map_toggle"):
 		if _full_map != null:
 			_full_map.toggle()
@@ -161,6 +169,46 @@ func _flash_time_notice(label: String, hour: float) -> void:
 var _notice_tween: Tween
 
 
+# --------------------------------------------- Clima / fase lunar (T / L) ---
+
+## Avança para o próximo clima da lista do período atual (dia ou noite). Entra
+## em modo manual e fixa uma hora coerente com o período para a condição fazer
+## sentido (ex.: tempestade noturna fica de noite).
+func _cycle_weather() -> void:
+	if _world == null or _world.atmosphere == null:
+		return
+	var atmo: AtmosphereController = _world.atmosphere
+	atmo.set_manual(true)
+	var night := _world.day_night != null and _world.day_night.current_hour() >= 19.0 \
+		or (_world.day_night != null and _world.day_night.current_hour() < 6.0)
+	var list := WeatherTypes.night_conditions() if night else WeatherTypes.day_conditions()
+	var cur := atmo.current_weather_id()
+	var idx := list.find(cur)
+	var next := list[(idx + 1) % list.size()] if not list.is_empty() else WeatherTypes.CLEAR
+	# Ajusta a hora para o período correto da condição escolhida.
+	var is_night_cond := bool(WeatherTypes.get_preset(next)["night_only"])
+	if _world.day_night != null:
+		if is_night_cond and not night:
+			_world.day_night.set_hour(21.5)
+		elif not is_night_cond and night:
+			_world.day_night.set_hour(12.0)
+	atmo.set_weather(next, true)
+	_flash_time_notice("Clima: " + WeatherTypes.label_for(next),
+		_world.day_night.current_hour() if _world.day_night else 12.0)
+
+
+## Avança a fase lunar em oitavos (nova → crescente → ... → minguante).
+func _cycle_moon_phase() -> void:
+	if _world == null or _world.atmosphere == null:
+		return
+	var atmo: AtmosphereController = _world.atmosphere
+	atmo.set_manual(true)
+	var next := fposmod(atmo.moon_phase() + 0.125, 1.0)
+	atmo.set_moon_phase(next)
+	_flash_time_notice("Lua: " + CelestialSystem.phase_name(next),
+		_world.day_night.current_hour() if _world.day_night else 0.0)
+
+
 # ------------------------------------------------ Estado de entrada (único) --
 
 ## Aplica um estado de UI de forma centralizada: mouse, congelamento do jogador
@@ -202,7 +250,10 @@ func _update_clock() -> void:
 	if _clock_label == null:
 		return
 	if _world != null and _world.day_night != null:
-		_clock_label.text = _world.time_of_day_label()
+		var text := _world.time_of_day_label()
+		if _world.atmosphere != null:
+			text += "  ·  " + _world.atmosphere.weather_label()
+		_clock_label.text = text
 
 
 ## Define a rota até o POI escolhido no mapa completo.
@@ -271,4 +322,12 @@ func _update_debug() -> void:
 			_world.pedestrian_count() if _world else 0],
 		"Horário: %s" % (_world.time_of_day_label() if _world else ""),
 	])
+	if _world != null and _world.atmosphere != null:
+		var atmo: AtmosphereController = _world.atmosphere
+		lines.append("Clima: %s" % atmo.weather_label())
+		lines.append("Lua: %s (%.0f%% iluminada)" % [
+			atmo.moon_phase_name(),
+			atmo.moon_phase_illumination() * 100.0])
+		lines.append("Sol %.2f · Lua %.2f · Chuva %.2f" % [
+			atmo.sun_energy(), atmo.moon_energy(), atmo.rain_intensity()])
 	_debug_info.text = "\n".join(lines)

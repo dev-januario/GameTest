@@ -1,0 +1,6 @@
+[gd_resource type="Resource" script_class="AtmosphereConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/atmosphere/atmosphere_config.gd" id="1_atmo"]
+
+[resource]
+script = ExtResource("1_atmo")

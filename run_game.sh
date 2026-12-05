@@ -31,6 +31,14 @@ case "${1:-}" in
 		OUT="${2:-/tmp/mygame_shot.png}"
 		exec "$GODOT_BIN" --path . --script tools/capture_screenshot.gd -- --out="$OUT"
 		;;
+	--sky)
+		OUT="${2:-/tmp/sky}"
+		exec "$GODOT_BIN" --path . --script tools/capture_sky.gd -- --out="$OUT"
+		;;
+	--atmo)
+		OUT="${2:-/tmp/atmo}"
+		exec "$GODOT_BIN" --path . --script tools/capture_atmosphere.gd -- --out="$OUT"
+		;;
 	*)
 		exec "$GODOT_BIN" --path .
 		;;

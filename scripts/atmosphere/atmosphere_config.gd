@@ -1,0 +1,104 @@
+extends Resource
+class_name AtmosphereConfig
+## Configuração central do sistema atmosférico (céu, sol, lua, estrelas, clima).
+##
+## Ponto único de verdade para TODOS os parâmetros ajustáveis do ambiente. Nada
+## de números mágicos espalhados: o controlador (`AtmosphereController`) lê tudo
+## daqui, e o HUD/depuração pode alterar em tempo real.
+##
+## Modos de operação (ver `AtmosphereController`):
+##  • AUTOMÁTICO — o relógio avança (via `DayNightCycle`), o clima muda sozinho
+##    e as fases lunares acompanham o calendário simulado.
+##  • MANUAL — `auto_advance` do relógio desligado; o jogador escolhe hora,
+##    clima e fase lunar para testar condições específicas.
+
+@export_group("Sol")
+## Energia mínima da luz solar (madrugada/noite — a Lua cobre o resto).
+@export var sun_energy_night: float = 0.06
+## Energia máxima da luz solar (meio-dia).
+@export var sun_energy_day: float = 1.05
+## Cor quente do Sol no crepúsculo.
+@export var sun_color_warm := Color(1.0, 0.55, 0.30)
+## Cor do Sol ao meio-dia (levemente quente, não estoura).
+@export var sun_color_noon := Color(1.0, 0.97, 0.92)
+## Cor do Sol "noturna" (luz residual azulada; quase apagada).
+@export var sun_color_night := Color(0.38, 0.46, 0.68)
+
+@export_group("Lua")
+## Energia da luz lunar direcional (iluminação noturna suave).
+@export var moon_energy_max: float = 0.30
+## Cor da luz lunar (azul-prateado).
+@export var moon_color := Color(0.62, 0.70, 0.92)
+
+@export_group("Ambiente")
+## Cor ambiente de dia.
+@export var ambient_day := Color(0.62, 0.70, 0.82)
+## Cor ambiente de noite (piso jogável — nunca escuro demais).
+@export var ambient_night := Color(0.34, 0.40, 0.54)
+## Cor ambiente no crepúsculo.
+@export var ambient_dusk := Color(0.55, 0.42, 0.42)
+## Energia ambiente de dia.
+@export var ambient_energy_day: float = 0.34
+## Energia ambiente de noite (piso alto: a noite precisa ser jogável).
+@export var ambient_energy_night: float = 0.62
+## Piso absoluto da energia ambiente mesmo em tempestade/noite sem lua.
+@export var ambient_energy_floor: float = 0.50
+
+@export_group("Céu")
+## Cor do zênite de dia.
+@export var sky_day_zenith := Color(0.16, 0.36, 0.66)
+## Cor do horizonte de dia.
+@export var sky_day_horizon := Color(0.66, 0.76, 0.86)
+## Cor do zênite de noite.
+@export var sky_night_zenith := Color(0.055, 0.075, 0.150)
+## Cor do horizonte de noite.
+@export var sky_night_horizon := Color(0.095, 0.120, 0.210)
+## Cor do crepúsculo (nascer/pôr).
+@export var sky_sunset := Color(0.95, 0.45, 0.20)
+## Brilho máximo das estrelas.
+@export var star_intensity: float = 1.0
+## Intensidade da Via Láctea (sutil).
+@export var milky_way_strength: float = 0.55
+## Quantidade de estrelas visíveis em céu limpo (multiplicador).
+@export var star_visibility_clear: float = 1.0
+
+@export_group("Nuvens")
+## Cobertura base de nuvens (0..1) no clima "céu limpo".
+@export var cloud_coverage_clear: float = 0.10
+## Velocidade de deslocamento das nuvens (escala de tempo).
+@export var cloud_speed: float = 0.02
+## Altura visual das camadas de nuvens (afeta a projeção no domo).
+@export var cloud_projection: float = 1.7
+
+@export_group("Clima")
+## Segundos reais para uma transição completa entre condições.
+@export var weather_transition_seconds: float = 24.0
+## Intervalo mínimo/máximo (s reais) entre mudanças automáticas de clima.
+@export var weather_auto_min_seconds: float = 90.0
+@export var weather_auto_max_seconds: float = 240.0
+## Se o clima muda sozinho no modo automático.
+@export var weather_auto: bool = true
+
+@export_group("Chuva")
+## Quantidade máxima de gotas por sistema (partículas CPU).
+@export var rain_particles: int = 900
+## Velocidade de queda das gotas (m/s).
+@export var rain_speed: float = 22.0
+
+@export_group("Relâmpagos")
+## Frequência base de relâmpagos em tempestade (relâmpagos/segundo).
+@export var lightning_base_rate: float = 0.06
+## Intensidade máxima do clarão (0..1).
+@export var lightning_flash_strength: float = 1.0
+## Duração do clarão (s reais).
+@export var lightning_flash_seconds: float = 0.22
+
+@export_group("Ciclo lunar")
+## Duração (em dias de jogo) de uma lunação completa (fase nova → nova).
+@export var lunar_cycle_days: float = 29.53
+## Fase lunar inicial (0..1): 0 = nova, 0.5 = cheia.
+@export var start_moon_phase: float = 0.5
+
+
+static func default() -> AtmosphereConfig:
+	return AtmosphereConfig.new()

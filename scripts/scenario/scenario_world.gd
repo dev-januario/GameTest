@@ -14,6 +14,8 @@ class_name ScenarioWorld
 var scenario_root: Node3D
 var builder: ScenarioBuilder
 var kit: ScenarioKit
+## Controlador atmosférico (céu procedural, Sol/Lua, clima dinâmico).
+var atmosphere: AtmosphereController
 
 
 func generate() -> void:
@@ -61,6 +63,18 @@ func generate() -> void:
 	var sun := get_node_or_null("../Sun") as DirectionalLight3D
 	var we := get_node_or_null("../WorldEnvironment") as WorldEnvironment
 	day_night.bind(sun, we.environment if we != null else null)
+
+	# 4a) Sistema atmosférico avançado: céu procedural (sol, lua com fases,
+	#     estrelas, via láctea, nuvens em camadas), clima dinâmico, chuva,
+	#     relâmpagos e molhagem das superfícies. Ele é o dono da aplicação
+	#     visual do ambiente; o DayNightCycle continua dono do relógio.
+	atmosphere = AtmosphereController.new()
+	atmosphere.name = "Atmosphere"
+	add_child(atmosphere)
+	var atmo_cfg := load("res://resources/atmosphere_config.tres") as AtmosphereConfig
+	atmosphere.setup(sun, we.environment if we != null else null, kit, atmo_cfg)
+	atmosphere.bind_day_night(day_night)
+	day_night.bind_atmosphere(atmosphere)
 
 	# 4b) Iluminação real dos postes (pool de luzes quentes à noite).
 	var lights := ScenarioLights.new()

@@ -28,9 +28,10 @@ Protótipo de mundo aberto 3D, single-player, câmera em terceira pessoa.
 ```bash
 ./run_game.sh          # abre o jogo (bairro experimental — Main.tscn)
 ./run_arena.sh         # abre a ARENA DE TESTES de movimentação
-./run_tests.sh         # roda TODOS os testes (5 suítes)
+./run_tests.sh         # roda TODOS os testes (6 suítes)
 ./run_game.sh -e       # abre o editor
 ./run_game.sh --shot   # gera screenshot em /tmp/mygame_shot.png
+./run_game.sh --sky    # captura o céu em horários/climas (requer display)
 ```
 
 Os scripts procuram o Godot em `$GODOT`, no `PATH` ou no binário local.
@@ -44,6 +45,7 @@ godot --headless --path . --script tools/validate_movement.gd        # movimenta
 godot --headless --path . --script tools/validate_scenario.gd        # cenário: dados + geometria (47)
 godot --headless --path . --script tools/validate_scenario_runtime.gd # física do cenário (25)
 godot --headless --path . --script tools/validate_time.gd            # escala de tempo (22)
+godot --headless --path . --script tools/validate_atmosphere.gd      # céu, sol, lua, clima (49)
 godot --path .                                                       # roda o jogo
 ```
 
@@ -169,7 +171,48 @@ retornam 0 (não há tráfego nem pedestres).
 
 ---
 
-## Controles (inalterados)
+## Sistema atmosférico (céu, Sol, Lua, estrelas e clima)
+
+Evolução do ambiente: um **céu procedural vivo**, com ciclo solar contínuo,
+Lua com fases, campo de estrelas, Via Láctea e **21 condições climáticas
+dinâmicas** com transições graduais, chuva, relâmpagos e superfícies molhadas.
+Tudo em um único sky shader (sem texturas) — pensado para o renderer
+**Compatibility** a 60 FPS.
+
+| Arquivo | Papel |
+|---|---|
+| `shaders/sky_atmosphere.gdshader` | Céu completo: gradiente dia/noite/crepúsculo, disco solar + halo, **Lua com fase geométrica** e crateras, estrelas em 3 camadas, Via Láctea, **nuvens em 2 camadas** com movimento independente, escurecimento e relâmpago. |
+| `scripts/atmosphere/celestial_system.gd` | Matemática pura: direção/elevação do Sol (nasce no **leste +X**, põe no **oeste −X**), arco da Lua, fase lunar pelo calendário simulado. |
+| `scripts/atmosphere/weather_types.gd` | Catálogo dos presets (11 diurnos + 10 noturnos): cobertura, densidade, chuva, neblina, tempestade, vento, molhagem. |
+| `scripts/atmosphere/weather_system.gd` | Máquina de estados do clima com **transições interpoladas** (sem saltos) e escolha automática natural. |
+| `scripts/atmosphere/atmosphere_fx.gd` | Chuva em `CPUParticles3D`, relâmpagos (flash variável, intervalos aleatórios) e trovões sintetizados com atraso por distância. |
+| `scripts/atmosphere/atmosphere_controller.gd` | **Controlador único**: escreve no céu, Sol, Lua, ambiente, nevoeiro, chuva, relâmpagos e materiais molhados. Substitui a aplicação visual do `DayNightCycle` (que segue dono do relógio). |
+| `scripts/atmosphere/atmosphere_config.gd` | Todos os parâmetros ajustáveis (sol, lua, ambiente, céu, nuvens, clima, chuva, relâmpagos, ciclo lunar). |
+
+- **Relógio único:** o `DayNightCycle` continua sendo a autoridade do tempo e
+  **delega** a parte visual ao `AtmosphereController` (`bind_atmosphere`). A
+  iluminação pública (`ScenarioLights`) segue ligando/desligando **só pelo
+  horário**, independentemente do clima.
+- **Noite jogável:** o ambiente mantém piso de energia alto (a noite nunca fica
+  preta), a sinalização branca preserva retrorrefletividade e os postes
+  permanecem acesos mesmo em tempestade.
+- **Modo manual (teclas):** `T` alterna o clima do período atual; `L` percorre
+  as 8 fases lunares; `N` alterna o horário. O HUD mostra horário · fase do dia ·
+  clima, e o painel de debug (F1) detalha clima, lua, energia solar/lunar e chuva.
+- **Desempenho:** 60 FPS estáveis (Intel Iris Xe) em spawn, cruzamento e vista
+  aérea. O céu é um único shader; as nuvens animam por uniform (`cloud_time`)
+  sem recalcular o cubemap em tempo real.
+
+### Captura de telas do céu
+
+```bash
+./run_game.sh --sky   # /tmp/sky_*: nascer, manhã, meio-dia, pôr do sol, noite, tempestade
+./run_game.sh --atmo  # /tmp/atmo_*: vistas de rua em horários/climas variados
+```
+
+---
+
+## Controles (inalterados + clima)
 
 | Tecla | Função |
 |-------|--------|
@@ -179,6 +222,8 @@ retornam 0 (não há tráfego nem pedestres).
 | `Alt` | Furtivo (alterna) |
 | `Espaço` | Pular / parkour contextual |
 | `N` | **Atalho de hora** — alterna Noite → Anoitecer → Dia → Amanhecer (para testar a iluminação sem esperar) |
+| `T` | **Atalho de clima** — percorre as condições do período atual (dia/noite) |
+| `L` | **Atalho de lua** — percorre as 8 fases lunares |
 | `M` | Abrir/fechar o mapa completo (painel centralizado; libera o cursor) |
 | Mouse | Câmera (no jogo) / clique em estabelecimento (mapa aberto) |
 | `Esc` | Fecha o mapa (quando aberto) / libera o cursor (no jogo) |
@@ -188,7 +233,7 @@ retornam 0 (não há tráfego nem pedestres).
 
 ## Testes
 
-`./run_tests.sh` executa cinco suítes (todas headless):
+`./run_tests.sh` executa seis suítes (todas headless):
 
 | Suíte | O que valida |
 |---|---|
@@ -197,6 +242,7 @@ retornam 0 (não há tráfego nem pedestres).
 | `validate_scenario.gd` | Dimensões, seções das vias, sinalização, residências, ausência de agentes, limites, integridade geométrica e orientação dos postes (47 checagens). |
 | `validate_scenario_runtime.gd` | Física do jogador sobre as superfícies, colisão de casas, contenção do paredão, travessia pela faixa, canteiro caminhável e iluminação dos postes (25 checagens). |
 | `validate_time.gd` | Escala de tempo e ciclo dia/noite (22 checagens). |
+| `validate_atmosphere.gd` | Céu procedural, trajetória solar, fases lunares, climas diurnos/noturnos, transições, relâmpagos, chuva, molhagem e preservação dos sistemas (49 checagens). |
 
 Os testes do gerador antigo de 25 km² foram preservados em
 `tools/legacy_city/` e **não** fazem parte da suíte atual.
@@ -209,3 +255,7 @@ Os testes do gerador antigo de 25 km² foram preservados em
   bairros, POIs, mapa e GPS).
 - **v0.7.0 — O Recomeço** — Substituição do mapa por um **bairro experimental de
   100 × 100 m**, construído e validado com foco em qualidade geométrica.
+- **v0.8.0 — Atmosfera Viva** — Sistema atmosférico completo: céu procedural com
+  Sol (leste→oeste), Lua com fases, estrelas e Via Láctea, 21 climas dinâmicos
+  com transições suaves, chuva, relâmpagos, trovões e superfícies molhadas.
+  Relógio único preservado; 60 FPS.

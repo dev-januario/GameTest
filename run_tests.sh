@@ -4,12 +4,13 @@
 # Uso:
 #   ./run_tests.sh
 #
-# Executa cinco conjuntos:
+# Executa seis conjuntos:
 #   1. tools/validate_project.gd           — fundação (cena, física, colisão, HUD)
 #   2. tools/validate_movement.gd          — módulo de movimentação (arena)
 #   3. tools/validate_scenario.gd          — cenário 100x100 (dados + geometria)
 #   4. tools/validate_scenario_runtime.gd  — física do cenário em execução
 #   5. tools/validate_time.gd              — escala de tempo e ciclo dia/noite
+#   6. tools/validate_atmosphere.gd        — céu, sol, lua, clima, chuva
 #
 # Os testes do gerador antigo de 25 km² ficam em tools/legacy_city/ e NÃO fazem
 # parte da suíte atual (o cenário experimental substituiu aquele mapa).
@@ -51,6 +52,7 @@ run_suite tools/validate_movement.gd "Validação da movimentação" || STATUS=1
 run_suite tools/validate_scenario.gd "Validação do cenário (dados + geometria)" || STATUS=1
 run_suite tools/validate_scenario_runtime.gd "Validação de runtime do cenário" || STATUS=1
 run_suite tools/validate_time.gd "Validação da escala de tempo e ciclo dia/noite" || STATUS=1
+run_suite tools/validate_atmosphere.gd "Validação do sistema atmosférico" || STATUS=1
 
 echo ""
 if [[ $STATUS -eq 0 ]]; then

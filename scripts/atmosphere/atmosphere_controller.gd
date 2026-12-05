@@ -1,0 +1,435 @@
+extends Node
+class_name AtmosphereController
+## Controlador central do ambiente: céu, Sol, Lua, estrelas, nuvens, clima,
+## chuva, relâmpagos e molhagem das superfícies.
+##
+## É o ÚNICO nó que escreve no `Environment`, no shader de céu e nas luzes
+## celestiais. O `DayNightCycle` continua sendo a autoridade sobre o RELÓGIO e
+## delega a aplicação visual para cá (evita dois sistemas disputando o Sol).
+##
+## Modos:
+##  • AUTOMÁTICO (`auto`): o relógio avança e o clima muda sozinho.
+##  • MANUAL: o jogador define hora/clima/fase lunar (para testar condições).
+##
+## Desempenho: o céu é um único sky shader; as nuvens animam por uniform
+## (`cloud_time`) sem recalcular o cubemap em tempo real (process_mode
+## incremental). Nada é recriado por frame.
+
+signal weather_changed(id: String, label: String)
+
+var config: AtmosphereConfig
+var weather: WeatherSystem
+var fx: AtmosphereFX
+
+var _sun: DirectionalLight3D
+var _moon: DirectionalLight3D
+var _env: Environment
+var _sky_mat: ShaderMaterial
+var _kit: ScenarioKit
+var _day_night: DayNightCycle
+
+var _celestial: Dictionary = {}
+var _cloud_time: float = 0.0
+var _wetness: float = 0.0
+var _manual: bool = false
+
+## Base values of the materials we darken when wet (key -> {mat, albedo, rough, metal}).
+var _wet_mats: Array[Dictionary] = []
+## Last applied sun energy (for tests).
+var _last_sun_energy: float = 0.0
+var _last_moon_energy: float = 0.0
+var _flash: float = 0.0
+
+## Aplicação dos valores-base das superfícies molháveis.
+const WET_SURFACES := ["asphalt", "asphalt_avenue", "sidewalk", "concrete", "bike_lane"]
+
+
+func setup(sun: DirectionalLight3D, environment: Environment, kit: ScenarioKit,
+		cfg: AtmosphereConfig = null) -> void:
+	config = cfg if cfg != null else AtmosphereConfig.default()
+	_sun = sun
+	_env = environment
+	_kit = kit
+	_build_sky_material()
+	_build_moon_light()
+	_cache_wet_materials()
+
+	weather = WeatherSystem.new()
+	weather.name = "Weather"
+	add_child(weather)
+	weather.setup(config, WeatherTypes.CLEAR)
+	weather.weather_changed.connect(_on_weather_changed)
+
+	fx = AtmosphereFX.new()
+	fx.name = "FX"
+	add_child(fx)
+	fx.flash_seconds = config.lightning_flash_seconds
+	set_process(true)
+	_apply_all(0.0)
+
+
+func bind_day_night(dn: DayNightCycle) -> void:
+	_day_night = dn
+	_apply_all(0.0)
+
+
+# ------------------------------------------------------------ Construção ---
+
+func _build_sky_material() -> void:
+	if _env == null:
+		return
+	# Reaproveita o Sky existente se houver; senão cria um.
+	var sky: Sky = _env.sky
+	if sky == null:
+		sky = Sky.new()
+		_env.sky = sky
+	_sky_mat = ShaderMaterial.new()
+	_sky_mat.shader = load("res://shaders/sky_atmosphere.gdshader")
+	sky.sky_material = _sky_mat
+	# O cubemap de radiância NÃO é usado para ambiente (ambient usa cor), então
+	# atualizamos de forma incremental para economizar GPU.
+	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
+	sky.radiance_size = Sky.RADIANCE_SIZE_32
+	# Fundo = céu procedural (mantém o mundo coerente com o horizonte).
+	_env.background_mode = Environment.BG_SKY
+	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	_env.ambient_light_sky_contribution = 0.0
+	# Aplica as paletas configuráveis ao shader.
+	_sky_mat.set_shader_parameter("day_zenith", config.sky_day_zenith)
+	_sky_mat.set_shader_parameter("day_horizon", config.sky_day_horizon)
+	_sky_mat.set_shader_parameter("night_zenith", config.sky_night_zenith)
+	_sky_mat.set_shader_parameter("night_horizon", config.sky_night_horizon)
+	_sky_mat.set_shader_parameter("sunset_color", config.sky_sunset)
+	_sky_mat.set_shader_parameter("milky_way_strength", config.milky_way_strength)
+
+
+func _build_moon_light() -> void:
+	if _sun == null:
+		return
+	# Direcional próprio para o luar (o Sol é a outra luz direcional).
+	_moon = DirectionalLight3D.new()
+	_moon.name = "MoonLight"
+	_moon.light_color = config.moon_color
+	_moon.light_energy = 0.0
+	_moon.shadow_enabled = false
+	_moon.light_angular_distance = 0.8
+	# Irmão do Sol (mesmo pai) para não herdar transformações estranhas.
+	_sun.get_parent().add_child(_moon)
+
+
+func _cache_wet_materials() -> void:
+	_wet_mats.clear()
+	if _kit == null:
+		return
+	for key in WET_SURFACES:
+		var mat: StandardMaterial3D = _kit.get(key) as StandardMaterial3D
+		if mat == null:
+			continue
+		_wet_mats.append({
+			"mat": mat,
+			"albedo": mat.albedo_color,
+			"roughness": mat.roughness,
+			"metallic": mat.metallic,
+		})
+
+
+# ----------------------------------------------------------- Modo manual ---
+
+func set_manual(enabled: bool) -> void:
+	_manual = enabled
+	if _day_night != null:
+		_day_night.auto_advance = not enabled
+	weather.set_auto(not enabled)
+
+
+func is_manual() -> bool:
+	return _manual
+
+
+## Define hora, clima e/ou fase lunar manualmente (entra em modo manual).
+func set_hour(h: float) -> void:
+	if _day_night != null:
+		_day_night.set_hour(h)
+
+
+func set_weather(id: String, immediate: bool = false) -> void:
+	weather.set_weather(id, immediate)
+	_apply_all(0.0)
+
+
+## Fixa a fase lunar (0..1) — sobrepõe o calendário até ser liberado.
+func set_moon_phase(phase: float) -> void:
+	_manual_moon_phase = fposmod(phase, 1.0)
+	_has_manual_moon = true
+	_apply_all(0.0)
+
+
+func clear_moon_phase_override() -> void:
+	_has_manual_moon = false
+
+
+var _manual_moon_phase: float = 0.5
+var _has_manual_moon: bool = false
+
+
+# --------------------------------------------------------------- Process ---
+
+func _process(delta: float) -> void:
+	_apply_all(delta)
+
+
+## Aplica o estado IMEDIATAMENTE (delta 0), sem avançar animações. Usado pelo
+## `DayNightCycle` quando o horário muda (tecla N, testes, restauração de save)
+## para que o Sol, o céu e o ambiente reflitam a hora na mesma chamada.
+func apply_now() -> void:
+	_apply_all(0.0)
+
+
+## Aplica tudo. `delta` alimenta animações (nuvens, clima, chuva, relâmpago).
+func _apply_all(delta: float) -> void:
+	var hour := 0.0
+	var day := 0
+	if _day_night != null:
+		hour = _day_night.current_hour()
+		day = _day_night.current_day()
+	else:
+		hour = 9.0
+
+	# 1) Astronomia.
+	_celestial = CelestialSystem.compute(hour, day, config.lunar_cycle_days)
+	if _has_manual_moon:
+		_celestial["moon_phase"] = _manual_moon_phase
+		_celestial["moon_illumination"] = (1.0 - cos(TAU * _manual_moon_phase)) * 0.5
+		var elev: float = _celestial["moon_elevation"]
+		var above := smoothstep(-0.05, 0.10, elev)
+		_celestial["moon_brightness"] = above * (0.10 + 0.90 * float(_celestial["moon_illumination"]))
+
+	var day_factor := float(_celestial["day_factor"])
+	var night := day_factor < 0.5
+
+	# 2) Clima (transições suaves).
+	if weather != null:
+		weather.tick(delta, night)
+	var wp := weather.params if weather != null else WeatherTypes.get_preset(WeatherTypes.CLEAR)
+
+	# 3) Relâmpagos.
+	if fx != null:
+		var lightning_on := float(wp.get("lightning", 0.0)) > 0.01 and float(wp.get("rain", 0.0)) > 0.2
+		fx.lightning_rate = config.lightning_base_rate * float(wp.get("lightning", 0.0))
+		fx.flash_strength = config.lightning_flash_strength
+		_flash = fx.tick_lightning(delta, lightning_on)
+	else:
+		_flash = 0.0
+
+	# 4) Aplica céu, luzes, ambiente e clima.
+	_apply_sky(day_factor, wp, delta)
+	_apply_lights(day_factor, wp)
+	_apply_environment(day_factor, wp)
+	_apply_wetness(wp, delta)
+	_apply_rain(wp)
+
+
+func _apply_sky(day_factor: float, wp: Dictionary, delta: float) -> void:
+	if _sky_mat == null:
+		return
+	var sun_dir: Vector3 = _celestial["sun_dir"]
+	var moon_dir: Vector3 = _celestial["moon_dir"]
+
+	# Animação das nuvens (independente do tempo do engine → pausável/testável).
+	var speed := config.cloud_speed * float(wp.get("cloud_speed_mult", 1.0)) \
+		* (1.0 + float(wp.get("wind", 0.0)) * 0.6)
+	_cloud_time += delta * speed
+
+	var storm := float(wp.get("storminess", 0.0))
+	var day := day_factor
+	# Cobertura efetiva: base do clima + leve aumento noturno/em tempestade.
+	var coverage := clampf(float(wp.get("cloud_coverage", 0.1)), 0.0, 1.0)
+
+	_sky_mat.set_shader_parameter("sun_direction", sun_dir)
+	_sky_mat.set_shader_parameter("moon_direction", moon_dir)
+	_sky_mat.set_shader_parameter("sun_color", _sun_visual_color(day_factor))
+	_sky_mat.set_shader_parameter("moon_color", config.moon_color)
+	_sky_mat.set_shader_parameter("day_factor", day)
+	_sky_mat.set_shader_parameter("sun_visibility", 1.0)
+	_sky_mat.set_shader_parameter("moon_brightness", float(_celestial["moon_brightness"]))
+	_sky_mat.set_shader_parameter("moon_phase", float(_celestial["moon_phase"]))
+	_sky_mat.set_shader_parameter("cloud_coverage", coverage)
+	_sky_mat.set_shader_parameter("cloud_density", float(wp.get("cloud_density", 0.5)))
+	_sky_mat.set_shader_parameter("cloud_time", _cloud_time)
+	_sky_mat.set_shader_parameter("cloud_speed", config.cloud_speed)
+	_sky_mat.set_shader_parameter("storminess", storm)
+	_sky_mat.set_shader_parameter("flash", _flash)
+
+	# Estrelas: mais visíveis em noites limpas (pouca nuvem/neblina).
+	var clear := 1.0 - clampf(coverage, 0.0, 1.0)
+	var fog_dim := 1.0 - clampf(float(wp.get("fog", 0.0)), 0.0, 1.0) * 0.7
+	var star := config.star_intensity * config.star_visibility_clear * (0.25 + 0.75 * clear) * fog_dim
+	_sky_mat.set_shader_parameter("star_intensity", star)
+
+
+func _sun_visual_color(day_factor: float) -> Color:
+	var tw := float(_celestial.get("twilight", 0.0))
+	var c := config.sun_color_night.lerp(config.sun_color_noon, day_factor)
+	c = c.lerp(config.sun_color_warm, tw * 0.7)
+	return c
+
+
+func _apply_lights(day_factor: float, wp: Dictionary) -> void:
+	var sun_elev := float(_celestial["sun_elevation"])
+	var tw := float(_celestial.get("twilight", 0.0))
+	var overcast := clampf(float(wp.get("cloud_coverage", 0.0)) * 0.7
+		+ float(wp.get("storminess", 0.0)) * 0.6, 0.0, 0.85)
+
+	if _sun != null:
+		# Direção: o Sol nasce no LESTE (+X) e se põe no OESTE (−X).
+		_orient_light(_sun, _celestial["sun_dir"])
+		# Energia: dia → noite; nublado/tempestade reduzem a luz direta.
+		var e := lerpf(config.sun_energy_night, config.sun_energy_day, day_factor)
+		e *= lerpf(1.0, 0.35, overcast)
+		# Clarão de relâmpago soma luz solar temporária.
+		e += _flash * 0.8
+		_sun.light_energy = e
+		_last_sun_energy = e
+		var color := config.sun_color_night.lerp(config.sun_color_noon, day_factor)
+		color = color.lerp(config.sun_color_warm, tw * 0.65)
+		_sun.light_color = color
+		_sun.shadow_opacity = lerpf(0.35, 0.85, day_factor) * lerpf(1.0, 0.6, overcast)
+		_sun.shadow_blur = lerpf(1.6, 1.0, day_factor) + overcast * 1.5
+
+	if _moon != null:
+		_orient_light(_moon, _celestial["moon_dir"])
+		var me := config.moon_energy_max * float(_celestial["moon_brightness"])
+		# Nuvens/neblina atenuam o luar.
+		me *= lerpf(1.0, 0.25, clampf(float(wp.get("cloud_coverage", 0.0)), 0.0, 1.0))
+		me += _flash * 0.4
+		_moon.light_energy = me
+		_last_moon_energy = me
+
+
+## Orienta uma DirectionalLight3D para que a luz venha de `dir` (do chão para
+## o astro). A luz viaja em −Z local; apontamos −Z para −dir.
+func _orient_light(light: DirectionalLight3D, dir: Vector3) -> void:
+	var d := dir.normalized()
+	var travel := -d
+	var up := Vector3.UP
+	if absf(d.dot(Vector3.UP)) > 0.99:
+		up = Vector3.FORWARD
+	light.look_at_from_position(light.global_position, light.global_position + travel, up)
+
+
+func _apply_environment(day_factor: float, wp: Dictionary) -> void:
+	if _env == null:
+		return
+	var tw := float(_celestial.get("twilight", 0.0))
+	var storm := clampf(float(wp.get("storminess", 0.0)), 0.0, 1.0)
+	var rain := clampf(float(wp.get("rain", 0.0)), 0.0, 1.0)
+	var fog_i := clampf(float(wp.get("fog", 0.0)), 0.0, 1.0)
+
+	# Cor ambiente.
+	var amb := config.ambient_night.lerp(config.ambient_day, day_factor)
+	amb = amb.lerp(config.ambient_dusk, tw * 0.4)
+	# Tempestade/noite escurece levemente, mas nunca abaixo do piso jogável.
+	var darken := storm * 0.18 + rain * 0.08
+	amb = amb.darkened(darken * (1.0 - day_factor * 0.5))
+	_env.ambient_light_color = amb
+
+	# Energia ambiente: de dia é BAIXA (o Sol ilumina o cenário); de noite é um
+	# piso alto para manter o mundo jogável. O piso mínimo só vale no escuro —
+	# aplicá-lo de dia estouraria as superfícies claras.
+	var e := lerpf(config.ambient_energy_night, config.ambient_energy_day, day_factor)
+	var floor_now := lerpf(config.ambient_energy_floor, 0.0, day_factor)
+	e = maxf(e, floor_now)
+	e += _flash * 0.9
+	_env.ambient_light_energy = e
+
+	# Nevoeiro: base + neblina do clima + chuva/ tempestade reduzem visibilidade.
+	var fog_base := 0.0011
+	var fog_density := fog_base + fog_i * 0.045 + rain * 0.010 + storm * 0.012
+	_env.fog_enabled = true
+	_env.fog_density = fog_density
+	var fog_col := amb.lerp(Color(0.70, 0.76, 0.86), day_factor * 0.7)
+	if storm > 0.4:
+		fog_col = fog_col.lerp(Color(0.30, 0.32, 0.36), storm * 0.5)
+	_env.fog_light_color = fog_col
+	# Relâmpago clareia o nevoeiro.
+	if _flash > 0.01:
+		_env.fog_light_color = _env.fog_light_color.lightened(_flash * 0.4)
+
+
+func _apply_wetness(wp: Dictionary, delta: float) -> void:
+	var target := clampf(float(wp.get("wetness", 0.0)), 0.0, 1.0)
+	# Superfícies secam devagar (evita "espelho" permanente após a chuva).
+	var rate := 0.35 if target > _wetness else 0.08
+	_wetness = move_toward(_wetness, target, delta * rate)
+	if _wet_mats.is_empty():
+		return
+	for entry in _wet_mats:
+		var mat: StandardMaterial3D = entry["mat"]
+		var base_albedo: Color = entry["albedo"]
+		var base_rough: float = entry["roughness"]
+		var base_metal: float = entry["metallic"]
+		# Molhado: escurece e fica mais liso (reflexos), sem virar espelho.
+		mat.albedo_color = base_albedo.darkened(_wetness * 0.28)
+		mat.roughness = lerpf(base_rough, base_rough * 0.45, _wetness)
+		mat.metallic = lerpf(base_metal, 0.25, _wetness)
+
+
+func _apply_rain(wp: Dictionary) -> void:
+	if fx == null:
+		return
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	var cam_pos := cam.global_position if cam != null else Vector3.ZERO
+	fx.set_rain(float(wp.get("rain", 0.0)), cam_pos)
+
+
+# ---------------------------------------------------------------- Eventos ---
+
+func _on_weather_changed(id: String, label: String) -> void:
+	weather_changed.emit(id, label)
+
+
+# ------------------------------------------------------------------ API ----
+
+## Fator dia/noite atual (0..1) — usado pelo DayNightCycle para as janelas.
+func day_factor() -> float:
+	return float(_celestial.get("day_factor", 1.0))
+
+
+func moon_phase() -> float:
+	return float(_celestial.get("moon_phase", 0.5))
+
+
+func moon_phase_illumination() -> float:
+	return float(_celestial.get("moon_illumination", 0.5))
+
+
+func rain_intensity() -> float:
+	return weather.rain_intensity() if weather != null else 0.0
+
+
+func fog_intensity() -> float:
+	return weather.fog_intensity() if weather != null else 0.0
+
+
+func moon_phase_name() -> String:
+	return CelestialSystem.phase_name(moon_phase())
+
+
+func sun_energy() -> float:
+	return _last_sun_energy
+
+
+func moon_energy() -> float:
+	return _last_moon_energy
+
+
+func current_weather_id() -> String:
+	return weather.target_id if weather != null else WeatherTypes.CLEAR
+
+
+func weather_label() -> String:
+	return weather.target_label() if weather != null else ""
+
+
+func flash_value() -> float:
+	return _flash

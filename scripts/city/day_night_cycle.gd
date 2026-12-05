@@ -35,6 +35,9 @@ var _day: int = 0
 var _phase: String = "day"
 var _facade_material: ShaderMaterial
 var _pending_day_change: int = 0
+## Controlador atmosférico opcional (céu/Sol/Lua/clima). Quando presente, é
+## ele quem aplica a parte visual; este nó permanece como dono do relógio.
+var _atmosphere: AtmosphereController
 
 
 func _ready() -> void:
@@ -65,6 +68,13 @@ func _resolve(path: NodePath) -> Node:
 func bind(sun: DirectionalLight3D, environment: Environment) -> void:
 	_sun = sun
 	_env = environment
+	_apply()
+
+
+## Liga o controlador atmosférico (céu procedural + clima). A partir daqui a
+## aplicação visual do Sol/ambiente é delegada a ele; o relógio continua aqui.
+func bind_atmosphere(controller: AtmosphereController) -> void:
+	_atmosphere = controller
 	_apply()
 
 
@@ -162,6 +172,17 @@ func from_dict(state: Dictionary) -> void:
 # -------------------------------------------------------- Iluminação ----
 
 func _apply() -> void:
+	# Quando um AtmosphereController está ligado, ELE é o dono da aplicação
+	# visual (céu procedural, Sol, Lua, ambiente, nevoeiro, clima). O relógio
+	# continua aqui; só delegamos a parte visual para evitar dois sistemas
+	# escrevendo no mesmo Sol/Environment.
+	if _atmosphere != null:
+		_atmosphere.apply_now()
+		_set_facade_lit(lerpf(0.85, 0.08, _atmosphere.day_factor()))
+		_update_phase()
+		return
+
+	# --- Caminho legado (sem controlador): mantido para compatibilidade ---
 	# 6h nasce no leste, 12h no zênite, 18h se põe no oeste. Contínuo na
 	# virada da meia-noite (a fase da senoide tem período de 24 h).
 	var sun_angle := (_hour - 6.0) / 12.0 * PI
@@ -213,6 +234,11 @@ func _apply() -> void:
 	# Janelas: apagadas de dia, acesas à noite (iluminação artificial).
 	_set_facade_lit(lerpf(0.85, 0.08, day))
 
+	_update_phase()
+
+
+## Atualiza o rótulo de fase e emite `phase_changed` quando muda.
+func _update_phase() -> void:
 	var new_phase := "night"
 	if _hour >= 5.0 and _hour < 8.0:
 		new_phase = "dawn"

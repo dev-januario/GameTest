@@ -120,3 +120,11 @@ func _process(delta: float) -> void:
 func _finish() -> void:
 	finished.emit()
 	queue_free()
+
+
+## Encerra imediatamente a tela de carregamento (usado por ferramentas de
+## captura que precisam do framebuffer do jogo, não do overlay).
+func force_finish() -> void:
+	_done = true
+	set_process(false)
+	_finish()
