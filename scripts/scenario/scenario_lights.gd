@@ -158,12 +158,18 @@ func _build_lights() -> void:
 
 ## Material do halo: billboard aditivo, sem sombra, sempre de frente.
 ##
-## IMPORTANTE (renderer Compatibility): com `BLEND_MODE_ADD` esta build IGNORA
-## o canal ALFA do material. Um quad com textura de alpha radial (como era
-## antes) não suaviza a borda — ele é desenhado como um QUADRADO SÓLIDO pálido
-## flutuando no ar. Por isso o falloff radial vai no próprio RGB da textura
-## (preto nas bordas, que não soma nada em blending aditivo) e a transparência
-## fica DESLIGADA.
+## IMPORTANTE (renderer Compatibility) — DUAS armadilhas, ambas resolvidas:
+##
+## 1) `BLEND_MODE_ADD` IGNORA o canal ALFA. Um quad com textura de alpha
+##    radial não suaviza a borda: ele vira um QUADRADO SÓLIDO. Por isso o
+##    falloff radial vai no próprio RGB da textura (preto nas bordas, que não
+##    soma nada em blending aditivo) e a transparência fica DESLIGADA.
+##
+## 2) A NÉVOA do Environment é aplicada DEPOIS do blending. Em ADD, o que não
+##    somava nada (os cantos "pretos") recebe a cor da névoa e passa a somar —
+##    o retângulo do quad reaparece com borda visível, principalmente no
+##    crepúsculo (névoa mais clara). `disable_fog = true` mantém o quad
+##    invisível fora do disco radial.
 func _build_halo_material() -> void:
 	_halo_mat = StandardMaterial3D.new()
 	_halo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -178,6 +184,9 @@ func _build_halo_material() -> void:
 	_halo_mat.no_depth_test = false
 	_halo_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	_halo_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# CRÍTICO: sem isto a névoa do Environment "pinta" o quad inteiro e a borda
+	# quadrada do billboard fica visível (ver comentário acima, item 2).
+	_halo_mat.disable_fog = true
 	# Textura radial suave (gerada uma vez) para um halo redondo.
 	_halo_mat.albedo_texture = _make_halo_texture()
 
@@ -185,6 +194,13 @@ func _build_halo_material() -> void:
 ## Gera uma textura radial com o falloff no RGB (branco no centro → PRETO nas
 ## bordas). Em blending aditivo, preto não soma nada, então as bordas somem
 ## suavemente sem depender do canal alfa (que é ignorado no Compatibility).
+##
+## O falloff é contido dentro de um raio de 0,80 (e não 1,0): assim TODA a
+## moldura do quad — inclusive os pontos médios das bordas — fica com RGB
+## exatamente 0 antes de chegar à geometria. Sem essa margem, o valor residual
+## do falloff na borda ainda desenhava um contorno retangular sutil.
+const HALO_FALLOFF_RADIUS := 0.80
+
 func _make_halo_texture() -> Texture2D:
 	var size := 64
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
@@ -192,7 +208,7 @@ func _make_halo_texture() -> Texture2D:
 	for y in size:
 		for x in size:
 			var d := Vector2(float(x) - c, float(y) - c).length() / c
-			var a := clampf(1.0 - d, 0.0, 1.0)
+			var a := clampf(1.0 - d / HALO_FALLOFF_RADIUS, 0.0, 1.0)
 			a = a * a * a  # queda suave e contida
 			img.set_pixel(x, y, Color(a, a, a, 1.0))
 	return ImageTexture.create_from_image(img)

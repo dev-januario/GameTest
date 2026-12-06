@@ -64,15 +64,21 @@ color grading, ciclo solar, relógio, clima, cenário urbano e arquitetura geral
 Duas falhas visuais reportadas depois da v1.0, ambas reproduzidas por sonda e corrigidas:
 
 **1) Halo dos postes aparecia como um QUADRADO sólido pálido.**
-O material do halo usava `TRANSPARENCY_ALPHA` + `BLEND_MODE_ADD` com uma textura radial
-cujo falloff estava no canal **alfa**. Neste renderer **Compatibility o blending aditivo
-IGNORA o alfa do material**: o quad de 2,2 m era desenhado como um retângulo opaco de cor
-âmbar flutuando no ar (visível nos dois prints do relato).
+Duas causas empilhadas, ambas confirmadas por sonda com medição de pixel:
 
-- O falloff radial agora vai no próprio **RGB da textura** (branco no centro → **preto** nas
-  bordas; preto não soma nada em blending aditivo) e a transparência fica **DESLIGADA**.
+- **Alfa ignorado no blending aditivo.** O material usava `TRANSPARENCY_ALPHA` + `BLEND_MODE_ADD`
+  com o falloff radial no canal **alfa**. Neste renderer **Compatibility o ADD ignora o alfa do
+  material**: o quad de 2,2 m virava um retângulo opaco âmbar. O falloff agora vai no próprio
+  **RGB da textura** (branco no centro → **preto** nas bordas) e a transparência fica desligada.
+- **A névoa do Environment pintava o quad** (era a borda residual que continuava aparecendo). O
+  fog é aplicado **depois** do blending: em ADD, os cantos "pretos" que não somavam nada passam
+  a somar a cor da névoa, revelando o retângulo do billboard — mais visível no crepúsculo, com
+  névoa mais clara. Medido: delta nos cantos **24** (crepúsculo) e **13–21** (noite); com
+  `disable_fog = true` cai para **0–1**. O falloff também passou a fechar em raio **0,80** (e não
+  1,0), garantindo que toda a moldura do quad tenha RGB exatamente 0 antes da geometria.
 - O halo continua sendo um billboard, respeita a profundidade (não atravessa fachadas) e não
-  escreve profundidade (`depth_draw_disabled`), então não oclui o difusor emissivo.
+  escreve profundidade, então não oclui o difusor emissivo. A luz dos postes permanece acesa
+  normalmente — a correção afeta só o brilho atmosférico do difusor.
 - A intensidade (rampa do anoitecer) é aplicada no RGB, não no alfa.
 
 **2) Bloco escuro retangular no chão sob os postes.**
@@ -168,15 +174,16 @@ Duas fontes de sombra espúria, ambas eliminadas no construtor do cenário:
 | Cenário (dados + geometria) | 60 | OK |
 | Runtime do cenário | 30 | OK |
 | Escala de tempo / ciclo dia-noite | 22 | OK |
-| Sistema atmosférico | 81 | OK |
+| Sistema atmosférico | 83 | OK |
 | Oclusão gráfica dos postes | 3 | OK (pulado em headless) |
 
 **Novas verificações de aceitação:**
 
 - 42–43 (cenário): pisos não projetam sombra própria (acne) e a luminária não bloqueia a
   própria luz — travas de regressão para o bloco escuro sob os postes.
-- 58b–58c (atmosfera): halo sem transparência por alfa (Compatibility ignora alfa em ADD) e
-  textura com falloff radial no RGB (borda escura, centro claro) — trava do halo quadrado.
+- 58b–58e (atmosfera): halo sem transparência por alfa (Compatibility ignora alfa em ADD),
+  textura com falloff radial no RGB, `disable_fog` ligado (evita o contorno quadrado do
+  billboard) e moldura do quad com RGB 0 exato — travas do halo quadrado.
 
 - 47–55: vegetação (nenhuma árvore em casa/pista, flutuando ou enterrada; variedade; agrupamento).
 - 64–67: orçamento de sombras, halos com depth test, todas as luminárias acesas à noite.

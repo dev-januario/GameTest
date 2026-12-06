@@ -469,6 +469,21 @@ func _test_visual_refinement() -> void:
 		halo_center_bright = center.r > 0.9 and center.g > 0.9 and center.b > 0.9
 	_check(halo_edges_dark and halo_center_bright,
 		"58c. Halo com falloff radial no RGB (borda escura, centro claro)")
+	# A névoa do Environment é aplicada DEPOIS do blending: em ADD, os cantos
+	# "pretos" (que não somavam nada) passam a somar a cor da névoa e o
+	# retângulo do quad reaparece. `disable_fog` é obrigatório no halo.
+	_check(halo_mat != null and halo_mat.disable_fog,
+		"58d. Halo não recebe névoa (evita contorno quadrado do billboard)")
+	# E o falloff precisa fechar ANTES da borda do quad, para que a moldura
+	# fique com RGB exatamente 0 (sem resíduo de contorno).
+	var halo_edge_is_zero := false
+	if halo_tex != null:
+		var himg2 := halo_tex.get_image()
+		var mid := himg2.get_width() / 2
+		var edge_mid := himg2.get_pixel(mid, 0)
+		halo_edge_is_zero = edge_mid.r <= 0.0 and edge_mid.g <= 0.0 and edge_mid.b <= 0.0
+	_check(halo_edge_is_zero,
+		"58e. Falloff do halo fecha antes da borda do quad (moldura RGB 0)")
 
 	# Geometria: copas com normais suavizadas (menos facetadas).
 	# As copas agora vivem em Scenario/Vegetation (uma malha por variante de cor).
