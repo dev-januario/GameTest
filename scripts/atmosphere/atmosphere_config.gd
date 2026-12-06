@@ -35,8 +35,30 @@ class_name AtmosphereConfig
 @export_group("Lua")
 ## Energia da luz lunar direcional (iluminação noturna suave).
 @export var moon_energy_max: float = 0.30
-## Cor da luz lunar (azul-prateado).
+## Cor da LUZ lunar (azul-prateado). Ilumina o cenário e tinge APENAS o halo e
+## o earthshine — nunca a superfície do disco (que é cinza neutro).
 @export var moon_color := Color(0.62, 0.70, 0.92)
+## Albedo máximo da superfície (0..1). 0.85 evita branco puro (#FFFFFF) e
+## impede que a lua cheia estoure e apague as crateras no tonemap.
+@export var moon_albedo_max: float = 0.85
+## Intensidade do relevo (perturbação da normal pelo heightmap da NASA).
+## 0 = disco liso; 1 = relevo padrão; >1 exagera as sombras das crateras.
+@export var moon_relief: float = 1.0
+## Lado iluminado da crescente: -1 = ESQUERDA (hemisfério sul / Brasil),
+## +1 = DIREITA (hemisfério norte). A minguante é sempre o espelho.
+@export var moon_lit_side: float = -1.0
+## Intensidade do EARTHSHINE no lado escuro (0..1).
+## PADRÃO 0: a Lua real não mostra o lado não iluminado, e a especificação
+## exige que ele seja IDÊNTICO ao céu (diferença <= 2/255).
+## Teto de ajuste fino: 0.01.
+@export_range(0.0, 0.01, 0.001) var moon_earthshine: float = 0.0
+## Inclinação PADRÃO do eixo dos chifres (graus). Usada quando não há
+## sorteio por aparição (ex.: modo debug manual).
+@export_range(0.0, 90.0, 1.0) var moon_tilt_deg: float = 40.0
+## Intensidade do halo (fração do disco). Nasce só do lado iluminado.
+@export_range(0.0, 0.5, 0.01) var moon_halo_strength: float = 0.10
+## Largura da borda suavizada do disco, em pixels (~1.5 px).
+@export var moon_edge_px: float = 1.5
 
 @export_group("Ambiente")
 ## Cor ambiente de dia.
@@ -102,10 +124,19 @@ class_name AtmosphereConfig
 @export var lightning_flash_seconds: float = 0.22
 
 @export_group("Ciclo lunar")
-## Duração (em dias de jogo) de uma lunação completa (fase nova → nova).
+## Duração (em dias de jogo) de uma lunação completa. MANTIDO por
+## compatibilidade: a fase agora é sorteada por noite (ver abaixo).
 @export var lunar_cycle_days: float = 29.53
-## Fase lunar inicial (0..1): 0 = nova, 0.5 = cheia.
+## Fase lunar inicial (0..1): 0 = nova, 0.5 = cheia. Usada só se o controlador
+## for iniciado em modo manual.
 @export var start_moon_phase: float = 0.5
+## Semente do sorteio lunar. Mude para obter outra sequência de noites
+## (fase + tamanho). 0 = sequência padrão do jogo.
+@export var moon_seed: int = 0
+## Escala APARENTE mínima do disco lunar (noites com a Lua menor).
+@export var moon_scale_min: float = 0.75
+## Escala APARENTE máxima do disco lunar (noites com a Lua maior/imponente).
+@export var moon_scale_max: float = 1.35
 
 
 static func default() -> AtmosphereConfig:

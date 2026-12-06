@@ -142,6 +142,55 @@ func _build_sky_material() -> void:
 	_sky_mat.set_shader_parameter("night_horizon", config.sky_night_horizon)
 	_sky_mat.set_shader_parameter("sunset_color", config.sky_sunset)
 	_sky_mat.set_shader_parameter("milky_way_strength", config.milky_way_strength)
+	# Mapa de albedo REAL da Lua (foto de lua cheia processada). Se o arquivo
+	# não existir, o shader cai na superfície procedural (strength = 0).
+	_apply_moon_texture()
+
+
+## Carrega e aplica as texturas REAIS da Lua (NASA LRO) ao shader.
+##
+## São duas resoluções (1024 e 2048) de albedo + heightmap, importadas uma única
+## vez e reaproveitadas. A 1024 serve as escalas pequenas; a 2048 entra só nas
+## escalas grandes (>= 2.35x), onde o disco ocupa muitos pixels na tela e a
+## 1024 pixelizaria. Se faltarem, o shader desenha o disco com albedo neutro
+## (sem crateras) — nunca com ruído procedural, que produzia o aspecto de
+## "nuvem".
+const MOON_TEX_HI_THRESHOLD := 2.35
+
+var _moon_albedo_lo: Texture2D
+var _moon_height_lo: Texture2D
+var _moon_albedo_hi: Texture2D
+var _moon_height_hi: Texture2D
+## Qual conjunto está aplicado agora (evita trocar a textura a cada frame).
+var _moon_tex_is_hi: bool = false
+
+
+func _apply_moon_texture() -> void:
+	if _sky_mat == null:
+		return
+	_moon_albedo_lo = load("res://resources/moon/moon_albedo.png") as Texture2D
+	_moon_height_lo = load("res://resources/moon/moon_height.png") as Texture2D
+	_moon_albedo_hi = load("res://resources/moon/moon_albedo_2k.png") as Texture2D
+	_moon_height_hi = load("res://resources/moon/moon_height_2k.png") as Texture2D
+	# Se a 2k não existir, usa a 1k também nas escalas grandes.
+	if _moon_albedo_hi == null:
+		_moon_albedo_hi = _moon_albedo_lo
+	if _moon_height_hi == null:
+		_moon_height_hi = _moon_height_lo
+	_set_moon_texture(false)
+
+
+## Troca o conjunto de texturas conforme a escala aparente.
+func _set_moon_texture(hi: bool) -> void:
+	if _sky_mat == null or hi == _moon_tex_is_hi:
+		return
+	_moon_tex_is_hi = hi
+	var albedo := _moon_albedo_hi if hi else _moon_albedo_lo
+	var height := _moon_height_hi if hi else _moon_height_lo
+	if albedo != null:
+		_sky_mat.set_shader_parameter("moon_albedo", albedo)
+	if height != null:
+		_sky_mat.set_shader_parameter("moon_height", height)
 
 
 func _build_moon_light() -> void:
@@ -211,6 +260,61 @@ func clear_moon_phase_override() -> void:
 
 var _manual_moon_phase: float = 0.5
 var _has_manual_moon: bool = false
+## Escala lunar forçada (0 = usar a da noite). Só para testes/capturas.
+var _manual_moon_scale: float = 0.0
+
+
+## Força a escala aparente da Lua (0 volta a usar o sorteio por noite).
+func set_moon_scale(scale: float) -> void:
+	_manual_moon_scale = maxf(0.0, scale)
+	_apply_all(0.0)
+
+
+## Escala aparente atual do disco lunar.
+func moon_scale() -> float:
+	return float(_celestial.get("moon_scale", 1.0))
+
+
+## Oclusão atmosférica atual da Lua (0 limpo → 1 encoberta).
+func moon_occlusion() -> float:
+	return float(_celestial.get("moon_occlusion", 0.0))
+
+
+## Inclinação forçada do eixo dos chifres (graus). < 0 = usar a sorteada.
+var _manual_moon_tilt: float = -1.0
+
+
+## Força a inclinação do eixo dos chifres (graus). < 0 volta ao sorteio.
+func set_moon_tilt(deg: float) -> void:
+	_manual_moon_tilt = deg
+	_apply_all(0.0)
+
+
+## Inclinação atual do eixo dos chifres (graus).
+func moon_tilt() -> float:
+	return _moon_tilt_current()
+
+
+## Oclusão forçada da Lua (0..1). < 0 = usar a do clima.
+## 1.0 esconde a Lua por completo — usado no teste "céu com vs sem Lua".
+var _manual_moon_occlusion: float = -1.0
+
+
+func set_moon_occlusion_override(value: float) -> void:
+	_manual_moon_occlusion = value
+	_apply_all(0.0)
+
+
+func _moon_occlusion_current(wp: Dictionary) -> float:
+	if _manual_moon_occlusion >= 0.0:
+		return _manual_moon_occlusion
+	return _moon_occlusion_from_weather(wp)
+
+
+func _moon_tilt_current() -> float:
+	if _manual_moon_tilt >= 0.0:
+		return _manual_moon_tilt
+	return float(_celestial.get("moon_tilt", config.moon_tilt_deg))
 
 
 # --------------------------------------------------------------- Process ---
@@ -236,14 +340,20 @@ func _apply_all(delta: float) -> void:
 	else:
 		hour = 9.0
 
-	# 1) Astronomia.
-	_celestial = CelestialSystem.compute(hour, day, config.lunar_cycle_days)
+	# 1) Astronomia. A aparência lunar (fase + escala aparente) é sorteada por
+	# NOITE dentro de `CelestialSystem` e fica estável até a próxima meia-noite.
+	_celestial = CelestialSystem.compute(hour, day, config.lunar_cycle_days,
+		config.moon_seed, config.moon_scale_min, config.moon_scale_max)
 	if _has_manual_moon:
 		_celestial["moon_phase"] = _manual_moon_phase
+		_celestial["moon_phase_index"] = CelestialSystem.phase_index(_manual_moon_phase)
 		_celestial["moon_illumination"] = (1.0 - cos(TAU * _manual_moon_phase)) * 0.5
 		var elev: float = _celestial["moon_elevation"]
 		var above := smoothstep(-0.05, 0.10, elev)
-		_celestial["moon_brightness"] = above * (0.10 + 0.90 * float(_celestial["moon_illumination"]))
+		_celestial["moon_brightness"] = above * (0.06 + 0.94 * float(_celestial["moon_illumination"]))
+	# Escala aparente fixa da noite (pode ser sobreposta manualmente).
+	if _manual_moon_scale > 0.0:
+		_celestial["moon_scale"] = _manual_moon_scale
 
 	var day_factor := float(_celestial["day_factor"])
 	var night := day_factor < 0.5
@@ -294,10 +404,22 @@ func _apply_sky(day_factor: float, wp: Dictionary, delta: float) -> void:
 	_sky_mat.set_shader_parameter("moon_direction", moon_dir)
 	_sky_mat.set_shader_parameter("sun_color", _sun_visual_color(day_factor))
 	_sky_mat.set_shader_parameter("moon_color", config.moon_color)
+	# Parâmetros artísticos da Lua (todos vindos do AtmosphereConfig).
+	_sky_mat.set_shader_parameter("moon_earthshine", config.moon_earthshine)
+	_sky_mat.set_shader_parameter("moon_halo_strength", config.moon_halo_strength)
+	_sky_mat.set_shader_parameter("moon_albedo_max", config.moon_albedo_max)
+	_sky_mat.set_shader_parameter("moon_relief", config.moon_relief)
+	_sky_mat.set_shader_parameter("moon_lit_side", config.moon_lit_side)
+	_sky_mat.set_shader_parameter("moon_edge_px", config.moon_edge_px)
 	_sky_mat.set_shader_parameter("day_factor", day)
 	_sky_mat.set_shader_parameter("sun_visibility", 1.0)
 	_sky_mat.set_shader_parameter("moon_brightness", float(_celestial["moon_brightness"]))
 	_sky_mat.set_shader_parameter("moon_phase", float(_celestial["moon_phase"]))
+	_sky_mat.set_shader_parameter("moon_scale", float(_celestial.get("moon_scale", 1.0)))
+	_sky_mat.set_shader_parameter("moon_tilt_deg", _moon_tilt_current())
+	# Textura: 2048 nas escalas grandes (>= 2.35x), 1024 nas pequenas.
+	_set_moon_texture(float(_celestial.get("moon_scale", 1.0)) >= MOON_TEX_HI_THRESHOLD)
+	_sky_mat.set_shader_parameter("moon_occlusion", _moon_occlusion_current(wp))
 	_sky_mat.set_shader_parameter("cloud_coverage", coverage)
 	_sky_mat.set_shader_parameter("cloud_density", float(wp.get("cloud_density", 0.5)))
 	_sky_mat.set_shader_parameter("cloud_time", _cloud_time)
@@ -332,6 +454,26 @@ func _apply_sky(day_factor: float, wp: Dictionary, delta: float) -> void:
 	_sky_mat.set_shader_parameter("star_intensity", star)
 
 
+## Oclusão atmosférica da Lua em função do clima (0 limpo → 1 encoberto).
+##
+## Combina cobertura de nuvens, densidade, chuva e neblina. Nuvens densas e
+## tempestades escondem a Lua quase por completo; neblina a apaga e espalha o
+## halo. Guardamos o valor em `_celestial` para a HUD e para os testes.
+func _moon_occlusion_from_weather(wp: Dictionary) -> float:
+	var cov := clampf(float(wp.get("cloud_coverage", 0.0)), 0.0, 1.0)
+	var dens := clampf(float(wp.get("cloud_density", 0.5)), 0.0, 1.0)
+	var rain := clampf(float(wp.get("rain", 0.0)), 0.0, 1.0)
+	var fog := clampf(float(wp.get("fog", 0.0)), 0.0, 1.0)
+	var storm := clampf(float(wp.get("storminess", 0.0)), 0.0, 1.0)
+	# Cobertura pesa mais quando as nuvens são densas (cumulonimbus esconde).
+	var cloud := cov * lerpf(0.55, 1.0, dens)
+	var occ := maxf(cloud, maxf(rain * 0.85, storm * 0.9))
+	occ = maxf(occ, fog * 0.75)
+	occ = clampf(occ, 0.0, 1.0)
+	_celestial["moon_occlusion"] = occ
+	return occ
+
+
 func _sun_visual_color(day_factor: float) -> Color:
 	var tw := float(_celestial.get("twilight", 0.0))
 	var c := config.sun_color_night.lerp(config.sun_color_noon, day_factor)
@@ -364,8 +506,10 @@ func _apply_lights(day_factor: float, wp: Dictionary) -> void:
 	if _moon != null:
 		_orient_light(_moon, _celestial["moon_dir"])
 		var me := config.moon_energy_max * float(_celestial["moon_brightness"])
-		# Nuvens/neblina atenuam o luar.
-		me *= lerpf(1.0, 0.25, clampf(float(wp.get("cloud_coverage", 0.0)), 0.0, 1.0))
+		# Nuvens/neblina atenuam o luar. Usa a MESMA oclusão do disco, para a
+		# luz e a imagem da Lua contarem a mesma história (coerência visual).
+		var occ := clampf(float(_celestial.get("moon_occlusion", 0.0)), 0.0, 1.0)
+		me *= lerpf(1.0, 0.18, occ)
 		me += _flash * 0.4
 		_moon.light_energy = me
 		_last_moon_energy = me

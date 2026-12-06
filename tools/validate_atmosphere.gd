@@ -95,11 +95,20 @@ func _test_celestial_unit() -> void:
 		prev = e
 	_check(mono, "6. Elevação solar sobe continuamente até o meio-dia")
 
-	# Fases lunares: nova (0) → cheia (0.5) → nova (1).
-	var phase_new := float(CelestialSystem.compute(0.0, 0, 29.53)["moon_phase"])
-	var illum_new := float(CelestialSystem.compute(0.0, 0, 29.53)["moon_illumination"])
-	var half_cycle := int(round(29.53 * 0.5))
-	var illum_full := float(CelestialSystem.compute(0.0, half_cycle, 29.53)["moon_illumination"])
+	# Fases lunares: a fase é sorteada por noite. Localiza uma noite de cada
+	# fase principal e verifica a fração iluminada correspondente.
+	var day_new := -1
+	var day_full := -1
+	for d in 64:
+		var idx := int(CelestialSystem.lunar_appearance(d, 0)["phase_index"])
+		if idx == 0 and day_new < 0:
+			day_new = d
+		if idx == 2 and day_full < 0:
+			day_full = d
+		if day_new >= 0 and day_full >= 0:
+			break
+	var illum_new := float(CelestialSystem.compute(0.0, day_new, 29.53)["moon_illumination"])
+	var illum_full := float(CelestialSystem.compute(0.0, day_full, 29.53)["moon_illumination"])
 	_check(illum_new < 0.05, "7. Lua nova quase sem iluminação (%.2f)" % illum_new)
 	_check(illum_full > 0.95, "8. Lua cheia plenamente iluminada (%.2f)" % illum_full)
 	# Apenas as QUATRO fases principais são exibidas.
@@ -120,6 +129,16 @@ func _test_celestial_unit() -> void:
 		and CelestialSystem.phase_name(0.5) == "Lua cheia"
 		and CelestialSystem.phase_name(0.75) == "Lua minguante",
 		"9c. Nomes das quatro fases corretos")
+	# Crescente/minguante com ~20% do disco (formato "C"), NÃO meio disco.
+	var cres := float(CelestialSystem.main_phases()[1])
+	var ming := float(CelestialSystem.main_phases()[3])
+	var cres_illum := (1.0 - cos(TAU * cres)) * 0.5
+	var ming_illum := (1.0 - cos(TAU * ming)) * 0.5
+	_check(cres_illum > 0.15 and cres_illum < 0.26,
+		"9d. Crescente com ~20%% do disco iluminado (%.0f%%)" % (cres_illum * 100.0))
+	_check(absf(cres_illum - ming_illum) < 0.02 and ming > 0.5,
+		"9e. Minguante espelha a crescente (%.0f%% / %.0f%%)" % [
+			cres_illum * 100.0, ming_illum * 100.0])
 
 
 func _test_weather_catalog() -> void:
@@ -219,15 +238,193 @@ func _test_moon_cycle() -> void:
 	var new_e := _atmo.moon_energy()
 	_check(full_e > new_e, "26. Lua cheia ilumina mais (%.2f) que lua nova (%.2f)"
 		% [full_e, new_e])
-	# Fase controlada pelo calendário quando não há override.
+	# A fase muda entre noites (não é fixa). Amostra várias noites para não
+	# depender de uma coincidência de hash entre dois dias específicos.
 	_atmo.clear_moon_phase_override()
-	_dn.from_dict({"hour": 23.0, "day": 0})
-	await process_frame
-	var p0 := _atmo.moon_phase()
-	_dn.from_dict({"hour": 23.0, "day": 15})
-	await process_frame
-	var p15 := _atmo.moon_phase()
-	_check(absf(p0 - p15) > 0.3, "27. Fase lunar avança com o calendário (%.2f→%.2f)" % [p0, p15])
+	var distinct := {}
+	for d in 12:
+		_dn.from_dict({"hour": 23.0, "day": d})
+		await process_frame
+		distinct[snappedf(_atmo.moon_phase(), 0.001)] = true
+	_check(distinct.size() >= 3,
+		"27. Fase lunar muda entre noites (%d fases distintas em 12 noites)" % distinct.size())
+
+	# --- Aparência por noite: 4 fases equiprováveis + escala variável -----
+	# A fase é DETERMINÍSTICA por dia (não oscila dentro da mesma noite) e as
+	# quatro fases aparecem com probabilidade igual (~25% cada).
+	var counts := [0, 0, 0, 0]
+	var stable := true
+	var scale_lo := 9.0
+	var scale_hi := 0.0
+	var scale_stable := true
+	for d in 400:
+		var a1 := CelestialSystem.lunar_appearance(d, 0)
+		var a2 := CelestialSystem.lunar_appearance(d, 0)
+		if int(a1["phase_index"]) != int(a2["phase_index"]) \
+				or absf(float(a1["scale"]) - float(a2["scale"])) > 0.0001:
+			stable = false
+		counts[int(a1["phase_index"])] += 1
+		var s := float(a1["scale"])
+		scale_lo = minf(scale_lo, s)
+		scale_hi = maxf(scale_hi, s)
+	_check(stable, "27b. Aparência lunar é estável dentro da mesma noite")
+	var min_share := 1.0
+	var max_share := 0.0
+	for c in counts:
+		var share := float(c) / 400.0
+		min_share = minf(min_share, share)
+		max_share = maxf(max_share, share)
+	_check(min_share > 0.19 and max_share < 0.31,
+		"27c. Quatro fases equiprováveis (~25%%): %s" % str(counts))
+	_check(scale_lo >= 0.749 and scale_hi <= 5.351 and scale_hi - scale_lo > 1.0,
+		"27d. Escala lunar cobre 0.75..5.35 (%.2f..%.2f)" % [scale_lo, scale_hi])
+	# Distribuição PONDERADA: faixa normal ~55%%, cada escala grande no seu peso.
+	var sim_n := 10000
+	var sim_normal := 0
+	var sim_big := {}
+	for e in CelestialSystem.MOON_BIG_SCALES:
+		sim_big[float(e[0])] = 0
+	var sim_rng := RandomNumberGenerator.new()
+	sim_rng.seed = 424242
+	for i in sim_n:
+		var ss := CelestialSystem.scale_from_unit(sim_rng.randf())
+		if ss < 2.0:
+			sim_normal += 1
+		elif sim_big.has(ss):
+			sim_big[ss] += 1
+	var normal_pct := 100.0 * float(sim_normal) / float(sim_n)
+	_check(absf(normal_pct - 55.0) < 3.0,
+		"27d2. Faixa normal 0.75-1.35 em ~55%% (%.1f%%)" % normal_pct)
+	# Peso esperado = peso / soma_total * 100 (os pesos são normalizados).
+	var wsum := float(CelestialSystem.MOON_NORMAL_WEIGHT)
+	for e in CelestialSystem.MOON_BIG_SCALES:
+		wsum += float(e[1])
+	var weights_ok := true
+	for e in CelestialSystem.MOON_BIG_SCALES:
+		var s_val := float(e[0])
+		var want := 100.0 * float(e[1]) / wsum
+		var got := 100.0 * float(sim_big[s_val]) / float(sim_n)
+		if absf(got - want) > 1.5:
+			weights_ok = false
+	_check(weights_ok, "27d3. Escalas grandes seguem a tabela de pesos")
+	# Teto: nenhuma escala acima de 5.35x pode ser sorteada.
+	var max_scale := 0.0
+	for i in sim_n:
+		max_scale = maxf(max_scale, CelestialSystem.scale_from_unit(sim_rng.randf()))
+	_check(max_scale <= 5.351, "27d4. Teto de escala respeitado (máx %.2fx)" % max_scale)
+	# Tamanho e fase são INDEPENDENTES: existe lua cheia pequena e cheia grande.
+	var full_scales: Array[float] = []
+	for d in 400:
+		var a := CelestialSystem.lunar_appearance(d, 0)
+		if int(a["phase_index"]) == 2:
+			full_scales.append(float(a["scale"]))
+	var full_span := 0.0
+	var fs_lo := 9.0
+	var fs_hi := 0.0
+	if full_scales.size() > 1:
+		for s in full_scales:
+			fs_lo = minf(fs_lo, s)
+			fs_hi = maxf(fs_hi, s)
+		full_span = fs_hi - fs_lo
+	_check(full_span > 0.3,
+		"27e. Tamanho independe da fase (cheia varia %.2f..%.2f)" % [fs_lo, fs_hi])
+	# Semente diferente gera outra sequência de noites.
+	var diff := 0
+	for d in 60:
+		if int(CelestialSystem.lunar_appearance(d, 0)["phase_index"]) \
+				!= int(CelestialSystem.lunar_appearance(d, 7)["phase_index"]):
+			diff += 1
+	_check(diff > 8, "27f. Semente lunar altera a sequência (%d/60 noites)" % diff)
+
+	# --- Texturas REAIS da Lua (NASA LRO) --------------------------------
+	# O disco usa um mapa real de albedo + heightmap; NUNCA ruído procedural.
+	var tex_path := "res://resources/moon/moon_albedo.png"
+	var h_path := "res://resources/moon/moon_height.png"
+	_check(ResourceLoader.exists(tex_path) and ResourceLoader.exists(h_path),
+		"27g. Texturas da Lua presentes (albedo + heightmap)")
+	var tex_ok := false
+	var tex_size := Vector2.ZERO
+	var sat_max := 0.0
+	var lum_max := 0
+	if ResourceLoader.exists(tex_path):
+		var tex := load(tex_path) as Texture2D
+		if tex != null:
+			tex_size = tex.get_size()
+			# A textura em VRAM é comprimida (BC7/BC1) e o Image não expõe
+			# pixels. Lemos o PNG FONTE para validar a paleta.
+			var src := Image.new()
+			if src.load(ProjectSettings.globalize_path(tex_path)) == OK:
+				for yy in range(0, src.get_height(), 16):
+					for xx in range(0, src.get_width(), 16):
+						var c := src.get_pixel(xx, yy)
+						var mx := maxf(c.r, maxf(c.g, c.b))
+						var mn := minf(c.r, minf(c.g, c.b))
+						if mx > 0.01:
+							sat_max = maxf(sat_max, (mx - mn) / mx)
+						lum_max = maxi(lum_max, int(mx * 255.0))
+			tex_ok = tex_size.x >= 1024.0
+	_check(tex_ok, "27h. Albedo em alta resolução (%dx%d)" % [
+		int(tex_size.x), int(tex_size.y)])
+	_check(sat_max <= 0.08, "27i. Saturação da Lua <= 8%% (%.1f%%)" % (sat_max * 100.0))
+	_check(lum_max <= 220, "27j. Albedo máximo <= 85%% do branco (%d/255)" % lum_max)
+	# Os parâmetros artísticos vêm da config (ponto único de verdade).
+	_check(_atmo.config.moon_earthshine <= 0.01,
+		"27k. Earthshine ~0: lado escuro = céu (%.3f)" % _atmo.config.moon_earthshine)
+	_check(_atmo.config.moon_tilt_deg >= 30.0 and _atmo.config.moon_tilt_deg <= 50.0,
+		"27k2. Inclinação padrão em 30-50° (%.0f°)" % _atmo.config.moon_tilt_deg)
+	_check(absf(_atmo.config.moon_lit_side) > 0.5,
+		"27l. Lado iluminado definido por hemisfério (%.0f)" % _atmo.config.moon_lit_side)
+
+	# --- Geometria da fase no shader (regressão) --------------------------
+	# Estes três testes travam bugs que só aparecem na imagem renderizada:
+	# (a) L.z com sinal trocado deixava a LUA CHEIA preta;
+	# (b) sinA = sqrt(...) perdia o sinal e crescente == minguante;
+	# (c) basis espelhado (cross(up, m)) invertia o lado iluminado.
+	var shader_src := ""
+	var sf := FileAccess.open("res://shaders/sky_atmosphere.gdshader", FileAccess.READ)
+	if sf != null:
+		shader_src = sf.get_as_text()
+		sf.close()
+	_check(shader_src.contains("vec3 L = normalize(vec3(moon_lit_side * sin_phi * ct,"),
+		"27m. Vetor-luz com inclinação (theta) aplicada")
+	_check(shader_src.contains("-sinA * st"),
+		"27n. L.y usa sinA>=0 → lado iluminado sempre para BAIXO")
+	_check(shader_src.contains("cross(m, vec3(0.0, 1.0, 0.0))"),
+		"27o. Basis do disco usa a direita da TELA (sem espelhar textura)")
+	# Alpha pré-multiplicado: `col = col*(1-a) + surf*a`. Um `mix()` puro ou uma
+	# soma aditiva deixariam o lado escuro diferente do céu.
+	_check(shader_src.contains("col = col * (1.0 - a) + surf_col * a;"),
+		"27o2. Composição por alpha pré-multiplicado (lado escuro = céu)")
+	_check(shader_src.contains("float ndl = dot(n, L);"),
+		"27o3. Terminador com normal suave (sem pontilhado do heightmap)")
+	# Halo direcional: multiplicado pela direção da luz, nunca anel completo.
+	_check(shader_src.contains("dot(disk_p / rr, lit_dir)"),
+		"27o4. Halo direcional (só lado iluminado, sem anel circular)")
+
+	# Verificação NUMÉRICA: reproduz a geometria do shader (esfera + L) e mede
+	# a fração de disco iluminada. Trava o comportamento físico esperado.
+	var geom := _moon_lit_fractions(_atmo.config.moon_lit_side)
+	_check(absf(float(geom["full"]) - 1.0) < 0.03,
+		"27p. Lua cheia ilumina o disco inteiro (%.0f%%)" % (float(geom["full"]) * 100.0))
+	_check(absf(float(geom["new"]) - 0.0) < 0.03,
+		"27q. Lua nova não ilumina o disco (%.0f%%)" % (float(geom["new"]) * 100.0))
+	_check(absf(float(geom["crescent"]) - 0.18) < 0.03,
+		"27r. Crescente ~18%% do disco (%.0f%%)" % (float(geom["crescent"]) * 100.0))
+	_check(absf(float(geom["waning"]) - float(geom["crescent"])) < 0.02,
+		"27s. Minguante espelha a crescente (%.0f%% vs %.0f%%)" % [
+			float(geom["waning"]) * 100.0, float(geom["crescent"]) * 100.0])
+	# Com inclinação, o lado iluminado fica EMBAIXO (y < 0 no espaço da tela,
+	# onde +y é para cima) e à esquerda na crescente / à direita na minguante.
+	_check(float(geom["crescent_x"]) < 0.0 and float(geom["crescent_y"]) < 0.0,
+		"27t. Crescente iluminada EMBAIXO à ESQUERDA (y=%+.2f)" % float(geom["crescent_y"]))
+	_check(float(geom["waning_x"]) > 0.0 and float(geom["waning_y"]) < 0.0,
+		"27t2. Minguante iluminada EMBAIXO à DIREITA (y=%+.2f)" % float(geom["waning_y"]))
+	# A inclinação NÃO pode alterar a fração iluminada.
+	var g0 := _moon_lit_fractions(_atmo.config.moon_lit_side, 0.0)
+	var g50 := _moon_lit_fractions(_atmo.config.moon_lit_side, 50.0)
+	_check(absf(float(g0["crescent"]) - float(g50["crescent"])) < 0.02,
+		"27t3. Fração iluminada independe de theta (0°: %.0f%% · 50°: %.0f%%)" % [
+			float(g0["crescent"]) * 100.0, float(g50["crescent"]) * 100.0])
 
 
 func _test_day_weathers() -> void:
@@ -717,6 +914,53 @@ func _check(condition: bool, label: String) -> void:
 		_failures += 1
 		print("  [FAIL] ", label)
 
+
+## Reproduz a geometria de iluminação do shader (`moon_surface`) em CPU e
+## devolve a fração de disco iluminada para cada fase principal, além do
+## centroide horizontal do lado iluminado (negativo = esquerda).
+func _moon_lit_fractions(lit_side: float, tilt_deg: float = 40.0) -> Dictionary:
+	var samples := 96
+	var out := {}
+	var phases := {
+		"new": 0.0,
+		"crescent": CelestialSystem.CRESCENT_PHASE,
+		"full": 0.5,
+		"waning": 1.0 - CelestialSystem.CRESCENT_PHASE,
+	}
+	for key in phases:
+		var phase := float(phases[key])
+		var phi := TAU * phase
+		var cosA := -cos(phi)
+		var sinA := sqrt(maxf(0.0, 1.0 - cosA * cosA))
+		var th := deg_to_rad(tilt_deg)
+		# L = (lado·sinφ·cosθ, −sinA·sinθ, cosA)  — idêntico ao shader.
+		var light := Vector3(lit_side * sin(phi) * cos(th),
+			-sinA * sin(th), cosA).normalized()
+		var lit_count := 0
+		var total := 0
+		var sum_x := 0.0
+		var sum_y := 0.0
+		for iy in samples:
+			for ix in samples:
+				var px := (float(ix) + 0.5) / float(samples) * 2.0 - 1.0
+				var py := (float(iy) + 0.5) / float(samples) * 2.0 - 1.0
+				var r2 := px * px + py * py
+				if r2 > 1.0:
+					continue
+				total += 1
+				var n := Vector3(px, py, sqrt(maxf(0.0, 1.0 - r2))).normalized()
+				# Terminador suave equivalente ao smoothstep(-0.08, 0.12).
+				var ndl := n.dot(light)
+				var t := clampf((ndl + 0.08) / 0.20, 0.0, 1.0)
+				var lit := t * t * (3.0 - 2.0 * t)
+				if lit > 0.35:
+					lit_count += 1
+					sum_x += px
+					sum_y += py
+		out[key] = float(lit_count) / float(maxi(total, 1))
+		out[key + "_x"] = (sum_x / float(maxi(lit_count, 1)))
+		out[key + "_y"] = (sum_y / float(maxi(lit_count, 1)))
+	return out
 
 func _finish() -> void:
 	print("")

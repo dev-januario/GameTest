@@ -50,7 +50,7 @@ func _initialize() -> void:
 		{"h": 19.2, "w": WeatherTypes.CLEAR, "tag": "sky_dusk"},
 		{"h": 23.0, "w": WeatherTypes.NIGHT_CLEAR, "tag": "sky_night"},
 		{"h": 23.0, "w": WeatherTypes.STORM, "tag": "sky_storm"},
-		{"h": 23.0, "w": WeatherTypes.NIGHT_CLEAR, "tag": "sky_moon_quarter", "phase": 0.25},
+		{"h": 23.0, "w": WeatherTypes.NIGHT_CLEAR, "tag": "sky_moon_quarter", "phase": CelestialSystem.CRESCENT_PHASE},
 	]
 	for s in scenes:
 		if s.has("phase"):

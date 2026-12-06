@@ -30,14 +30,46 @@ render_mode disable_fog;
 uniform vec3 sun_direction = vec3(0.0, 1.0, 0.0);
 uniform vec3 moon_direction = vec3(0.0, -1.0, 0.0);
 uniform vec3 sun_color : source_color = vec3(1.0, 0.96, 0.90);
+// Cor da LUZ lunar (tinge apenas o halo e o earthshine, NUNCA a superfície).
 uniform vec3 moon_color : source_color = vec3(0.78, 0.83, 0.98);
 // 0 = noite total, 1 = dia pleno (derivado da elevação do Sol).
 uniform float day_factor = 1.0;
 // Intensidade visual do disco solar e do luar.
 uniform float sun_visibility = 1.0;
+// Brilho aparente da Lua (elevação × fração iluminada) — usado SÓ no halo.
 uniform float moon_brightness = 0.0;
 uniform float moon_phase = 0.5;
-// Detalhe dos astros (0..1): crateras, halo, gradiente do disco.
+// Escala APARENTE do disco lunar (0.75..1.35). Independente da fase.
+uniform float moon_scale = 1.0;
+// Oclusão atmosférica da Lua: 0 = céu limpo, 1 = totalmente encoberta.
+uniform float moon_occlusion = 0.0;
+
+// --- Texturas reais da Lua (NASA LRO / CGI Moon Kit, domínio público) -----
+// Reprojetadas para o disco ortográfico por tools/make_moon_textures.py.
+uniform sampler2D moon_albedo : source_color, filter_linear_mipmap, repeat_disable;
+uniform sampler2D moon_height : hint_default_black, filter_linear_mipmap, repeat_disable;
+
+// --- Parâmetros artísticos (todos vindos do AtmosphereConfig) ------------
+// Lado iluminado da crescente: +1 = direita, -1 = esquerda (hemisfério sul).
+uniform float moon_lit_side = -1.0;
+// Albedo máximo (0..1). Evita branco puro e preserva as crateras.
+uniform float moon_albedo_max = 0.85;
+// Intensidade do relevo (perturbação da normal pelo heightmap).
+uniform float moon_relief = 1.0;
+// INCLINAÇÃO do eixo dos chifres, em graus. Gira APENAS a direção da luz em
+// torno do eixo de visão (z): a textura e o disco NÃO giram. 0 = eixo vertical
+// (comportamento antigo); 40 = lado iluminado voltado para BAIXO.
+uniform float moon_tilt_deg = 40.0;
+// Earthshine (luz da Terra no lado escuro).
+// PADRÃO 0: o lado escuro tem de ser IDÊNTICO ao céu (a Lua real não mostra
+// o lado não iluminado). Teto de ajuste fino: 0.01.
+uniform float moon_earthshine = 0.0;
+// Intensidade do halo (fração do disco). O halo nasce só do LADO ILUMINADO.
+uniform float moon_halo_strength = 0.10;
+// Largura da borda suavizada do disco, em pixels (~1.5 px).
+uniform float moon_edge_px = 1.5;
+
+// Detalhe dos astros (0..1): usado pelo Sol.
 uniform float celestial_detail = 1.0;
 
 // --- Estrelas / Via Láctea -----------------------------------------------
@@ -156,100 +188,164 @@ float billow2(vec2 p, int octaves) {
 	return v;
 }
 
-// ============================================================ Lua ==========
 
-// Crateras: alguns discos por célula de grade (barato e estável).
-float crater_field(vec2 uv, float scale) {
-	vec2 g = uv * scale;
-	vec2 cell = floor(g);
-	vec2 f = fract(g) - 0.5;
-	float h = hash12(cell);
-	// Só ~35% das células têm cratera.
-	if (h > 0.65) {
-		return 0.0;
-	}
-	vec2 c = (vec2(hash12(cell + 11.3), hash12(cell + 27.1)) - 0.5) * 0.55;
-	float r = 0.12 + 0.22 * hash12(cell + 5.7);
-	float d = length(f - c);
-	// Borda iluminada + interior levemente escuro (relevo).
-	float rim = smoothstep(r, r * 0.55, d) * smoothstep(r * 0.25, r * 0.7, d);
-	float bowl = smoothstep(r * 0.95, 0.0, d);
-	return bowl * 0.55 - rim * 0.35;
+// ============================================================ Lua ==========
+//
+// A Lua é desenhada como um DISCO billboard (1 draw call) e a esfera é
+// RECONSTRUÍDA no fragment shader:
+//
+//   p = coordenada do disco em [-1, 1] (x = direita, y = cima)
+//   r = |p|,  z = sqrt(1 - r²)        (z aponta para o observador)
+//   n = normalize(p.x, p.y, z)        (normal da esfera)
+//
+// A FASE vem da ILUMINAÇÃO, não de troca de textura: existe UMA textura real
+// (NASA LRO) e uma direção de luz L. O terminador é a interseção da esfera com
+// o plano perpendicular a L — portanto CURVO por construção, nunca uma reta.
+//
+// O relevo (heightmap LOLA) perturba a normal antes de dot(n, L), então as
+// crateras ganham sombra própria perto do terminador.
+//
+// Superfície em CINZA NEUTRO (saturação <= 8%): o albedo vem do mapa NASA já
+// remapeado para a paleta do projeto por tools/make_moon_textures.py. Nenhum
+// ruído procedural é usado — era ele que produzia o aspecto de "nuvem".
+
+// Perturba a normal da esfera com o gradiente do heightmap.
+// `texel` = tamanho de 1 texel em UV (para o gradiente ser independente da
+// resolução da textura). `strength` controla a profundidade aparente.
+vec3 moon_perturb_normal(vec3 n, vec2 uv, float texel, float strength) {
+	float hx1 = textureLod(moon_height, uv + vec2(texel, 0.0), 0.0).r;
+	float hx0 = textureLod(moon_height, uv - vec2(texel, 0.0), 0.0).r;
+	float hy1 = textureLod(moon_height, uv + vec2(0.0, texel), 0.0).r;
+	float hy0 = textureLod(moon_height, uv - vec2(0.0, texel), 0.0).r;
+	// Gradiente central → inclinação local da superfície.
+	vec3 grad = vec3((hx1 - hx0) * 0.5, (hy1 - hy0) * 0.5, 0.0);
+	// Projeta o gradiente no plano tangente e inclina a normal.
+	vec3 t = vec3(1.0, 0.0, 0.0);
+	vec3 b = vec3(0.0, 1.0, 0.0);
+	vec3 bumped = n - (t * grad.x + b * grad.y) * strength * 40.0;
+	return normalize(bumped);
 }
 
 // Cor/iluminação da superfície lunar para a direção de visão `d`.
 //
-// A FASE é calculada por GEOMETRIA: a normal da esfera lunar é comparada com a
-// direção do Sol no referencial da Lua. Isso gera o terminador correto para
-// qualquer fase (nova, crescente, cheia, minguante) com COERÊNCIA de
-// iluminação — não são quatro imagens independentes.
-// `disk_mask` recebe a cobertura do disco (0..1).
-float moon_surface(vec3 d, out float disk_mask) {
+// Saídas:
+//   `disk_mask`  cobertura do disco (0..1), com a borda suavizada;
+//   `disk_p`     deslocamento no plano da tela, em raios do disco (VÁLIDO
+//                FORA do disco também — é o que posiciona o halo);
+//   `lit_dir`    direção do LADO ILUMINADO nesse mesmo plano (unitária);
+//   `disk_alpha` máscara de luz (0..1): 0 = nada a desenhar, pixel = céu.
+vec3 moon_surface(vec3 d, out float disk_mask, out vec2 disk_p,
+		out vec2 lit_dir, out float disk_alpha) {
 	disk_mask = 0.0;
+	disk_p = vec2(0.0);
+	lit_dir = vec2(0.0);
+	disk_alpha = 0.0;
+
 	vec3 m = normalize(moon_direction);
 	vec3 to_d = d - m;
-	vec3 right = cross(vec3(0.0, 1.0, 0.0), m);
+
+	// Base do disco: "direita" e "cima" no plano perpendicular à direção lunar.
+	// Como `m` é a direção de VISÃO (câmera → Lua), a direita da tela é
+	// cross(m, up_mundo) — a ordem importa: cross(up, m) daria a ESQUERDA e
+	// espelharia a textura e o lado iluminado.
+	vec3 right = cross(m, vec3(0.0, 1.0, 0.0));
 	if (dot(right, right) < 1e-5) {
 		right = vec3(1.0, 0.0, 0.0);
 	}
 	right = normalize(right);
-	vec3 up = normalize(cross(m, right));
+	vec3 up = normalize(cross(right, m));
 
-	// Raio angular do disco (um pouco maior que o real para leitura à distância).
-	float radius = 0.060;
-	vec2 q = vec2(dot(to_d, right), dot(to_d, up)) / radius;
-	float rr = dot(q, q);
-	if (rr > 1.0) {
-		return 0.0;
-	}
-	// Borda do disco suave (antialiasing do limbo).
-	disk_mask = smoothstep(1.0, 0.93, rr);
+	// --- Coordenada do disco ------------------------------------------------
+	// `moon_scale` (0.75 .. 10.35) muda o TAMANHO aparente entre aparições.
+	// O teto alto é necessário para as escalas gigantes; o quad é o próprio
+	// céu (sky shader), então não há frustum culling nem far plane envolvidos.
+	float radius = 0.060 * clamp(moon_scale, 0.5, 20.0);
+	vec2 p = vec2(dot(to_d, right), dot(to_d, up)) / radius;
+	disk_p = p;                 // usado pelo halo, inclusive fora do disco
+	float r = length(p);
 
-	// --- Normal da esfera lunar no ponto visível -------------------------
-	// q é a posição no disco ([-1,1]); z aponta para o observador.
-	float nz = sqrt(max(0.0, 1.0 - rr));
-	vec3 n = normalize(vec3(q.x, q.y, nz));
-
-	// --- Direção do Sol no referencial da Lua ----------------------------
-	// k = cos(2π·fase) = (1 - 2·iluminação): +1 = Lua nova (Sol atrás da Lua),
-	// -1 = Lua cheia (Sol atrás do observador). A componente Z do Sol local é
-	// portanto -k (z aponta para o observador).
-	float k = cos(TAU * moon_phase);
-	// Componente lateral: crescente ilumina à direita, minguante à esquerda.
-	float side = (moon_phase < 0.5) ? 1.0 : -1.0;
-	vec3 sun_local = normalize(vec3(side * sqrt(max(0.0, 1.0 - k * k)), 0.0, -k));
-	// Inclina levemente o eixo de iluminação (evita terminador perfeitamente
-	// vertical, que parece artificial).
-	sun_local = normalize(sun_local + vec3(0.0, 0.10, 0.0));
-
-	float ndl = dot(n, sun_local);
-	// Terminador com penumbra pequena (a Lua não tem atmosfera: borda nítida).
-	float lit = smoothstep(-0.03, 0.07, ndl);
-
-	// --- Superfície: maria (manchas escuras) + crateras + limb -------------
-	// Coordenadas de superfície "achatadas" para não esticar no limbo.
-	vec2 surf = q * (0.65 + 0.35 * nz);
-	float maria = fbm(surf * 1.9 + 4.0);
-	float maria2 = fbm(surf * 4.3 + 9.0);
-	// Maria: grandes regiões mais escuras (basaltos), com bordas suaves.
-	float maria_mask = smoothstep(0.38, 0.70, maria * 0.75 + maria2 * 0.35);
-	// Maria bem mais escuras que os highlands (contraste visível após tonemap).
-	float albedo = mix(0.48, 1.0, 1.0 - maria_mask * 0.80);
-	// Terreno claro (highlands) com variação fina.
-	albedo *= mix(0.82, 1.0, fbm(surf * 11.0 + 2.0));
-
-	if (celestial_detail > 0.35) {
-		// Crateras em duas escalas (só no preset que liga o detalhe).
-		float c1 = crater_field(surf, 5.0);
-		float c2 = crater_field(surf * 1.7 + 13.0, 9.0);
-		float crater = (c1 + c2 * 0.6);
-		albedo *= 1.0 + crater * mix(0.12, 0.30, celestial_detail);
+	// --- Direção da LUZ (fase + inclinação) --------------------------------
+	// Referencial local da Lua: +Z aponta para o OBSERVADOR. Sendo φ = 2π·phase,
+	// a fração iluminada é f = (1 − cos φ)/2 e o ângulo de fase α obedece
+	// cos α = 2f − 1 = −cos φ. Logo L.z = cos α = −cos φ.
+	//
+	// INCLINAÇÃO: giramos L em torno do eixo de visão (z) por `moon_tilt_deg`.
+	// A fração iluminada NÃO muda (depende só de L.z), mas o eixo dos chifres
+	// sai da vertical.
+	//
+	// ATENÇÃO ao sinal: `sinA` é a RAIZ POSITIVA sqrt(1 − cosA²). Se usássemos
+	// `sin_phi` cru, ele fica NEGATIVO na minguante (phase > 0,5) e `L.y`
+	// inverteria — a minguante ficaria iluminada para CIMA. Com `sinA >= 0`,
+	// `L.y = −sinA·sin(θ)` é sempre ≤ 0 → lado iluminado voltado para BAIXO
+	// nas duas fases, como na foto de referência.
+	// O lado (esquerda/direita) continua vindo de `moon_lit_side * sin_phi`.
+	float phi = TAU * moon_phase;
+	float cos_phi = cos(phi);
+	float sin_phi = sin(phi);
+	float cosA = -cos_phi;
+	float sinA = sqrt(max(0.0, 1.0 - cosA * cosA));
+	float th = radians(moon_tilt_deg);
+	float ct = cos(th);
+	float st = sin(th);
+	vec3 L = normalize(vec3(moon_lit_side * sin_phi * ct,
+		-sinA * st,
+		cosA));
+	// Direção do lado iluminado no plano da tela (para o halo).
+	vec2 lxy = vec2(L.x, L.y);
+	if (dot(lxy, lxy) > 1e-6) {
+		lit_dir = normalize(lxy);
 	}
 
-	// Limb darkening: borda do disco levemente mais escura e fria.
-	float limb = mix(0.62, 1.0, pow(nz, 0.55));
+	if (r > 1.0) {
+		return vec3(0.0);
+	}
 
-	return lit * albedo * limb;
+	// --- Borda suavizada (~moon_edge_px pixels) ----------------------------
+	float edge = max(1e-4, moon_edge_px * 0.0011);
+	disk_mask = smoothstep(1.0, 1.0 - edge, r);
+
+	// --- Esfera reconstruída ----------------------------------------------
+	float z = sqrt(max(0.0, 1.0 - r * r));
+	vec3 n = normalize(vec3(p.x, p.y, z));
+
+	// UV no mapa (disco inscrito): +V desce na imagem.
+	vec2 uv = vec2(p.x, -p.y) * 0.5 + 0.5;
+
+	// --- Relevo: perturba a normal com o heightmap -------------------------
+	// `texel` vem da RESOLUÇÃO REAL da textura (1024 ou 2048), então o
+	// gradiente é o mesmo em qualquer tamanho de mapa.
+	vec2 tsz = vec2(textureSize(moon_height, 0));
+	float texel = 1.0 / max(tsz.x, 1.0);
+	vec3 nb = moon_perturb_normal(n, uv, texel, moon_relief * (0.25 + 0.75 * z));
+
+	// --- Terminador ---------------------------------------------------------
+	// Usa a normal GEOMÉTRICA `n` (esfera perfeita): com a perturbada, o ruído
+	// do heightmap cruzava o limiar pixel a pixel e o contorno saía pontilhado.
+	float ndl = dot(n, L);
+	float ndl_bump = dot(nb, L);
+	float lit = smoothstep(-0.08, 0.12, ndl);
+
+	// --- Albedo real (cinza neutro) ---------------------------------------
+	vec3 albedo = textureLod(moon_albedo, uv, 0.0).rgb;
+	albedo = min(albedo, vec3(moon_albedo_max));
+
+	// --- Sombreamento ------------------------------------------------------
+	// Lambertiano com piso, sobre a normal PERTURBADA: é aqui que o relevo das
+	// crateras aparece, e por ser multiplicativo não gera serrilhado.
+	float shade = mix(0.55, 1.0, clamp(ndl_bump, 0.0, 1.0));
+	float limb = mix(0.72, 1.0, pow(z, 0.45));
+
+	// --- Superfície iluminada ----------------------------------------------
+	vec3 col = albedo * lit * shade * limb;
+
+	// Earthshine: por padrão 0 → o lado escuro é EXATAMENTE o céu.
+	col += albedo * moon_color * moon_earthshine * (1.0 - lit);
+
+	// Máscara de luz: é o "alpha" da composição. 0 na lua nova e no lado
+	// escuro (pixel fica igual ao céu); 1 no disco iluminado.
+	disk_alpha = clamp(lit + moon_earthshine * (1.0 - lit), 0.0, 1.0);
+
+	return col;
 }
 
 // ============================================================ Estrelas =====
@@ -412,21 +508,39 @@ void sky() {
 		col += mix(sun_color, sunset_color, twilight * 0.85) * rays_amount * 0.16;
 	}
 
-	// --- Lua (disco com fase + halo discreto) ---------------------------
+	// --- Lua (disco com fase + halo direcional) -------------------------
 	vec3 mdir = normalize(moon_direction);
 	float moon_above = smoothstep(-0.03, 0.05, mdir.y);
-	float md = distance(d, mdir);
 	float disk_mask = 0.0;
-	float surf = moon_surface(d, disk_mask);
-	float moon_disk = surf * disk_mask * moon_above * moon_brightness;
-	// Halo lunar: bem mais discreto que o solar (a Lua não tem atmosfera densa,
-	// mas há um leve espalhamento atmosférico da Terra).
-	float moon_halo = exp(-md * 22.0) * 0.45 + exp(-md * 6.0) * 0.10;
-	moon_halo *= moon_above * moon_brightness;
-	// O disco NÃO deve estourar para branco puro: mantém a textura (maria,
-	// crateras, limb) visível mesmo após o tonemap filmico + bloom. O brilho
-	// do luar direcional (MoonLight) cuida da iluminação do cenário.
-	col += moon_color * (moon_disk * 0.78 + moon_halo * 0.5);
+	vec2 disk_p = vec2(0.0);
+	vec2 lit_dir = vec2(0.0);
+	float disk_alpha = 0.0;
+	vec3 surf_col = moon_surface(d, disk_mask, disk_p, lit_dir, disk_alpha);
+	// Fração iluminada da fase (0 nova .. 1 cheia) — usada no halo.
+	float moon_illum = clamp((1.0 - cos(TAU * moon_phase)) * 0.5, 0.0, 1.0);
+	// Oclusão atmosférica: nuvens/neblina/chuva escondem a Lua.
+	float moon_vis = clamp(1.0 - moon_occlusion, 0.0, 1.0);
+
+	// COMPOSIÇÃO POR ALPHA PRÉ-MULTIPLICADO (equivalente a One / OneMinusSrcAlpha):
+	//     cor_final = céu·(1 − a) + superfície·a ,  a = máscara_de_luz·disco
+	// Onde a = 0 (lua nova, lado escuro) o pixel é EXATAMENTE o céu — as
+	// estrelas continuam visíveis e não sobra contorno nenhum. Onde a = 1
+	// (disco iluminado) a Lua cobre o céu, como um corpo sólido real.
+	float a = disk_alpha * disk_mask * moon_above * moon_vis;
+	col = col * (1.0 - a) + surf_col * a;
+
+	// HALO direcional: nasce SÓ do lado iluminado.
+	// `halo_ring` vale 0 dentro do disco e cai até 1.3R; `dir_f` vale 1 na
+	// direção da luz e 0 no lado oposto — nunca um anel circular completo.
+	float rr = length(disk_p);
+	float halo_ring = smoothstep(1.0, 1.05, rr) * (1.0 - smoothstep(1.05, 1.35, rr));
+	float dir_f = 1.0;
+	if (dot(lit_dir, lit_dir) > 1e-6 && rr > 1e-5) {
+		dir_f = smoothstep(-0.15, 0.80, dot(disk_p / rr, lit_dir));
+	}
+	float moon_halo = halo_ring * moon_halo_strength * moon_above * moon_vis
+		* moon_illum * dir_f;
+	col += moon_color * moon_halo;
 
 	// --- Nuvens procedurais (duas camadas, quatro morfologias) -----------
 	if (up > -0.02) {

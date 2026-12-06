@@ -120,7 +120,29 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed("moon_phase_cycle"):
-		_cycle_moon_phase()
+		# SHIFT+L cicla a ESCALA aparente (modo debug da Lua); L cicla a fase.
+		if event is InputEventKey and (event as InputEventKey).shift_pressed:
+			_cycle_moon_scale()
+		else:
+			_cycle_moon_phase()
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventKey and event.pressed and not event.echo \
+			and (event as InputEventKey).keycode == KEY_K:
+		# K = mede numericamente a fração iluminada da fase atual.
+		_measure_moon_phase()
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventKey and event.pressed and not event.echo \
+			and (event as InputEventKey).keycode == KEY_J:
+		# J = cicla a inclinação do eixo dos chifres.
+		_cycle_moon_tilt()
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventKey and event.pressed and not event.echo \
+			and (event as InputEventKey).keycode == KEY_O:
+		# O = simula 10.000 sorteios de escala e loga as frequências.
+		_simulate_moon_scales()
 		get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed("graphics_cycle"):
@@ -201,16 +223,194 @@ func _cycle_weather() -> void:
 		_world.day_night.current_hour() if _world.day_night else 12.0)
 
 
-## Avança a fase lunar entre as QUATRO fases principais
+## Cicla entre as QUATRO fases principais da Lua
 ## (nova → crescente → cheia → minguante).
+##
+## Importante: percorre `CelestialSystem.main_phases()`, NÃO `phase + 0.25`.
+## Somar 0,25 gera 0 · 0,25 · 0,50 · 0,75 — e 0,25 NÃO é a crescente de 18%,
+## é exatamente meio disco (f = (1−cos(π/2))/2 = 0,50). Era essa a origem do
+## "meio disco" observado no modo debug.
 func _cycle_moon_phase() -> void:
 	if _world == null or _world.atmosphere == null:
 		return
 	var atmo: AtmosphereController = _world.atmosphere
 	atmo.set_manual(true)
-	var next := fposmod(atmo.moon_phase() + 0.25, 1.0)
+	var phases := CelestialSystem.main_phases()
+	var cur := atmo.moon_phase()
+	# Acha a fase principal mais próxima e avança uma.
+	var idx := 0
+	var best := 99.0
+	for i in phases.size():
+		var d := absf(phases[i] - cur)
+		d = minf(d, absf(phases[i] - cur + 1.0))
+		d = minf(d, absf(phases[i] - cur - 1.0))
+		if d < best:
+			best = d
+			idx = i
+	var next := float(phases[(idx + 1) % phases.size()])
 	atmo.set_moon_phase(next)
 	_flash_time_notice("Lua: " + CelestialSystem.phase_name(next),
+		_world.day_night.current_hour() if _world.day_night else 0.0)
+
+
+## Cicla a escala APARENTE da Lua entre 0,75x · 1,00x · 1,35x (modo debug).
+## Shift+L. Volta ao sorteio por noite depois do último valor.
+func _cycle_moon_scale() -> void:
+	if _world == null or _world.atmosphere == null:
+		return
+	var atmo: AtmosphereController = _world.atmosphere
+	# Percorre a faixa normal e TODAS as escalas grandes, depois volta ao
+	# sorteio automático (0).
+	#
+	# IMPORTANTE: usamos um ÍNDICE próprio, não `moon_scale()`. No estado
+	# automático `moon_scale()` devolve a escala SORTEADA da noite (ex.: 2,35),
+	# então procurar "a mais próxima" fazia o ciclo pular 0,75 / 1,00 / 1,35
+	# e saltar direto para 3,35. Com o índice, o ciclo percorre TODAS as
+	# escalas em ordem, uma por vez.
+	var options := [0.75, 1.0, 1.35, 2.35, 3.35, 4.35, 5.35, 0.0]
+	_moon_scale_cycle_idx = (_moon_scale_cycle_idx + 1) % options.size()
+	var next := float(options[_moon_scale_cycle_idx])
+	atmo.set_moon_scale(next)
+	var label := "automática" if next <= 0.0 else "%.2fx" % next
+	_flash_time_notice("Escala da Lua: " + label,
+		_world.day_night.current_hour() if _world.day_night else 0.0)
+
+
+## Índice atual do ciclo Shift+L (próprio, independente da escala sorteada).
+var _moon_scale_cycle_idx: int = -1
+
+
+## Cicla a INCLINAÇÃO do eixo dos chifres: 0° → 15° → ... → 60° → sorteio.
+## Tecla J.
+func _cycle_moon_tilt() -> void:
+	if _world == null or _world.atmosphere == null:
+		return
+	var atmo: AtmosphereController = _world.atmosphere
+	var options := [0.0, 15.0, 30.0, 40.0, 50.0, 60.0, -1.0]
+	var cur := atmo.moon_tilt()
+	var idx := 0
+	var best := 999.0
+	for i in options.size():
+		var o := float(options[i])
+		var d := absf(o - cur) if o >= 0.0 else absf(cur - 40.0)
+		if d < best:
+			best = d
+			idx = i
+	var next := float(options[(idx + 1) % options.size()])
+	atmo.set_moon_tilt(next)
+	var label := "sorteio (30°–50°)" if next < 0.0 else "%.0f°" % next
+	_flash_time_notice("Inclinação da Lua: " + label,
+		_world.day_night.current_hour() if _world.day_night else 0.0)
+
+
+## Modo debug (tecla K): mede NUMERICAMENTE a fase inclinada.
+##
+## Reproduz a geometria do shader em CPU (esfera reconstruída + L com
+## inclinação) e mede:
+##   • fração iluminada  → ~18% na crescente/minguante, com QUALQUER theta;
+##   • ângulo do eixo dos chifres → deve bater com theta.
+func _measure_moon_phase() -> void:
+	if _world == null or _world.atmosphere == null:
+		return
+	var atmo: AtmosphereController = _world.atmosphere
+	var phase := atmo.moon_phase()
+	var side: float = atmo.config.moon_lit_side
+	var tilt := atmo.moon_tilt()
+	var phi := TAU * phase
+	# L idêntico ao shader: L = (lado·sinφ·cosθ, −sinA·sinθ, −cosφ).
+	var cosA := -cos(phi)
+	var sinA := sqrt(maxf(0.0, 1.0 - cosA * cosA))
+	var th := deg_to_rad(tilt)
+	var light := Vector3(side * sin(phi) * cos(th), -sinA * sin(th), cosA).normalized()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 12345
+	var samples := 10000
+	var inside := 0
+	var lit := 0
+	var sx := 0.0
+	var sy := 0.0
+	for i in samples:
+		var px := rng.randf_range(-1.0, 1.0)
+		var py := rng.randf_range(-1.0, 1.0)
+		var r2 := px * px + py * py
+		if r2 > 1.0:
+			continue
+		inside += 1
+		var n := Vector3(px, py, sqrt(maxf(0.0, 1.0 - r2)))
+		var ndl := n.dot(light)
+		var t := clampf((ndl + 0.08) / 0.20, 0.0, 1.0)
+		var s := t * t * (3.0 - 2.0 * t)
+		if s > 0.35:
+			lit += 1
+			sx += px
+			sy += py
+	var frac := float(lit) / float(maxi(inside, 1))
+	var expected := (1.0 - cos(phi)) * 0.5
+	# Ângulo do eixo dos chifres: o eixo é PERPENDICULAR à direção da luz
+	# projetada na tela. Medimos o ângulo do eixo em relação à vertical.
+	var lxy := Vector2(light.x, light.y)
+	var horn_axis_deg := 0.0
+	if lxy.length() > 1e-5:
+		var perp := Vector2(-lxy.y, lxy.x).normalized()
+		horn_axis_deg = rad_to_deg(atan2(perp.x, perp.y))
+		horn_axis_deg = absf(horn_axis_deg)
+		if horn_axis_deg > 90.0:
+			horn_axis_deg = 180.0 - horn_axis_deg
+	var light_down := light.y < 0.0
+	print("[LUA] fase=%.6f (%s) theta=%.0f° · amostras=%d" % [
+		phase, CelestialSystem.phase_name(phase), tilt, inside])
+	print("[LUA] iluminado=%.2f%% (esperado %.1f%%) · eixo_chifres=%.1f° (theta=%.0f°) · luz_para_baixo=%s" % [
+		frac * 100.0, expected * 100.0, horn_axis_deg, tilt,
+		"SIM" if light_down else "NAO"])
+	var ok := true
+	if expected < 0.05:
+		ok = frac < 0.03
+	elif expected < 0.35:
+		# A fração tem de ficar ~18% em QUALQUER theta. O "luz para baixo" só
+		# se aplica quando há inclinação (theta=0 é o eixo vertical legado).
+		ok = frac >= 0.15 and frac <= 0.21
+		if tilt > 5.0:
+			ok = ok and light_down
+	else:
+		ok = frac > 0.97
+	print("[LUA] %s" % ("OK" if ok else "FALHOU — fora da faixa esperada"))
+	_flash_time_notice("Lua: %.1f%% iluminada" % (frac * 100.0),
+		_world.day_night.current_hour() if _world.day_night else 0.0)
+
+
+## Simula 10.000 sorteios de escala e compara com a tabela alvo (tecla O).
+##
+## Serve para provar que a distribuição ponderada está correta: a faixa
+## 0,75–1,35 deve ficar em ~55% e cada escala grande no seu peso.
+func _simulate_moon_scales() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261206
+	var n := 10000
+	var normal := 0
+	var big := {}
+	for entry in CelestialSystem.MOON_BIG_SCALES:
+		big[float(entry[0])] = 0
+	for i in n:
+		var s := CelestialSystem.scale_from_unit(rng.randf())
+		if s < 2.0:
+			normal += 1
+		else:
+			if big.has(s):
+				big[s] += 1
+	print("[LUA-ESCALA] %d sorteios · faixa normal 0.75-1.35 = %.1f%% (alvo 55%%)" % [
+		n, 100.0 * float(normal) / float(n)])
+	var ok := true
+	if absf(100.0 * float(normal) / float(n) - 55.0) > 3.0:
+		ok = false
+	for entry in CelestialSystem.MOON_BIG_SCALES:
+		var s := float(entry[0])
+		var want := float(entry[1])
+		var got := 100.0 * float(big[s]) / float(n)
+		if absf(got - want) > 1.5:
+			ok = false
+		print("[LUA-ESCALA] %5.2fx = %4.1f%% (alvo %4.1f%%)" % [s, got, want])
+	print("[LUA-ESCALA] %s" % ("OK" if ok else "FALHOU — distribuição fora da tabela"))
+	_flash_time_notice("Sorteio de escalas: %s" % ("OK" if ok else "FALHOU"),
 		_world.day_night.current_hour() if _world.day_night else 0.0)
 
 
@@ -340,9 +540,10 @@ func _update_debug() -> void:
 	if _world != null and _world.atmosphere != null:
 		var atmo: AtmosphereController = _world.atmosphere
 		lines.append("Clima: %s" % atmo.weather_label())
-		lines.append("Lua: %s (%.0f%% iluminada)" % [
+		lines.append("Lua: %s (%.0f%% iluminada · %.2fx)" % [
 			atmo.moon_phase_name(),
-			atmo.moon_phase_illumination() * 100.0])
+			atmo.moon_phase_illumination() * 100.0,
+			atmo.moon_scale()])
 		lines.append("Sol %.2f · Lua %.2f · Chuva %.2f" % [
 			atmo.sun_energy(), atmo.moon_energy(), atmo.rain_intensity()])
 	if _world != null and _world.graphics != null:

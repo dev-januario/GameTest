@@ -11,3 +11,6 @@
 # Bundle de CAs limpo (gerado por tools/fix-ca-bundle.sh) e override do Godot
 /.cache/
 /override.cfg
+
+# Capturas de documentação: não precisam de import do Godot
+/docs/capturas/*.import
