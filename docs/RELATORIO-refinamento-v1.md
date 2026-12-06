@@ -12,6 +12,7 @@ color grading, ciclo solar, relógio, clima, cenário urbano e arquitetura geral
 | Item | Antes (v0.9) | Depois |
 | --- | --- | --- |
 | Luz dos postes atravessando paredes | Sim (sombras desligadas + halos sem depth test) | **Não** — sombras reais + halo ocluído |
+| Halo dos postes / sombras no chão | Quadrado sólido no ar + bloco escuro retangular | **Não** — halo radial suave, pisos e luminária fora da projeção de sombra |
 | Fases lunares | 8 fases, disco estourado em branco | **4 fases** com textura, maria e crateras |
 | Nuvens | Blocos/raios radiais, formatos artificiais | Formas orgânicas, 4 morfologias, iluminação por horário |
 | Sol | Esfera branca | Disco com gradiente, halo 2 escalas, raios coerentes |
@@ -57,6 +58,36 @@ color grading, ciclo solar, relógio, clima, cenário urbano e arquitetura geral
 - **Halo do difusor** passou a respeitar a profundidade (`no_depth_test = false`).
 - **Intensidade e alcance preservados** (energia 16, alcance 19 m) — a solução não reduz a luz.
 - **Orçamento por preset:** Econômico 2 · Equilibrado 4 · Alto 8 (com atlas posicional 2048/4096/4096).
+
+### 3.1b. Correção pós-relatório — halos quadrados e sombras estranhas
+
+Duas falhas visuais reportadas depois da v1.0, ambas reproduzidas por sonda e corrigidas:
+
+**1) Halo dos postes aparecia como um QUADRADO sólido pálido.**
+O material do halo usava `TRANSPARENCY_ALPHA` + `BLEND_MODE_ADD` com uma textura radial
+cujo falloff estava no canal **alfa**. Neste renderer **Compatibility o blending aditivo
+IGNORA o alfa do material**: o quad de 2,2 m era desenhado como um retângulo opaco de cor
+âmbar flutuando no ar (visível nos dois prints do relato).
+
+- O falloff radial agora vai no próprio **RGB da textura** (branco no centro → **preto** nas
+  bordas; preto não soma nada em blending aditivo) e a transparência fica **DESLIGADA**.
+- O halo continua sendo um billboard, respeita a profundidade (não atravessa fachadas) e não
+  escreve profundidade (`depth_draw_disabled`), então não oclui o difusor emissivo.
+- A intensidade (rampa do anoitecer) é aplicada no RGB, não no alfa.
+
+**2) Bloco escuro retangular no chão sob os postes.**
+Duas fontes de sombra espúria, ambas eliminadas no construtor do cenário:
+
+- **Auto-sombreamento do piso (shadow acne).** Os tiles de asfalto/calçada/canteiro/
+  ciclovia/praça projetavam sombra em si mesmos com as SpotLights quase verticais dos
+  postes, escurecendo um retângulo do tamanho do tile. Esses pisos (e as marcações/meio-fios)
+  agora têm `cast_shadow = OFF` — continuam **recebendo** luz normalmente.
+- **O housing da luminária bloqueava a própria luz.** A `SpotLight3D` nasce praticamente
+  dentro do corpo da luminária, a poucos centímetros do difusor; com `cast_shadow` ligado, a
+  caixa do housing projetava no chão um retângulo escuro de borda dura logo abaixo do poste.
+  Como a fonte é o próprio difusor, `lamp_pole` e `lamp_lens` também ficaram fora da projeção
+  de sombra. A sombra útil (luz atravessando paredes/árvores) segue intacta — provado por
+  `validate_occlusion.gd` (0,70 → 0,00).
 
 **Prova automatizada** (`tools/validate_occlusion.gd`, mede pixels):
 
@@ -134,13 +165,18 @@ color grading, ciclo solar, relógio, clima, cenário urbano e arquitetura geral
 | --- | --- | --- |
 | Fundação (cena, física, HUD) | — | OK |
 | Movimentação | 198 | OK |
-| Cenário (dados + geometria) | 58 | OK |
+| Cenário (dados + geometria) | 60 | OK |
 | Runtime do cenário | 30 | OK |
 | Escala de tempo / ciclo dia-noite | 22 | OK |
-| Sistema atmosférico | 76 | OK |
+| Sistema atmosférico | 81 | OK |
 | Oclusão gráfica dos postes | 3 | OK (pulado em headless) |
 
 **Novas verificações de aceitação:**
+
+- 42–43 (cenário): pisos não projetam sombra própria (acne) e a luminária não bloqueia a
+  própria luz — travas de regressão para o bloco escuro sob os postes.
+- 58b–58c (atmosfera): halo sem transparência por alfa (Compatibility ignora alfa em ADD) e
+  textura com falloff radial no RGB (borda escura, centro claro) — trava do halo quadrado.
 
 - 47–55: vegetação (nenhuma árvore em casa/pista, flutuando ou enterrada; variedade; agrupamento).
 - 64–67: orçamento de sombras, halos com depth test, todas as luminárias acesas à noite.
@@ -209,7 +245,6 @@ Medido com `tools/measure_performance.gd` (vsync desligado, Iris Xe):
 - `tools/validate_occlusion.gd`, `tools/capture_refinement.gd`, `tools/capture_moon.gd` — novos.
 - `run_tests.sh` — inclui a suíte de oclusão.
 
-
 ---
 
 ## 9. Revisão (feedback do usuário) — raios solares e excesso de climas
@@ -220,6 +255,7 @@ Medido com `tools/measure_performance.gd` (vsync desligado, Iris Xe):
 
 **Causa raiz (investigada por isolamento sistemático):** não era o god ray. Era a
 combinação de:
+
 1. **`glow_bloom = 0.10`** no Environment — esse parâmetro soma um borrão da CENA
    INTEIRA e amplificava o disco do Sol em um leque;
 2. **banda de crepúsculo larga** no sky shader — o `mix` com `sunset_color` usava lobo
@@ -228,6 +264,7 @@ combinação de:
 3. **halo solar amplo** (`exp(-sd*5.5)`) e disco em HDR alto (2.6), que o bloom inflava.
 
 **Correções:**
+
 - `glow_bloom = 0` em todos os presets; `glow_hdr_scale` 0.90–1.0 e limiar 1.20–1.40.
 - Disco solar com energia 0.85 (abaixo do limiar de bloom) e halo em duas escalas
   curtas (`exp(-sd*90)` + `exp(-sd*22)`).
@@ -249,7 +286,7 @@ nebulosa…). Isso gerava a sensação de "muitos cenários" e céu quase sempre
 **Novo catálogo — 12 condições, 6 por período (referência GTA San Andreas / GTA IV):**
 
 | Dia | Noite |
-|---|---|
+| --- | --- |
 | Céu limpo | Noite estrelada |
 | Parcialmente nublado | Noite parcialmente nublada |
 | Nublado | Noite nublada |
@@ -276,7 +313,7 @@ nebulosa…). Isso gerava a sensação de "muitos cenários" e céu quase sempre
 ### 9.4. Desempenho após a revisão (Iris Xe, vsync off, sem processos concorrentes)
 
 | Preset | FPS (spawn / cruzamento / aéreo) | Prims |
-|---|---|---|
+| --- | --- | --- |
 | Econômico | 60 / 60 / 60 (cap) | ~129k |
 | Equilibrado | 167 / 175 / 159 | ~132k |
 | **Alto** | **109 / 116 / 114** | ~216k |
@@ -285,5 +322,6 @@ nebulosa…). Isso gerava a sensação de "muitos cenários" e céu quase sempre
 > para ~50 FPS. Com a máquina livre, o preset Alto mantém 109–116 FPS.
 
 ### 9.5. Testes
+
 - `./run_tests.sh`: **7 suítes, 0 falhas** (atmosfera com 79 verificações).
 - Novas verificações: catálogo enxuto (6+6=12, ≤14) e céu limpo realmente aberto.

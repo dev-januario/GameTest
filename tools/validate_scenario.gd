@@ -299,6 +299,30 @@ func _test_geometry_integrity() -> void:
 	# nós sobe por isso, mas segue controlado (não há milhares de objetos).
 	_check(int(_builder.stats.get("draw_nodes", 0)) <= 260,
 		"41. Geometria organizada em nós controlados (%d draw nodes)" % int(_builder.stats.get("draw_nodes", 0)))
+	# Sombras dos postes: NEM o piso NEM a própria luminária podem projetar
+	# sombra. O piso se auto-sombreava (shadow acne → bloco escuro do tamanho
+	# do tile) e o housing da luminária projetava um retângulo escuro sob o
+	# poste, porque a SpotLight nasce praticamente dentro dele.
+	var floor_casters := 0
+	var lamp_casters := 0
+	for c in _builder.root.get_children():
+		if not (c is MeshInstance3D):
+			continue
+		var mi := c as MeshInstance3D
+		if mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+			continue
+		var n := String(mi.name)
+		if n.begins_with("M_asphalt") or n.begins_with("M_sidewalk") \
+				or n.begins_with("M_median") or n.begins_with("M_bike") \
+				or n.begins_with("M_curb") or n.begins_with("M_ground") \
+				or n.begins_with("M_plaza") or n.begins_with("M_mark"):
+			floor_casters += 1
+		elif n.begins_with("M_lamp_pole") or n.begins_with("M_lamp_lens"):
+			lamp_casters += 1
+	_check(floor_casters == 0,
+		"42. Pisos não projetam sombra própria (acne: %d)" % floor_casters)
+	_check(lamp_casters == 0,
+		"43. Luminária não bloqueia a própria luz (%d)" % lamp_casters)
 
 
 # --------------------------------------------------------- Vegetação ------

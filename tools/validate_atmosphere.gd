@@ -448,6 +448,28 @@ func _test_visual_refinement() -> void:
 	_check(lights._halos.size() >= ScenarioPlan.lamp_specs().size(),
 		"58. Halos luminosos por poste (%d)" % lights._halos.size())
 
+	# ---- Halo: falloff no RGB, NUNCA no alpha (renderer Compatibility) ---
+	# Em `BLEND_MODE_ADD` o Compatibility IGNORA o canal alfa do material.
+	# Com o falloff no alpha, o quad radial virava um QUADRADO SÓLIDO pálido
+	# no ar (o defeito relatado). O falloff precisa estar no RGB da textura e
+	# a transparência precisa ficar DESLIGADA.
+	var halo_mat := (lights._halos[0] as MeshInstance3D).material_override as StandardMaterial3D
+	_check(halo_mat != null and halo_mat.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED,
+		"58b. Halo sem transparência por alpha (Compatibility ignora alpha em ADD)")
+	var halo_tex := halo_mat.albedo_texture if halo_mat != null else null
+	var halo_edges_dark := false
+	var halo_center_bright := false
+	if halo_tex != null:
+		var himg := halo_tex.get_image()
+		var hw := himg.get_width()
+		var hh := himg.get_height()
+		var corner := himg.get_pixel(0, 0)
+		var center := himg.get_pixel(hw / 2, hh / 2)
+		halo_edges_dark = corner.r < 0.02 and corner.g < 0.02 and corner.b < 0.02
+		halo_center_bright = center.r > 0.9 and center.g > 0.9 and center.b > 0.9
+	_check(halo_edges_dark and halo_center_bright,
+		"58c. Halo com falloff radial no RGB (borda escura, centro claro)")
+
 	# Geometria: copas com normais suavizadas (menos facetadas).
 	# As copas agora vivem em Scenario/Vegetation (uma malha por variante de cor).
 	var veg := _world.get_node_or_null("Scenario/Vegetation")

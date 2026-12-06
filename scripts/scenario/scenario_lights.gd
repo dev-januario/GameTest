@@ -157,23 +157,34 @@ func _build_lights() -> void:
 
 
 ## Material do halo: billboard aditivo, sem sombra, sempre de frente.
+##
+## IMPORTANTE (renderer Compatibility): com `BLEND_MODE_ADD` esta build IGNORA
+## o canal ALFA do material. Um quad com textura de alpha radial (como era
+## antes) não suaviza a borda — ele é desenhado como um QUADRADO SÓLIDO pálido
+## flutuando no ar. Por isso o falloff radial vai no próprio RGB da textura
+## (preto nas bordas, que não soma nada em blending aditivo) e a transparência
+## fica DESLIGADA.
 func _build_halo_material() -> void:
 	_halo_mat = StandardMaterial3D.new()
 	_halo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 	_halo_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	_halo_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	_halo_mat.albedo_color = Color(1.0, 0.82, 0.5, 0.0)
+	_halo_mat.albedo_color = Color(1.0, 0.82, 0.5, 1.0)
 	# Teste de profundidade LIGADO: o halo é um brilho no ar ao redor do
 	# difusor e precisa ser ocluído por fachadas/muros. Sem isso, ele aparecia
-	# como um ponto branco "atravessando" as paredes.
+	# como um ponto branco "atravessando" as paredes. Não ESCREVE profundidade
+	# para não ocluir o difusor emissivo nem as superfícies atrás dele.
 	_halo_mat.no_depth_test = false
+	_halo_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	_halo_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	# Textura radial suave (gerada uma vez) para um halo redondo.
 	_halo_mat.albedo_texture = _make_halo_texture()
 
 
-## Gera uma textura radial (brilho no centro, transparente nas bordas).
+## Gera uma textura radial com o falloff no RGB (branco no centro → PRETO nas
+## bordas). Em blending aditivo, preto não soma nada, então as bordas somem
+## suavemente sem depender do canal alfa (que é ignorado no Compatibility).
 func _make_halo_texture() -> Texture2D:
 	var size := 64
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
@@ -182,8 +193,8 @@ func _make_halo_texture() -> Texture2D:
 		for x in size:
 			var d := Vector2(float(x) - c, float(y) - c).length() / c
 			var a := clampf(1.0 - d, 0.0, 1.0)
-			a = a * a  # queda suave
-			img.set_pixel(x, y, Color(1, 1, 1, a))
+			a = a * a * a  # queda suave e contida
+			img.set_pixel(x, y, Color(a, a, a, 1.0))
 	return ImageTexture.create_from_image(img)
 
 
@@ -235,9 +246,11 @@ func _apply_night_state() -> void:
 		l.light_energy = LIGHT_ENERGY * _intensity
 	for h in _halos:
 		h.visible = _is_night
-	# Todos os halos compartilham o mesmo material: ajusta o alpha uma vez.
+	# Todos os halos compartilham o mesmo material: a intensidade é aplicada
+	# no RGB (o alfa não é usado — ver `_build_halo_material`).
 	if _halo_mat != null:
-		_halo_mat.albedo_color = Color(1.0, 0.82, 0.5, 0.55 * _intensity)
+		var k := 1.0 * _intensity
+		_halo_mat.albedo_color = Color(1.0 * k, 0.82 * k, 0.5 * k, 1.0)
 
 
 func _compute_is_night() -> bool:

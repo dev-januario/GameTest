@@ -1204,14 +1204,40 @@ const SURFACE_TILE_SIZE := {
 	"plaza": 10.0,
 }
 
+## Superfícies horizontais que RECEBEM luz dos postes mas NÃO devem projetar
+## sombra. Elas são geometria de chão praticamente plana e, com as SpotLights
+## dos postes quase verticais, se AUTO-SOMBREAVAM (shadow acne): a poça de luz
+## ganhava um bloco escuro retangular do tamanho do tile. Desligar o
+## `cast_shadow` delas elimina o artefato e não muda nada do que se espera
+## (mastro, luminária, árvores, carros e casas continuam projetando sombra no
+## chão). Marcações e meios-fios entram junto: são planos e também acneavam.
+const SURFACE_NO_CAST_SHADOW := [
+	"ground", "asphalt", "asphalt_avenue", "sidewalk", "curb", "median",
+	"median_walk", "bike", "plaza", "mark_white", "mark_yellow", "path",
+]
+
+## Geometria da ILUMINAÇÃO PÚBLICA que não deve projetar sombra.
+##
+## A SpotLight de cada poste nasce praticamente DENTRO do corpo da luminária
+## (o difusor está a poucos centímetros da luz). Com `cast_shadow` ligado, o
+## housing — que é uma caixa retangular — projetava no chão um RETÂNGULO
+## escuro enorme e de borda dura logo abaixo do poste, que é a "sombra
+## estranha" relatada. Como a fonte de luz é o próprio difusor, o corpo do
+## poste não pode bloquear a própria luz; portanto mastro e difusor ficam
+## fora da projeção de sombra. A sombra útil (luz atravessando fachadas,
+## árvores etc.) continua funcionando normalmente.
+const LAMP_NO_CAST_SHADOW := ["lamp_pole", "lamp_lens"]
+
 func _commit_meshes() -> void:
 	for key in _meshes.keys():
 		var sm: ScenarioMesh = _meshes[key]
 		if sm.is_empty():
 			continue
 		var mat: Material = _mats.get(key, null)
+		var no_cast := SURFACE_NO_CAST_SHADOW.has(String(key)) \
+			or LAMP_NO_CAST_SHADOW.has(String(key))
 		if SURFACE_TILE_SIZE.has(key):
-			_commit_tiled(String(key), sm, mat, float(SURFACE_TILE_SIZE[key]))
+			_commit_tiled(String(key), sm, mat, float(SURFACE_TILE_SIZE[key]), no_cast)
 		else:
 			# Folhagem (copas) usa normais suavizadas para forma orgânica; o
 			# restante mantém normais planas (estruturas com arestas vivas).
@@ -1220,13 +1246,16 @@ func _commit_meshes() -> void:
 			mi.name = "M_" + String(key)
 			mi.mesh = mesh
 			mi.material_override = mat
+			if no_cast:
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			root.add_child(mi)
 			stats["draw_nodes"] += 1
 			stats["triangles"] += mesh.get_faces().size() / 3
 
 
 ## Emite uma malha em tiles (grade XZ) — cada tile é um MeshInstance3D.
-func _commit_tiled(key: String, sm: ScenarioMesh, mat: Material, tile: float) -> void:
+func _commit_tiled(key: String, sm: ScenarioMesh, mat: Material, tile: float,
+		no_cast_shadow: bool = false) -> void:
 	var tiles := sm.commit_tiled(tile)
 	for i in tiles.size():
 		var t: Dictionary = tiles[i]
@@ -1234,6 +1263,8 @@ func _commit_tiled(key: String, sm: ScenarioMesh, mat: Material, tile: float) ->
 		mi.name = "M_%s_t%d" % [key, i]
 		mi.mesh = t["mesh"]
 		mi.material_override = mat
+		if no_cast_shadow:
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(mi)
 		stats["draw_nodes"] += 1
 		stats["triangles"] += (t["mesh"] as ArrayMesh).get_faces().size() / 3
