@@ -9,6 +9,13 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# Corrige os avisos "Unicode parsing error ... Invalid UTF-8 leading byte" que o
+# Godot imprime ao ler o bundle de CAs do sistema (certificados DER embutidos).
+# Idempotente e silencioso quando não há nada a corrigir.
+if [[ -x tools/fix-ca-bundle.sh ]]; then
+        tools/fix-ca-bundle.sh || true
+fi
+
 # Localiza o Godot: variável GODOT, PATH, ou o binário baixado nesta máquina.
 find_godot() {
 	if [[ -n "${GODOT:-}" ]]; then echo "$GODOT"; return; fi

@@ -8,3 +8,6 @@
 /export/
 *.pck
 *.zip
+# Bundle de CAs limpo (gerado por tools/fix-ca-bundle.sh) e override do Godot
+/.cache/
+/override.cfg

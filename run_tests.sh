@@ -19,6 +19,12 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 
+# Corrige os avisos "Unicode parsing error ... Invalid UTF-8 leading byte"
+# (bundle de CAs do sistema com certificados DER). Idempotente.
+if [[ -x tools/fix-ca-bundle.sh ]]; then
+        tools/fix-ca-bundle.sh || true
+fi
+
 find_godot() {
         if [[ -n "${GODOT:-}" ]]; then echo "$GODOT"; return; fi
         if command -v godot >/dev/null 2>&1; then command -v godot; return; fi
