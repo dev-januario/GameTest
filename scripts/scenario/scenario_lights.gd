@@ -68,6 +68,17 @@ var day_night: DayNightCycle
 
 ## Uma luz persistente por luminária (mesma ordem de `ScenarioPlan.lamp_specs`).
 var _lights: Array[SpotLight3D] = []
+
+## Luzes que PODEM receber sombra pelo orçamento.
+##
+## O `IntersectionFill` fica FORA: ele existe para preencher o vão central com
+## luz suave e NUNCA deve projetar sombra. Como ele fica em (0, 12, 0), está
+## sempre entre as luzes mais próximas do jogador no cruzamento; se entrasse no
+## orçamento ganharia sombra e, por ser um cone muito aberto (64°) e alto,
+## espalharia o shadow map por uma área enorme — texels grandes projetados no
+## asfalto plano, que aparecem como MANCHAS RETANGULARES no chão do cruzamento
+## e mudam conforme o jogador se move.
+var _shadowable: Array[SpotLight3D] = []
 ## Halos luminosos (billboards aditivos) por luminária.
 var _halos: Array[MeshInstance3D] = []
 ## Posições das luminárias (para sombras dinâmicas opcionais).
@@ -129,6 +140,7 @@ func _build_lights() -> void:
 		l.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
 		add_child(l)
 		_lights.append(l)
+		_shadowable.append(l)
 
 		# Halo luminoso (billboard aditivo) no difusor: dá a "dispersão"
 		# atmosférica visível mesmo sem neblina volumétrica (Compatibility).
@@ -154,6 +166,7 @@ func _build_lights() -> void:
 	add_child(center)
 	_lights.append(center)
 	_heads.append(Vector3(0.0, 12.0, 0.0))
+	# NÃO entra em `_shadowable`: ver comentário na declaração do array.
 
 
 ## Material do halo: billboard aditivo, sem sombra, sempre de frente.
@@ -296,8 +309,16 @@ func _process(_delta: float) -> void:
 ## e perto (onde o problema "luz atravessando parede" aparece) ela existe.
 func _update_shadow_assignments() -> void:
 	var budget := maxi(0, shadow_budget)
-	if budget == 0 or _lights.is_empty():
-		for l in _lights:
+
+	# IMPORTANTE: o `IntersectionFill` NUNCA projeta sombra (ver `_shadowable`).
+	# Garantir isso aqui, além de excluí-lo do orçamento, blinda o estado caso
+	# algo externo mexa na flag.
+	for l in _lights:
+		if not _shadowable.has(l):
+			l.shadow_enabled = false
+
+	if budget == 0 or _shadowable.is_empty():
+		for l in _shadowable:
 			l.shadow_enabled = false
 		return
 	# Origem de referência: jogador (ou câmera) — nunca altera o estado lógico.
@@ -307,14 +328,15 @@ func _update_shadow_assignments() -> void:
 		ref = (player as Node3D).global_position
 	elif is_inside_tree() and get_viewport() != null and get_viewport().get_camera_3d() != null:
 		ref = get_viewport().get_camera_3d().global_position
-	# Ordena os índices por distância (N pequeno: 33 luzes, custo desprezível).
+	# Ordena por distância (N pequeno: 32 postes, custo desprezível).
 	var order: Array[int] = []
-	for i in _heads.size():
+	for i in _shadowable.size():
 		order.append(i)
 	order.sort_custom(func(a: int, b: int) -> bool:
-		return _heads[a].distance_squared_to(ref) < _heads[b].distance_squared_to(ref))
-	for rank in _lights.size():
-		var l := _lights[rank]
+		return _shadowable[a].global_position.distance_squared_to(ref) \
+			< _shadowable[b].global_position.distance_squared_to(ref))
+	for rank in _shadowable.size():
+		var l := _shadowable[rank]
 		if not l.visible:
 			l.shadow_enabled = false
 			continue

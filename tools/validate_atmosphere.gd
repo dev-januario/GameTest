@@ -743,6 +743,35 @@ func _test_visual_refinement() -> void:
 	_check(lit == lights.head_count(),
 		"67. Todas as luminárias continuam ligadas (%d/%d)" % [lit, lights.head_count()])
 
+	# ---- Regressão: o preenchimento do cruzamento NUNCA projeta sombra ----
+	# `IntersectionFill` é um cone MUITO aberto (64°) a 12 m de altura, centrado
+	# em (0,0). Se ele entrar no orçamento de sombras, o shadow map dele é
+	# espalhado por uma área enorme e os texels grandes aparecem como manchas
+	# retangulares no asfalto do cruzamento, mudando conforme o jogador anda.
+	# Aqui percorremos várias posições do jogador e garantimos que a flag
+	# permanece desligada em todas.
+	if player != null:
+		var fill_light: SpotLight3D = null
+		for l in lights._lights:
+			if String(l.name) == "IntersectionFill":
+				fill_light = l
+		_check(fill_light != null, "67b. Luz de preenchimento do cruzamento existe")
+		if fill_light != null:
+			var fill_shadowed := 0
+			for pos in [Vector3(0, 0, 0), Vector3(6, 0, -6), Vector3(0, 0, 20), Vector3(30, 0, 0)]:
+				player.global_position = pos
+				lights.set_shadow_budget(8)
+				for i in 3:
+					await process_frame
+				if fill_light.shadow_enabled:
+					fill_shadowed += 1
+			_check(fill_shadowed == 0,
+				"67c. Preenchimento do cruzamento não projeta sombra em nenhuma posição (%d/4)" % fill_shadowed)
+		player.global_position = Vector3(7.0, 0.75, 26.0)
+		lights.set_shadow_budget(6)
+		for i in 3:
+			await process_frame
+
 	# ---- Presets: ALTO liga os aprimoramentos; baixos preservam ---------
 	if _world.graphics != null:
 		var gs3: GraphicsSettings = _world.graphics
