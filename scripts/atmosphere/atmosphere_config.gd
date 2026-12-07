@@ -24,6 +24,24 @@ class_name AtmosphereConfig
 ## Cor do Sol "noturna" (luz residual azulada; quase apagada).
 @export var sun_color_night := Color(0.38, 0.46, 0.68)
 
+@export_group("Sombras do Sol")
+## O Sol só projeta sombra se a energia for >= este limiar.
+## Abaixo disso a sombra não acrescenta informação e só gera artefato.
+@export var sun_shadow_min_energy: float = 0.08
+## O Sol só projeta sombra se a ELEVAÇÃO (seno) for >= este valor
+## (~20° = 0.342). Com o Sol rasante o texel do shadow map se espalha pelo
+## chão e produz faixas paralelas partindo do horizonte.
+@export var sun_shadow_min_elevation: float = 0.342
+## Distância máxima das sombras direcionais À NOITE (m). Perto do horizonte a
+## sombra cobre uma área enorme com poucos texels; limitar a distância mantém
+## a densidade de texels alta o suficiente para não listrar o chão.
+@export var sun_shadow_distance_night: float = 60.0
+## Distância máxima das sombras direcionais de dia (m).
+@export var sun_shadow_distance_day: float = 220.0
+## Suavidade da transição da força da sombra (energia/elevação) para não haver
+## "pop" quando o Sol cruza o limiar.
+@export var sun_shadow_fade_range: float = 0.08
+
 @export_group("Raios solares e bloom")
 ## Intensidade base dos god rays (feixes de luz solares). 0 desliga.
 @export var godray_strength: float = 0.55
@@ -33,11 +51,19 @@ class_name AtmosphereConfig
 @export var bloom_threshold: float = 1.25
 
 @export_group("Lua")
-## Energia da luz lunar direcional (iluminação noturna suave).
-@export var moon_energy_max: float = 0.30
+## Energia da luz lunar direcional na LUA CHEIA (iluminação noturna suave).
+## As demais fases são proporcionais à fração iluminada (crescente/minguante
+## ≈ metade disto; nova ≈ 0). O TAMANHO aparente da Lua NÃO influencia.
+@export var moon_energy_max: float = 0.22
 ## Cor da LUZ lunar (azul-prateado). Ilumina o cenário e tinge APENAS o halo e
 ## o earthshine — nunca a superfície do disco (que é cinza neutro).
-@export var moon_color := Color(0.62, 0.70, 0.92)
+@export var moon_color := Color(0.616, 0.706, 0.839)   # ~#9DB4D6
+## Sombras em tempo real da Lua. DESLIGADAS por padrão: com o luar fraco e o
+## Sol fora de cena, a sombra não acrescenta leitura e o shadow map em ângulo
+## rasante gera listras no chão. Só ligue se ficarem estáveis e no orçamento.
+@export var moon_shadows_enabled: bool = false
+## Elevação mínima (seno) da Lua para a luz direcional ter energia útil.
+@export var moon_min_elevation: float = 0.0
 ## Albedo máximo da superfície (0..1). 0.85 evita branco puro (#FFFFFF) e
 ## impede que a lua cheia estoure e apague as crateras no tonemap.
 @export var moon_albedo_max: float = 0.85
@@ -63,16 +89,19 @@ class_name AtmosphereConfig
 @export_group("Ambiente")
 ## Cor ambiente de dia.
 @export var ambient_day := Color(0.62, 0.70, 0.82)
-## Cor ambiente de noite (piso jogável — nunca escuro demais).
-@export var ambient_night := Color(0.34, 0.40, 0.54)
+## Cor ambiente de noite (frio/azulado: piso de legibilidade, nunca uma luz
+## "inventada" quente).
+@export var ambient_night := Color(0.18, 0.22, 0.32)
 ## Cor ambiente no crepúsculo.
 @export var ambient_dusk := Color(0.55, 0.42, 0.42)
 ## Energia ambiente de dia.
 @export var ambient_energy_day: float = 0.34
-## Energia ambiente de noite (piso alto: a noite precisa ser jogável).
-@export var ambient_energy_night: float = 0.70
+## Energia ambiente de noite (piso de legibilidade). Calibrado para o chão
+## longe dos postes ficar escuro mas ainda legível — e para a fase lunar
+## (cheia × nova) ser perceptível.
+@export var ambient_energy_night: float = 0.42
 ## Piso absoluto da energia ambiente mesmo em tempestade/noite sem lua.
-@export var ambient_energy_floor: float = 0.55
+@export var ambient_energy_floor: float = 0.30
 
 @export_group("Céu")
 ## Cor do zênite de dia.

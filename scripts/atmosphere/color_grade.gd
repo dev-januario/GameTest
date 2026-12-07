@@ -128,10 +128,12 @@ func update_grade(hour: float, day_factor: float, weather: Dictionary) -> void:
 		high_t = Color(1.04, 1.0, 0.95)
 		vignette = 0.12
 
-	# Noite com pouca luz: sobe a exposição para não ficar ilegível (a noite
-	# precisa continuar jogável — referência GTA SA).
+	# Noite: exposição NÃO é elevada. Elevar a exposição clareava a cena
+	# inteira (inclusive o asfalto longe de postes, dando o tom "marrom/quente"
+	# e faixas de pedestre quase brancas). A legibilidade vem do piso de
+	# ambiente + luz da Lua, não de exposição.
 	if day_factor < 0.35:
-		exposure = lerpf(1.28, 1.0, day_factor / 0.35)
+		exposure = 1.0
 
 	# Chuva/neblina: dessatura suave + contraste atmosférico, sombras frias.
 	var wet := clampf(rain * 0.6 + fog * 0.5 + storm * 0.7, 0.0, 1.0)

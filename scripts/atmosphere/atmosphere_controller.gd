@@ -500,11 +500,28 @@ func _apply_lights(day_factor: float, wp: Dictionary) -> void:
 		var color := config.sun_color_night.lerp(config.sun_color_noon, day_factor)
 		color = color.lerp(config.sun_color_warm, tw * 0.65)
 		_sun.light_color = color
-		_sun.shadow_opacity = lerpf(0.35, 0.85, day_factor) * lerpf(1.0, 0.6, overcast)
+		# SOMBRA DO SOL: só com energia E elevação suficientes.
+		#
+		# Com o Sol abaixo do horizonte (energia ~0.06) ou rasante, o shadow
+		# map direcional cobre uma área enorme com poucos texels: o chão ganha
+		# FAIXAS PARALELAS que partem do horizonte e mudam com a câmera. A
+		# sombra também não acrescenta leitura quando quase não há luz direta.
+		# A força da sombra faz FADE suave entre os limiares (sem pop).
+		var shadow_strength := _sun_shadow_strength(e, sun_elev, overcast)
+		_sun.shadow_enabled = shadow_strength > 0.001
+		_sun.shadow_opacity = lerpf(0.35, 0.85, day_factor) \
+			* lerpf(1.0, 0.6, overcast) * shadow_strength
 		_sun.shadow_blur = lerpf(1.6, 1.0, day_factor) + overcast * 1.5
+		# Distância das sombras: curta à noite (texels densos), longa de dia.
+		_sun.directional_shadow_max_distance = lerpf(
+			config.sun_shadow_distance_night, config.sun_shadow_distance_day,
+			day_factor)
 
 	if _moon != null:
-		_orient_light(_moon, _celestial["moon_dir"])
+		# DIREÇÃO da sombra lunar é separada da posição VISUAL do astro: usa o
+		# mesmo vetor do céu, mas com elevação limitada a ~30° no mínimo, para
+		# nunca projetar sombra em ângulo rasante (fonte de listras).
+		_orient_light(_moon, _moon_light_dir(_celestial["moon_dir"]))
 		var me := config.moon_energy_max * float(_celestial["moon_brightness"])
 		# Nuvens/neblina atenuam o luar. Usa a MESMA oclusão do disco, para a
 		# luz e a imagem da Lua contarem a mesma história (coerência visual).
@@ -513,6 +530,44 @@ func _apply_lights(day_factor: float, wp: Dictionary) -> void:
 		me += _flash * 0.4
 		_moon.light_energy = me
 		_last_moon_energy = me
+		# SOMBRAS DA LUA: desligadas por padrão (constante de configuração).
+		# Com luar fraco a sombra não acrescenta leitura e, em ângulo rasante,
+		# gera listras no chão. Só ligue se ficarem estáveis.
+		_moon.shadow_enabled = config.moon_shadows_enabled
+
+
+## Força (0..1) da sombra do Sol, com fade suave entre os limiares de energia
+## e elevação. 0 = desligada; 1 = força cheia.
+func _sun_shadow_strength(energy: float, elevation: float,
+		overcast: float) -> float:
+	var fade := maxf(config.sun_shadow_fade_range, 0.001)
+	var by_energy := smoothstep(config.sun_shadow_min_energy,
+		config.sun_shadow_min_energy + fade, energy)
+	var by_elev := smoothstep(config.sun_shadow_min_elevation,
+		config.sun_shadow_min_elevation + fade, elevation)
+	return by_energy * by_elev * lerpf(1.0, 0.6, overcast)
+
+
+## Direção da LUZ lunar com elevação mínima garantida (~30°).
+##
+## A posição VISUAL da Lua no céu continua a mesma; só a direção usada para a
+## luz/sombra é "levantada" quando o astro está baixo. Isso evita sombras
+## rasantes (que viram faixas) e mantém a luz coerente com a fase.
+const MOON_LIGHT_MIN_ELEVATION := 0.50   # sen(30°)
+
+func _moon_light_dir(dir: Vector3) -> Vector3:
+	var d := dir.normalized()
+	if d.y >= MOON_LIGHT_MIN_ELEVATION:
+		return d
+	# Mantém o azimute e sobe a elevação até o mínimo, preservando a direção
+	# horizontal (a luz continua vindo "do lado da Lua").
+	var horizontal := Vector3(d.x, 0.0, d.z)
+	if horizontal.length_squared() < 1e-6:
+		horizontal = Vector3.FORWARD
+	horizontal = horizontal.normalized()
+	var h := sqrt(maxf(1.0 - MOON_LIGHT_MIN_ELEVATION * MOON_LIGHT_MIN_ELEVATION,
+		0.0))
+	return (horizontal * h + Vector3.UP * MOON_LIGHT_MIN_ELEVATION).normalized()
 
 
 ## Orienta uma DirectionalLight3D para que a luz venha de `dir` (do chão para

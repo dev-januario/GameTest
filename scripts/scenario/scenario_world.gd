@@ -18,6 +18,8 @@ var kit: ScenarioKit
 var atmosphere: AtmosphereController
 ## Qualidade gráfica + limite de FPS.
 var graphics: GraphicsSettings
+## Modo debug de iluminação (F2): toggles por fonte + medições no HUD.
+var lighting_debug: LightingDebug
 
 
 func generate() -> void:
@@ -94,6 +96,15 @@ func generate() -> void:
 	add_child(graphics)
 	var moon := get_node_or_null("../MoonLight") as DirectionalLight3D
 	graphics.attach(atmosphere, we.environment if we != null else null, sun, moon)
+
+	# 4d) MODO DEBUG DE ILUMINAÇÃO (F2). Adicionado por ÚLTIMO para que sua
+	# aplicação por frame aconteça depois do `AtmosphereController` (que
+	# reescreve as luzes a cada frame). Inativo por padrão.
+	lighting_debug = LightingDebug.new()
+	lighting_debug.name = "LightingDebug"
+	add_child(lighting_debug)
+	lighting_debug.setup(atmosphere, we.environment if we != null else null, sun,
+		moon, lights)
 
 	# 5) Posiciona o jogador no ponto de nascimento do cenário.
 	var player := get_tree().get_first_node_in_group("player")

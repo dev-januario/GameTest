@@ -149,6 +149,23 @@ func _unhandled_input(event: InputEvent) -> void:
 		_cycle_graphics()
 		get_viewport().set_input_as_handled()
 		return
+	if event is InputEventKey and event.pressed and not event.echo \
+			and (event as InputEventKey).keycode == KEY_F2:
+		# F2 = modo debug de iluminação (toggles + medições no painel F1).
+		_toggle_lighting_debug()
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventKey and event.pressed and not event.echo \
+			and _lighting_debug_enabled() \
+			and (event as InputEventKey).keycode >= KEY_0 \
+			and (event as InputEventKey).keycode <= KEY_9:
+		# Dentro do modo debug, 1..9 alternam fontes; 0 restaura tudo.
+		var idx := int((event as InputEventKey).keycode) - int(KEY_0)
+		var ld := _lighting_debug_node()
+		if ld != null:
+			ld.toggle_index(idx)
+		get_viewport().set_input_as_handled()
+		return
 	if event.is_action_pressed("map_toggle"):
 		if _full_map != null:
 			_full_map.toggle()
@@ -552,4 +569,33 @@ func _update_debug() -> void:
 		var cap := "sem limite" if gs.fps_cap <= 0 else "%d" % gs.fps_cap
 		lines.append("Gráficos: %s · %d FPS (cap %s)" % [
 			gs.current_preset_name(), int(fps), cap])
+	# Modo debug de iluminação (F2): fontes, sombras e luminância do chão.
+	var ld := _lighting_debug_node()
+	if ld != null and ld.enabled:
+		for line in ld.hud_lines():
+			lines.append(line)
 	_debug_info.text = "\n".join(lines)
+
+
+## Nó de debug de iluminação do mundo atual (ou null).
+func _lighting_debug_node() -> LightingDebug:
+	if _world is ScenarioWorld:
+		return (_world as ScenarioWorld).lighting_debug
+	return null
+
+
+func _lighting_debug_enabled() -> bool:
+	var ld := _lighting_debug_node()
+	return ld != null and ld.enabled
+
+
+## Liga/desliga o modo debug de iluminação (F2) e o mostra no painel F1.
+func _toggle_lighting_debug() -> void:
+	var ld := _lighting_debug_node()
+	if ld == null:
+		return
+	ld.enabled = not ld.enabled
+	if ld.enabled:
+		ld.restore_all()
+		_debug_visible = true
+		_debug_panel.visible = true

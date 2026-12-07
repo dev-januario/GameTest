@@ -195,10 +195,12 @@ func _test_hud_integration() -> void:
 		"20. Relógio dia/noite ativo (%s)" % _world.time_of_day_label())
 	# Iluminação dos postes: uma luz persistente por poste, acionada só pela hora.
 	var lights := _world.get_node_or_null("ScenarioLights") as ScenarioLights
-	# Uma luz por poste + 1 luz suave de preenchimento no centro do cruzamento.
-	var expected_lights := ScenarioPlan.lamp_specs().size() + 1
+	# Exatamente UMA luminária por poste do plano. Não existe mais a luz de
+	# preenchimento do cruzamento (era uma fonte sem poste = "luz inventada").
+	var expected_lights := ScenarioPlan.lamp_specs().size()
 	_check(lights != null and lights.head_count() == expected_lights,
-		"21. Uma luz por poste + preenchimento do cruzamento (%d)" % (lights.head_count() if lights else 0))
+		"21. Uma luminária por poste, sem luzes extras (%d/%d)" % [
+			lights.head_count() if lights else 0, expected_lights])
 	# Canteiro central: deve haver postes no canteiro (|z| pequeno, |x| fora do
 	# cruzamento), garantindo iluminação da avenida central.
 	var median_lamps := 0
@@ -270,8 +272,11 @@ func _test_night_lighting() -> void:
 	if DisplayServer.get_name() == "headless":
 		var env_h := _world.get_node_or_null("../WorldEnvironment") as WorldEnvironment
 		if env_h != null and env_h.environment != null:
-			_check(env_h.environment.ambient_light_energy >= 0.5,
-				"26. Ambiente noturno elevado (%.2f)" % env_h.environment.ambient_light_energy)
+			# Piso de legibilidade (a noite agora é escura de verdade).
+			_check(env_h.environment.ambient_light_energy >= 0.15 \
+					and env_h.environment.ambient_light_energy <= 0.45,
+				"26. Ambiente noturno com piso de legibilidade (%.2f)" % \
+					env_h.environment.ambient_light_energy)
 		_world.day_night.auto_advance = true
 		return
 	# Vista de cima do cruzamento (mede faixas e centro).
@@ -308,8 +313,10 @@ func _test_night_lighting() -> void:
 	# Ambiente noturno jogável: a energia ambiente é um piso alto.
 	var we := _world.get_node_or_null("../WorldEnvironment") as WorldEnvironment
 	if we != null and we.environment != null:
-		_check(we.environment.ambient_light_energy >= 0.5,
-			"26. Ambiente noturno elevado (%.2f)" % we.environment.ambient_light_energy)
+		_check(we.environment.ambient_light_energy >= 0.15 \
+				and we.environment.ambient_light_energy <= 0.45,
+			"26. Ambiente noturno com piso de legibilidade (%.2f)" % \
+				we.environment.ambient_light_energy)
 		var sky := we.environment.sky
 		if sky != null and sky.sky_material is ProceduralSkyMaterial:
 			var top := (sky.sky_material as ProceduralSkyMaterial).sky_top_color

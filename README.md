@@ -5,7 +5,9 @@ Protótipo de mundo aberto 3D, single-player, câmera em terceira pessoa.
 
 > **Escopo atual: v1.0 — Refinamento de céu, Sol, Lua, nuvens, iluminação
 > pública e vegetação.** Correção de defeitos da v0.9.0 sem reconstruir nada:
-> a luz dos postes deixa de atravessar paredes (sombras reais com orçamento),
+> os postes usam pool de luzes reais com poças baratas (sem "luz inventada" e
+> sem faixas no chão), a noite fica de fato escura e a luz da Lua acompanha a
+> fase,
 > a Lua tem **quatro fases** com textura/crateras e iluminação coerente, as
 > nuvens ganham formas orgânicas em quatro morfologias, o Sol deixa de ser uma
 > esfera branca e a vegetação é revisada em todo o mapa (sem árvores dentro de
@@ -49,7 +51,7 @@ godot --headless --path . --script tools/validate_movement.gd        # movimenta
 godot --headless --path . --script tools/validate_scenario.gd        # cenário: dados + geometria (47)
 godot --headless --path . --script tools/validate_scenario_runtime.gd # física do cenário (25)
 godot --headless --path . --script tools/validate_time.gd            # escala de tempo (22)
-godot --headless --path . --script tools/validate_atmosphere.gd      # céu, sol, lua, clima (65)
+godot --headless --path . --script tools/validate_atmosphere.gd      # céu, sol, lua, clima, postes (126)
 godot --path .                                                       # roda o jogo
 ```
 
@@ -113,18 +115,33 @@ calçada │ estacion. │ circ. │ circ. │ ciclovia │ canteiro │ ciclovi
   tronco-cônica com plinto, mastro esbelto com anéis, **braço curvo tipo
   "cobra"** e luminária afilada com **difusor amarelo-âmbar** (~2800 K). O
   braço aponta **sempre para a pista** (as esquinas apontam para o centro).
-- **Iluminação noturna real e consistente** (`ScenarioLights`): **uma
-  `SpotLight3D` persistente por poste** (cone para baixo, poça de luz natural)
-  - **uma luz suave de preenchimento no centro do cruzamento**. Acionada
-  **exclusivamente pelo horário** — todos os postes ficam ligados a noite
-  inteira e desligados de dia, **independentemente da posição do jogador ou da
-  câmera**. As superfícies horizontais são divididas em **tiles (~10 m)** para
-  que a luz alcance toda a via com o limite padrão do renderer Compatibility
-  (**60 FPS à noite**).
-- **Ambiente noturno jogável** (referência GTA San Andreas): o ambiente usa
-  fonte de **cor** (não o céu) e tem **piso noturno elevado** (energia 0,62)
-  para iluminar calçadas, fachadas e o personagem longe dos postes — enquanto
-  **o céu permanece escuro**.
+- **Iluminação noturna por POOL de luzes reais** (`ScenarioLights`): cada
+  poste tem sua luminária lógica, mas só os **6 postes mais próximos do
+  jogador** usam `SpotLight3D` real (com fade in/out na troca); os demais usam
+  uma **poça barata** (quad aditivo no chão, mesmo raio do cone) + difusor
+  emissivo + halo. Acionada **exclusivamente pelo horário** — todos os postes
+  ficam ligados a noite inteira e desligados de dia, **independentemente da
+  posição do jogador ou da câmera**. Não existe mais a luz de preenchimento do
+  cruzamento (era uma fonte **sem poste** = "luz inventada").
+- **Sombras dos postes DESLIGADAS por padrão** (`LAMP_SHADOWS_ENABLED =
+  false`). Medido nesta build (Iris Xe, `gl_compatibility`): ligar
+  `shadow_enabled` numa SpotLight de poste deixa o chão **1,5–1,6× mais
+  claro** (luz "inventada") e, em ângulo rasante, o shadow map gera **faixas
+  paralelas** no chão. A sombra não compensa — o luar é fraco e as poças já dão
+  a leitura.
+- **Noite de fato escura**: ambiente com fonte de **cor** e energia **0,42**
+  (era 0,70), cor fria/azulada, e a **luz da Lua é proporcional à fase**
+  (cheia ≈ 0,22 · crescente/minguante ≈ metade · nova ≈ 0). O **tamanho**
+  aparente da Lua não influencia a luz. O color grade **não** eleva mais a
+  exposição à noite (antes ia a ~1,24 e clareava tudo).
+- **Sombra do Sol condicionada**: só projeta sombra com energia >= 0,08 **e**
+  elevação >= ~20 graus, com distância curta à noite (60 m) e longa de dia
+  (220 m) — evita faixas de shadow map em ângulo rasante.
+- **Modo debug de iluminação (F2)**: liga/desliga uma fonte por vez (`1` Sol,
+  `2` Lua, `3` ambiente, `4` postes, `5` sombra do Sol, `6` sombra dos postes,
+  `7` névoa, `8` grade, `9` glow; `0` restaura) e mostra no painel F1 a
+  elevação do Sol/Lua, a energia de cada luz, **quais luzes projetam sombra** e
+  a **luminância do chão longe dos postes**.
 
 ### Residências
 
@@ -151,7 +168,7 @@ O cenário é modular e separado por responsabilidade:
 | `scripts/scenario/scenario_kit.gd` | Materiais compartilhados (reaproveita `TextureFactory` e o shader de fachada). |
 | `scripts/scenario/scenario_builder.gd` | Constrói asfalto, calçadas, canteiro, ciclovias, marcações, casas, vegetação, postes, semáforos, placas e paredão; gera a colisão. |
 | `scripts/scenario/scenario_world.gd` | `extends CityWorld`; preenche `CityMapData` (vias, cruzamentos, quadras, POIs) e monta o grafo/GPS, o ciclo dia/noite e o ponto de nascimento. |
-| `scripts/scenario/scenario_lights.gd` | Uma `SpotLight3D` persistente por poste, ligada/desligada **só pelo horário** (nunca por distância); acende à noite e apaga de dia. |
+| `scripts/scenario/scenario_lights.gd` | Iluminação pública: pool de **6 `SpotLight3D` reais** (as mais próximas) + **poça barata** (quad aditivo no chão) para as demais, ligadas/desligadas **só pelo horário**. Sombras de poste desligadas por padrão. |
 
 ### Desempenho
 
@@ -224,6 +241,8 @@ Evolução de qualidade gráfica **sem reconstruir** o cenário nem os sistemas.
 | --- | --- |
 | `shaders/color_grade.gdshader` | Pós-processo fullscreen: exposição, **saturação por canal** (R/G/B), contraste em S, balanço de branco, split-toning (sombras frias / luzes quentes) e vinheta sutil. |
 | `scripts/atmosphere/color_grade.gd` | `CanvasLayer` que dirige o shader de grade e o adapta ao **horário e ao clima** (manhã quente, meio-dia neutro, tarde dourada, noite azulada, chuva dessaturada). Camada abaixo da HUD (não tinge a interface). |
+| `scripts/atmosphere/lighting_debug.gd` | Modo debug de iluminação (`F2`):
+toggles por fonte, elevação do Sol/Lua, sombras ativas e luminância do chão. |
 | `scripts/core/graphics_settings.gd` | Presets de qualidade **Econômico / Equilibrado / Alto** (bloom, god rays, sombras, MSAA, nuvens) + **limitador de FPS** (60/0/120). Tecla `G` cicla. |
 | `shaders/sky_atmosphere.gdshader` | Ganhou **god rays** (feixes solares dependentes da posição real do Sol, mais fortes com Sol baixo/neblina) e `cloud_detail` (qualidade das nuvens). |
 | `scripts/scenario/scenario_lights.gd` | Postes com **acendimento gradual** (17h→19h), intensidade maior, e **halos luminosos** (billboards aditivos) — a luz realmente ilumina a via. |
@@ -278,7 +297,7 @@ vermelhas de depuração no personagem` confirma isso.
 | `validate_scenario.gd` | Dimensões, seções das vias, sinalização, residências, ausência de agentes, limites, integridade geométrica e orientação dos postes (47 checagens). |
 | `validate_scenario_runtime.gd` | Física do jogador sobre as superfícies, colisão de casas, contenção do paredão, travessia pela faixa, canteiro caminhável e iluminação dos postes (25 checagens). |
 | `validate_time.gd` | Escala de tempo e ciclo dia/noite (22 checagens). |
-| `validate_atmosphere.gd` | Céu procedural, trajetória solar, fases lunares, climas diurnos/noturnos, transições, relâmpagos, chuva, molhagem, color grading, bloom, god rays, postes e configuração gráfica (65 checagens). |
+| `validate_atmosphere.gd` | Céu procedural, trajetória solar, fases lunares, climas diurnos/noturnos, transições, relâmpagos, chuva, molhagem, color grading, bloom, god rays, pool de postes, noite escura e configuração gráfica (126 checagens). |
 
 Os testes do gerador antigo de 25 km² foram preservados em
 `tools/legacy_city/` e **não** fazem parte da suíte atual.

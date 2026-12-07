@@ -146,12 +146,13 @@ func apply() -> void:
 	if vp is Viewport:
 		(vp as Viewport).positional_shadow_atlas_size = atlas
 
-	# 3c) Orçamento de sombras dos postes (só as luminárias próximas projetam
-	# sombra — luz deixa de atravessar paredes sem custar 33 shadow maps).
+	# 3c) Sombras dos postes: DESLIGADAS (ver `ScenarioLights.LAMP_SHADOWS_ENABLED`).
+	# Ligá-las deixa o chão mais claro ("luz inventada") e gera faixas em ângulo
+	# rasante nesta build do renderer Compatibility. O orçamento fica 0.
 	if _lights == null:
 		_lights = _find_lights()
 	if _lights != null:
-		_lights.set_shadow_budget(int(def.get("lamp_shadow_budget", 6)))
+		_lights.set_shadow_budget(0)
 
 	# 3d) Vegetação: só o preset ALTO usa a geometria refinada (mais segmentos,
 	# mais lobos, galhos). Os presets inferiores preservam a geometria anterior.

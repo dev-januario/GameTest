@@ -2,41 +2,32 @@ extends Node3D
 class_name ScenarioLights
 ## Iluminação pública NOTURNA do cenário experimental.
 ##
-## CONTROLE DE ACIONAMENTO (centralizado):
-##  - Cada poste tem UMA luz persistente, criada uma única vez e NUNCA
-##    reatribuída. O conjunto de luzes é fixo e não depende do jogador.
-##  - O estado ligado/desligado depende EXCLUSIVAMENTE do horário do ciclo
-##    dia/noite. Nada mais (posição do jogador, câmera, streaming, culling ou
-##    qualquer otimização) pode alterar esse estado.
-##  - A posição do jogador e da câmera é irrelevante: os postes permanecem
-##    ligados durante toda a noite e desligados durante todo o dia.
+## ACIONAMENTO (centralizado):
+##  - Cada poste tem UMA luminária lógica. O estado ligado/desligado depende
+##    EXCLUSIVAMENTE do horário do ciclo dia/noite (rampa no crepúsculo).
+##  - Nenhuma luz, poça ou halo existe sem um poste correspondente.
 ##
-## QUALIDADE VISUAL E DESEMPENHO:
-##  - Usa SpotLight3D apontado para BAIXO, formando um cone de luz (poça) no
-##    chão, como um poste real. O cone cobre apenas os fragmentos sob a
-##    luminária — muito mais barato que uma OmniLight3D (esfera) no renderer
-##    Compatibility — e produz atenuação espacial natural (mais forte no centro,
-##    mais fraca nas bordas), sem "círculos de borda dura".
-##  - Cor quente ~2800 K, coerente com o difusor amarelo do poste.
-##  - O difusor emissivo do próprio poste (`lamp_lens`) simula a fonte luminosa.
+## DESEMPENHO — POOL DE LUZES REAIS:
+##  - Só os N postes MAIS PRÓXIMOS do jogador usam SpotLight3D real (pool fixo
+##    de `REAL_LIGHT_POOL`, com fade in/out na troca para não haver "pop").
+##  - Os demais postes usam uma POÇA BARATA: um quad aditivo no chão, na mesma
+##    posição e raio do cone, mais o difusor emissivo e o halo. Sem custo de
+##    luz dinâmica.
+##  - 33 SpotLights simultâneas custavam caro e, no renderer Compatibility,
+##    excediam o limite de 8 luzes por objeto nos tiles do chão (iluminação
+##    descontínua). O pool resolve os dois problemas.
 ##
-## OCLUSÃO (luz não atravessa paredes):
-##  - O renderer Compatibility DESTA build aplica sombras de SpotLight3D
-##    (verificado por sonda: até ~8 luzes com sombra simultâneas funcionam).
-##  - Como sombra em 33 luzes custa caro, existe um ORÇAMENTO de sombras: só as
-##    luminárias mais próximas do jogador projetam sombra. O orçamento é
-##    definido pelo preset gráfico (ver `set_shadow_budget`).
-##  - O halo do difusor é um billboard COM teste de profundidade: ele não
-##    aparece mais através das fachadas.
-##
-## IMPORTANTE: NÃO há pool por distância das LUZES. Um pool por distância era a
-## causa dos postes que "apagavam e acendiam" conforme o jogador andava. O que
-## é redistribuído por distância é apenas QUEM projeta sombra — a luz em si
-## continua sempre ligada/desligada só pelo horário.
+## SOMBRAS DOS POSTES: DESLIGADAS por padrão (`LAMP_SHADOWS_ENABLED = false`).
+##  Medido nesta build (Iris Xe, gl_compatibility): ligar `shadow_enabled` numa
+##  SpotLight de poste deixa o chão 1,5–1,6× MAIS CLARO (luz "inventada") e,
+##  com o orçamento reatribuído conforme o jogador anda, produz degraus de
+##  brilho entre luminárias. Além disso, em ângulo rasante o shadow map gera
+##  faixas no chão. A sombra não compensa: o luar é fraco e as poças já dão a
+##  leitura. Deixe `false` salvo se as sombras ficarem estáveis e sem listras.
 
 ## Cor quente ~2800 K (âmbar suave).
 const LIGHT_COLOR := Color(1.0, 0.80, 0.48)
-## Energia do cone de luz (SpotLight). Alta para ruas visivelmente mais claras.
+## Energia do cone de luz (SpotLight).
 const LIGHT_ENERGY := 16.0
 ## Alcance do cone em metros (do difusor até o chão e um pouco além).
 const SPOT_RANGE := 19.0
@@ -50,6 +41,24 @@ const SPOT_ATTENUATION := 0.9
 const HEAD_HEIGHT := 7.15
 ## Alcance do braço em direção à via (o difusor fica sobre a pista).
 const HEAD_REACH := 2.6
+
+## Quantas luminárias usam luz REAL (SpotLight3D) ao mesmo tempo. As demais
+## usam poça barata. Faixa recomendada: 4–8.
+const REAL_LIGHT_POOL := 6
+## Tempo (s) do fade in/out de uma luminária ao entrar/sair do pool.
+const POOL_FADE_SECONDS := 0.35
+## Cor/intensidade da POÇA BARATA (aditiva, no chão). É o que "acende" os
+## postes fora do pool de luz real. Ajustada para a poça ficar ~4x mais clara
+## que o asfalto ao redor (mesma leitura da luz real, sem custo de luz).
+const POOL_TINT := Color(1.09, 0.80, 0.39)
+## Intervalo (s) entre reavaliações de quais luminárias estão no pool.
+const POOL_REFRESH := 0.25
+
+## Sombras de poste (ver comentário do topo). Mantidas desligadas.
+const LAMP_SHADOWS_ENABLED := false
+## Quantas luminárias projetariam sombra SE `LAMP_SHADOWS_ENABLED` fosse true.
+var shadow_budget: int = 0
+
 ## Janela de acendimento gradual (horas): começa a acender às 17h e atinge o
 ## máximo às 19h; apaga suavemente entre 5h e 7h. Fora da janela, apagado.
 const DUSK_START := 17.0
@@ -57,37 +66,29 @@ const DUSK_FULL := 19.0
 const DAWN_START := 5.0
 const DAWN_END := 7.0
 
-## Quantas luminárias projetam sombra ao mesmo tempo. O preset gráfico define
-## (ver `GraphicsSettings`). 0 desliga as sombras de poste (presets baixos).
-var shadow_budget: int = 6
-## Quanto tempo (s) entre reavaliações de quais luzes projetam sombra. A
-## redistribuição é feita por distância ao jogador, de forma barata.
-const SHADOW_REFRESH := 0.35
-
 var day_night: DayNightCycle
 
-## Uma luz persistente por luminária (mesma ordem de `ScenarioPlan.lamp_specs`).
+## Uma entrada por luminária (mesma ordem de `ScenarioPlan.lamp_specs`).
 var _lights: Array[SpotLight3D] = []
-
-## Luzes que PODEM receber sombra pelo orçamento.
-##
-## O `IntersectionFill` fica FORA: ele existe para preencher o vão central com
-## luz suave e NUNCA deve projetar sombra. Como ele fica em (0, 12, 0), está
-## sempre entre as luzes mais próximas do jogador no cruzamento; se entrasse no
-## orçamento ganharia sombra e, por ser um cone muito aberto (64°) e alto,
-## espalharia o shadow map por uma área enorme — texels grandes projetados no
-## asfalto plano, que aparecem como MANCHAS RETANGULARES no chão do cruzamento
-## e mudam conforme o jogador se move.
+## Luzes que PODEM receber sombra (vazio enquanto sombras de poste estiverem
+## desligadas).
 var _shadowable: Array[SpotLight3D] = []
 ## Halos luminosos (billboards aditivos) por luminária.
 var _halos: Array[MeshInstance3D] = []
-## Posições das luminárias (para sombras dinâmicas opcionais).
+## Poças baratas no chão (quads aditivos) por luminária.
+var _pools: Array[MeshInstance3D] = []
+## Posições das luminárias.
 var _heads: Array[Vector3] = []
+## Peso 0..1 de cada luminária no pool de luz real (para o fade).
+var _pool_weight: Array[float] = []
 
 var _is_night: bool = false
 ## Multiplicador de intensidade 0..1 (rampa do anoitecer/amanhecer).
 var _intensity: float = 0.0
 var _halo_mat: StandardMaterial3D
+## Material de CADA poça (um por luminária: ver `_make_pool_material`).
+var _pool_mats: Array[StandardMaterial3D] = []
+var _pool_timer: float = 0.0
 
 
 func setup(day_night_cycle: DayNightCycle) -> void:
@@ -100,13 +101,17 @@ func setup(day_night_cycle: DayNightCycle) -> void:
 	set_process(true)
 
 
-## Cria UMA luz persistente + halo por poste (nunca reatribuída).
+## Cria uma luminária lógica por poste: luz real (pool), halo e poça barata.
 func _build_lights() -> void:
 	for child in get_children():
 		child.queue_free()
 	_lights.clear()
 	_halos.clear()
+	_pools.clear()
 	_heads.clear()
+	_pool_weight.clear()
+	_shadowable.clear()
+	_pool_mats.clear()
 	_build_halo_material()
 
 	for spec in ScenarioPlan.lamp_specs():
@@ -120,15 +125,11 @@ func _build_lights() -> void:
 		var l := SpotLight3D.new()
 		l.name = "LampLight_%d" % _lights.size()
 		l.light_color = LIGHT_COLOR
-		l.light_energy = LIGHT_ENERGY
+		l.light_energy = 0.0
 		l.spot_range = SPOT_RANGE
 		l.spot_angle = SPOT_ANGLE
 		l.spot_angle_attenuation = SPOT_ANGLE_ATTENUATION
 		l.spot_attenuation = SPOT_ATTENUATION
-		# SOMBRA: desligada aqui e atribuída por orçamento em
-		# `_update_shadow_assignments()` (só as mais próximas do jogador). O
-		# viés/normal bias são ajustados para o cone de poste (evita "peter
-		# panning" e acne nas fachadas).
 		l.shadow_enabled = false
 		l.shadow_bias = 0.03
 		l.shadow_normal_bias = 1.2
@@ -138,35 +139,17 @@ func _build_lights() -> void:
 		# Levemente abaixo do difusor e apontando para BAIXO (-Y).
 		l.position = head - Vector3(0, 0.12, 0)
 		l.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
+		l.visible = false
 		add_child(l)
 		_lights.append(l)
-		_shadowable.append(l)
+		if LAMP_SHADOWS_ENABLED:
+			_shadowable.append(l)
 
-		# Halo luminoso (billboard aditivo) no difusor: dá a "dispersão"
-		# atmosférica visível mesmo sem neblina volumétrica (Compatibility).
+		# Halo luminoso (billboard aditivo) no difusor.
 		_halos.append(_make_halo(head - Vector3(0, 0.18, 0)))
-
-	# Preenchimento do centro do cruzamento: os cones das esquinas não se
-	# encontram exatamente em (0,0), deixando um losango escuro. Uma única luz
-	# suave sobre a interseção fecha o vão, sem depender de um poste só.
-	var center := SpotLight3D.new()
-	center.name = "IntersectionFill"
-	center.light_color = LIGHT_COLOR
-	center.light_energy = 9.0
-	center.spot_range = 24.0
-	center.spot_angle = 64.0
-	center.spot_angle_attenuation = 1.1
-	center.spot_attenuation = 0.9
-	center.shadow_enabled = false
-	center.shadow_bias = 0.03
-	center.shadow_normal_bias = 1.2
-	center.shadow_blur = 1.0
-	center.position = Vector3(0.0, 12.0, 0.0)
-	center.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
-	add_child(center)
-	_lights.append(center)
-	_heads.append(Vector3(0.0, 12.0, 0.0))
-	# NÃO entra em `_shadowable`: ver comentário na declaração do array.
+		# Poça barata no chão, sob o difusor.
+		_pools.append(_make_pool(Vector3(head.x, gy + 0.055, head.z)))
+		_pool_weight.append(0.0)
 
 
 ## Material do halo: billboard aditivo, sem sombra, sempre de frente.
@@ -190,18 +173,32 @@ func _build_halo_material() -> void:
 	_halo_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	_halo_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	_halo_mat.albedo_color = Color(1.0, 0.82, 0.5, 1.0)
-	# Teste de profundidade LIGADO: o halo é um brilho no ar ao redor do
-	# difusor e precisa ser ocluído por fachadas/muros. Sem isso, ele aparecia
-	# como um ponto branco "atravessando" as paredes. Não ESCREVE profundidade
-	# para não ocluir o difusor emissivo nem as superfícies atrás dele.
 	_halo_mat.no_depth_test = false
 	_halo_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	_halo_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	# CRÍTICO: sem isto a névoa do Environment "pinta" o quad inteiro e a borda
-	# quadrada do billboard fica visível (ver comentário acima, item 2).
 	_halo_mat.disable_fog = true
-	# Textura radial suave (gerada uma vez) para um halo redondo.
 	_halo_mat.albedo_texture = _make_halo_texture()
+
+
+## Material da POÇA BARATA: quad deitado no chão, aditivo, com o mesmo falloff
+## radial (no RGB) do halo. Substitui a luz real dos postes fora do pool.
+##
+## IMPORTANTE: cada poça precisa do SEU PRÓPRIO material. A poça e a luz real
+## do mesmo poste se complementam (peso w e 1-w): com um material compartilhado
+## todas as poças teriam a mesma cor e o fade cruzado ficaria errado.
+func _make_pool_material() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.albedo_color = Color(0.0, 0.0, 0.0, 1.0)
+	m.no_depth_test = false
+	m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# Mesma armadilha do halo: a névoa pintaria o quad inteiro.
+	m.disable_fog = true
+	m.albedo_texture = _make_halo_texture()
+	return m
 
 
 ## Gera uma textura radial com o falloff no RGB (branco no centro → PRETO nas
@@ -241,6 +238,30 @@ func _make_halo(head: Vector3) -> MeshInstance3D:
 	return mi
 
 
+## Poça barata: quad deitado no chão, do tamanho do cone.
+##
+## O diâmetro é o do círculo que o cone desenha no solo:
+##   2 · HEAD_HEIGHT · tan(SPOT_ANGLE)
+## O falloff radial da textura aproxima a atenuação do cone real.
+func _make_pool(ground_pos: Vector3) -> MeshInstance3D:
+	var quad := QuadMesh.new()
+	var diameter := 2.0 * HEAD_HEIGHT * tan(deg_to_rad(SPOT_ANGLE))
+	quad.size = Vector2(diameter, diameter)
+	var mi := MeshInstance3D.new()
+	mi.name = "LampPool"
+	mi.mesh = quad
+	var mat := _make_pool_material()
+	_pool_mats.append(mat)
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# QuadMesh é vertical por padrão: deita no chão e olha para +Y.
+	mi.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
+	mi.position = ground_pos
+	mi.visible = false
+	add_child(mi)
+	return mi
+
+
 # ------------------------------------------------- Acionamento (só horário) --
 
 ## Reconecta o estado quando a fase muda (amanhecer/entardecer/noite/dia).
@@ -266,20 +287,23 @@ func _compute_intensity() -> float:
 	return 0.0
 
 
-## Lê o horário do ciclo e aplica a intensidade em TODAS as luzes/halos.
+## Lê o horário do ciclo e aplica a intensidade em TODAS as luminárias.
+##
+## Aqui só se decide LIGADO/DESLIGADO e a rampa de intensidade. QUAIS postes
+## usam luz real é decidido pelo pool (`_update_pool`), sempre dentro do mesmo
+## estado lógico ligado — o pool nunca "apaga" um poste, só troca o tipo de
+## representação (luz real ↔ poça barata).
 func _apply_night_state() -> void:
 	_intensity = _compute_intensity()
 	_is_night = _intensity > 0.001
-	for l in _lights:
-		l.visible = _is_night
-		l.light_energy = LIGHT_ENERGY * _intensity
-	for h in _halos:
-		h.visible = _is_night
-	# Todos os halos compartilham o mesmo material: a intensidade é aplicada
-	# no RGB (o alfa não é usado — ver `_build_halo_material`).
 	if _halo_mat != null:
 		var k := 1.0 * _intensity
 		_halo_mat.albedo_color = Color(1.0 * k, 0.82 * k, 0.5 * k, 1.0)
+	for h in _halos:
+		h.visible = _is_night
+	# Atualiza imediatamente o pool com a nova intensidade.
+	_pool_timer = 0.0
+	_update_pool(0.0)
 
 
 func _compute_is_night() -> bool:
@@ -288,79 +312,121 @@ func _compute_is_night() -> bool:
 
 # --------------------------------------------------- Sincronia com a hora --
 
-## Mantém o estado alinhado ao relógio a cada frame (rampa suave). Barato:
-## só recalcula quando a intensidade muda de forma perceptível.
-func _process(_delta: float) -> void:
+## Mantém o estado alinhado ao relógio a cada frame (rampa suave + fade do
+## pool). Barato: só recalcula a rampa quando ela muda de forma perceptível.
+func _process(delta: float) -> void:
 	var ni := _compute_intensity()
 	if absf(ni - _intensity) > 0.004:
 		_apply_night_state()
-	_shadow_timer -= _delta
-	if _shadow_timer <= 0.0:
-		_shadow_timer = SHADOW_REFRESH
-		_update_shadow_assignments()
+	_pool_timer -= delta
+	if _pool_timer <= 0.0:
+		_pool_timer = POOL_REFRESH
+		_update_pool(delta)
+	else:
+		_update_pool(delta)
 
 
-## Distribui o ORÇAMENTO de sombras pelas luminárias mais próximas do jogador.
+## Reatribui o pool de luzes reais às luminárias mais próximas e faz o FADE.
 ##
-## A luz de cada poste continua sempre ligada à noite (estado só depende do
-## horário). O que muda é QUEM projeta sombra: como o renderer Compatibility
-## tem um limite prático de luzes com sombra simultâneas, só as mais próximas
-## recebem sombra. Longe do jogador, a ausência de sombra é imperceptível —
-## e perto (onde o problema "luz atravessando parede" aparece) ela existe.
-func _update_shadow_assignments() -> void:
-	var budget := maxi(0, shadow_budget)
-
-	# IMPORTANTE: o `IntersectionFill` NUNCA projeta sombra (ver `_shadowable`).
-	# Garantir isso aqui, além de excluí-lo do orçamento, blinda o estado caso
-	# algo externo mexa na flag.
-	for l in _lights:
-		if not _shadowable.has(l):
-			l.shadow_enabled = false
-
-	if budget == 0 or _shadowable.is_empty():
-		for l in _shadowable:
-			l.shadow_enabled = false
+## Cada luminária tem um `_pool_weight` (0..1). A luz real usa esse peso como
+## energia e a poça barata usa `1 - peso`, então a troca é contínua (sem pop).
+func _update_pool(delta: float) -> void:
+	if not _is_night:
+		for i in _lights.size():
+			_pool_weight[i] = 0.0
+			_lights[i].light_energy = 0.0
+			_lights[i].visible = false
+			if i < _pools.size():
+				_pools[i].visible = false
 		return
-	# Origem de referência: jogador (ou câmera) — nunca altera o estado lógico.
+
+	# Referência: jogador (ou câmera).
 	var ref := Vector3.ZERO
 	var player := get_tree().get_first_node_in_group("player") if is_inside_tree() else null
 	if player is Node3D:
 		ref = (player as Node3D).global_position
 	elif is_inside_tree() and get_viewport() != null and get_viewport().get_camera_3d() != null:
 		ref = get_viewport().get_camera_3d().global_position
-	# Ordena por distância (N pequeno: 32 postes, custo desprezível).
+
+	# Ordena por distância e escolhe as N mais próximas para luz real.
 	var order: Array[int] = []
-	for i in _shadowable.size():
+	for i in _lights.size():
 		order.append(i)
 	order.sort_custom(func(a: int, b: int) -> bool:
-		return _shadowable[a].global_position.distance_squared_to(ref) \
-			< _shadowable[b].global_position.distance_squared_to(ref))
-	for rank in _shadowable.size():
-		var l := _shadowable[rank]
-		if not l.visible:
-			l.shadow_enabled = false
-			continue
-		var idx := order.find(rank)
-		l.shadow_enabled = idx >= 0 and idx < budget
+		return _heads[a].distance_squared_to(ref) < _heads[b].distance_squared_to(ref))
+	var n := mini(REAL_LIGHT_POOL, order.size())
+	var in_pool := {}
+	for k in n:
+		in_pool[order[k]] = true
+
+	var step := 1.0 / maxf(POOL_FADE_SECONDS, 0.001) * delta
+	if delta <= 0.0:
+		step = 1.0
+	for i in _lights.size():
+		var target := 1.0 if in_pool.has(i) else 0.0
+		_pool_weight[i] = move_toward(_pool_weight[i], target, step)
+		var w := _pool_weight[i] * _intensity
+		var l := _lights[i]
+		l.visible = w > 0.001
+		l.light_energy = LIGHT_ENERGY * w
+		# Poça barata cobre o que a luz real não cobre. O peso é aplicado no
+		# RGB do material DA POÇA (o alfa é ignorado em blending aditivo), de
+		# modo que luz real e poça somem uma na outra sem "pop".
+		if i < _pools.size():
+			var cheap := (1.0 - _pool_weight[i]) * _intensity
+			_pools[i].visible = cheap > 0.001
+			if i < _pool_mats.size():
+				var kp := POOL_TINT * cheap
+				_pool_mats[i].albedo_color = Color(kp.r, kp.g, kp.b, 1.0)
+		# Sombra: só se habilitada por constante (ver topo do arquivo).
+		l.shadow_enabled = LAMP_SHADOWS_ENABLED and w > 0.5 \
+			and _shadow_budget_allows(i, order, n)
 
 
-var _shadow_timer: float = 0.0
+## Quais luminárias projetariam sombra (se habilitado): as mais próximas,
+## respeitando `shadow_budget`.
+func _shadow_budget_allows(index: int, order: Array[int], n: int) -> bool:
+	if not LAMP_SHADOWS_ENABLED or shadow_budget <= 0:
+		return false
+	for k in mini(shadow_budget, n):
+		if order[k] == index:
+			return true
+	return false
 
 
-## Define o orçamento de sombras (chamado pelo preset gráfico).
-func set_shadow_budget(n: int) -> void:
-	shadow_budget = maxi(0, n)
-	_shadow_timer = 0.0
-	_update_shadow_assignments()
+## Define o orçamento de sombras (chamado pelo preset gráfico). Sem efeito
+## enquanto `LAMP_SHADOWS_ENABLED` for false — a API é mantida.
+func set_shadow_budget(b: int) -> void:
+	shadow_budget = maxi(0, b) if LAMP_SHADOWS_ENABLED else 0
 
 
 # -------------------------------------------------------------- API ------
 
-## Quantas luzes estão LIGADAS agora (estado lógico).
+## Quantas luminárias estão LIGADAS agora (estado lógico: intensidade > 0).
 func active_light_count() -> int:
+	if not _is_night:
+		return 0
+	return _lights.size()
+
+
+## Quantas luminárias usam LUZ REAL agora (pool).
+func real_light_count() -> int:
 	var c := 0
 	for l in _lights:
-		if l.visible:
+		if l.visible and l.light_energy > 0.01:
+			c += 1
+	return c
+
+
+## Quantas luminárias estão PLENAMENTE no pool (peso >= 0.5).
+##
+## Durante o fade (0,35 s) uma luminária que está saindo ainda tem energia
+## > 0, então `real_light_count()` pode ser 1 acima do pool por um instante.
+## Este é o número estável, usado pelos testes.
+func pool_count() -> int:
+	var c := 0
+	for w in _pool_weight:
+		if w >= 0.5:
 			c += 1
 	return c
 
@@ -373,3 +439,8 @@ func head_count() -> int:
 ## Estado lógico atual (ligado/desligado) — independente de posição/câmera.
 func is_night() -> bool:
 	return _is_night
+
+
+## Intensidade atual da rampa (0..1) — para HUD/testes.
+func intensity() -> float:
+	return _intensity
