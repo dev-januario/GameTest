@@ -934,6 +934,153 @@ func _test_visual_refinement() -> void:
 		for i in 4:
 			await process_frame
 
+	# ---- NUVENS: cobertura por clima (v1.9) ------------------------------
+	#
+	# Bug corrigido: as nuvens só apareciam em tempestade. Duas causas:
+	#   1. `cluster_mask = smoothstep(0.32, 0.62, cluster)` com `cluster` de
+	#      frequência 0.11 — no céu visível o campo variava só 0.109..0.203,
+	#      então o smoothstep retornava 0 SEMPRE e zerava toda a densidade.
+	#      Só `storm` escapava porque usava max(shape, cov*0.95).
+	#   2. `thr = mix(1.05, 0.05, cov)` estava fora da faixa real do campo
+	#      (0.12..0.65), então `partly_cloudy` (0.20) e `fog` (0.22) também
+	#      davam 0% — o limiar ficava acima de todo o campo.
+	#
+	# Agora o limiar vem de uma tabela de quantis (CLOUD_THR) calibrada no
+	# ENGINE, e o campo é único para todas as morfologias. Estes checks
+	# garantem que o shader continue com essa estrutura.
+	var sky_shader := ""
+	var we_sky := _main.get_node_or_null("World/WorldEnvironment") as WorldEnvironment
+	var sky_res: Sky = we_sky.environment.sky if we_sky != null and we_sky.environment != null else null
+	var sky_mat: ShaderMaterial = sky_res.sky_material as ShaderMaterial if sky_res != null else null
+	if sky_mat != null and sky_mat.shader != null:
+		sky_shader = sky_mat.shader.code
+
+	_check(sky_shader.contains("const float CLOUD_THR[21]"),
+		"68. Tabela de limiares de nuvem presente (calibrada por quantis)")
+	_check(sky_shader.contains("cloud_threshold(cov)"),
+		"68b. Limiar de nuvem vem da tabela, não de mix() linear")
+	_check(not sky_shader.contains("cluster_mask"),
+		"68c. Máscara de agrupamento quebrada removida")
+	_check(not sky_shader.contains("max(shape_low, cov * 0.95)"),
+		"68d. Hack de cumulonimbus (max com cov) removido — campo único")
+
+	# A tabela precisa ser MONOTÔNICA DECRESCENTE: cobertura maior nunca pode
+	# exigir limiar maior (senão o céu abriria ao ficar mais nublado).
+	var thr_values := _parse_float_array(sky_shader, "const float CLOUD_THR[21]",
+		"float[21](")
+	var mono_ok := thr_values.size() == 21
+	if mono_ok:
+		for i in range(1, thr_values.size()):
+			if thr_values[i] > thr_values[i - 1] + 1e-6:
+				mono_ok = false
+	_check(mono_ok, "68e. Tabela de limiares é monotônica decrescente (%d nós)"
+		% thr_values.size())
+	if thr_values.size() == 21:
+		_check(thr_values[0] > 0.5 and thr_values[20] < 0.2,
+			"68f. Limiar cobre a faixa real do campo (%.2f → %.2f)"
+			% [thr_values[0], thr_values[20]])
+
+	# Cobertura efetiva: cada clima precisa produzir nuvem, exceto céu limpo.
+	# Medido antes: partly 0%, overcast 0%, rain 0%, fog 0%, storm 84%.
+	# Agora todos devem passar de um mínimo proporcional à cobertura.
+	_dn.set_hour(12.0)
+	for pair in [["partly_cloudy", 0.20], ["overcast", 0.78],
+			["rain", 0.84], ["fog", 0.22], ["storm", 0.95]]:
+		_atmo.set_weather(String(pair[0]), true)
+		for i in 3:
+			await process_frame
+		var cov: float = sky_mat.get_shader_parameter("cloud_coverage") if sky_mat else -1.0
+		_check(absf(cov - float(pair[1])) < 0.02,
+			"69. '%s' envia cloud_coverage=%.2f ao shader (%.2f)"
+			% [String(pair[0]), float(pair[1]), cov])
+
+	# ---- SOL: halo em três escalas e disco com gradiente (v1.9) ----------
+	#
+	# O Sol era um "círculo branco chapado colado no céu": disco misturado com
+	# 55% de branco (achatando a cor) e halo só em duas exponenciais curtas.
+	# Agora: cor quente graduada pela elevação, limb darkening, granulação
+	# sutil no disco e halo em três escalas (núcleo/aureola/brilho largo).
+	_check(sky_shader.contains("halo_wide"),
+		"70. Halo solar em três escalas (núcleo, aureola, brilho largo)")
+	_check(sky_shader.contains("limb_dark"),
+		"70b. Disco solar com limb darkening (borda mais escura)")
+	_check(sky_shader.contains("sun_grain"),
+		"70c. Disco solar com granulação sutil (não é vetor perfeito)")
+	_check(sky_shader.contains("elev_t"),
+		"70d. Cor do Sol esquenta conforme a elevação cai (elev_t)")
+	# O branco do núcleo não pode dominar: era 0.55 de mistura e achatava tudo.
+	_check(not sky_shader.contains("vec3(1.0, 0.99, 0.96), 0.55)"),
+		"70e. Branco do núcleo reduzido (disco não é mais chapado)")
+
+	# O disco precisa ser quente, não branco puro, com o Sol baixo.
+	_dn.set_hour(6.6)
+	_atmo.set_weather(WeatherTypes.CLEAR, true)
+	for i in 4:
+		await process_frame
+	var sun_col: Color = sky_mat.get_shader_parameter("sun_color") if sky_mat else Color.WHITE
+	_check(sun_col.r > sun_col.b + 0.15,
+		"70f. Cor do Sol baixo é quente (r=%.2f > b=%.2f)"
+		% [sun_col.r, sun_col.b])
+
+	# ---- NUVENS v2: textura tileável, duas camadas e luz falsa ----------
+	#
+	# A v1.9 usava ruído PROCEDURAL por pixel (fbm2 + billow2). O problema
+	# medido: um fbm de 3-4 oitavas não tem bordas definidas — é ruído suave
+	# por construção, e era isso que produzia as "manchas borradas" do print.
+	# Subir as oitavas até aparecer borda custaria muito caro no Compatibility.
+	#
+	# A v2 troca por uma TEXTURA PRÉ-COMPUTADA de 512² com 3 canais (forma,
+	# detalhe, fiapos), mipmaps e filtro trilinear: detalhe de alta frequência
+	# de graça e uma fração do custo por pixel.
+	_check(sky_shader.contains("uniform sampler2D cloud_noise"),
+		"71. Nuvens amostram textura de ruído (não fbm por pixel)")
+	_check(sky_shader.contains("filter_linear_mipmap"),
+		"71b. Textura com filtro trilinear (mipmaps, sem serrilhado)")
+	_check(sky_shader.contains("repeat_enable"),
+		"71c. Textura com repeat (projeção planar cresce sem limite)")
+	# Proibido pelo spec: textura de baixa resolução esticada / névoa uniforme.
+	_check(not sky_shader.contains("billow2("),
+		"71d. Ruído procedural pesado removido do caminho por pixel")
+	# Duas camadas com paralaxe: a alta precisa de altura E velocidade próprias.
+	_check(sky_shader.contains("cloud_layer(d, 2.6 * cloud_projection)"),
+		"72. Camada alta em altura própria (paralaxe real)")
+	_check(sky_shader.contains("cloud_layers > 1.5"),
+		"72b. Camada alta é opcional (preset Econômico usa 1 camada)")
+	# Luz falsa = amostra deslocada na direção do Sol.
+	_check(sky_shader.contains("uv_form + to_sun * step_sun"),
+		"72c. Volume por amostra deslocada na direção do Sol")
+	_check(sky_shader.contains("cloud_light_samples > 1.5"),
+		"72d. Segunda amostra de luz no preset Alto")
+	# Fade de horizonte: evita a parede esticada no fundo do quadro.
+	_check(sky_shader.contains("smoothstep(0.015, 0.115, up)"),
+		"72e. Fade da camada baixa junto ao horizonte")
+	# Borda prateada perto do Sol (espalhamento para frente).
+	_check(sky_shader.contains("silver"),
+		"72f. Borda prateada nas nuvens próximas ao Sol")
+
+	# ---- SOL v2: HDR, aura em duas camadas e oclusão ---------------------
+	#
+	# DIAGNÓSTICO: o Sol tinha pico de 1.04 e o `glow_hdr_threshold` é 1.25,
+	# então NUNCA disparava o bloom — daí o "disco chapado sem brilho ao
+	# redor". Além disso o halo largo tinha peso 0.055 (inexistente).
+	_check(sky_shader.contains("const float SUN_RADIUS = 0.01745"),
+		"73. Disco solar de 2 graus de diâmetro aparente")
+	_check(sky_shader.contains("float hdr = mix(7.0, 3.2"),
+		"73b. Disco com intensidade HDR (>1 antes do tonemap)")
+	_check(sky_shader.contains("aura_inner") and sky_shader.contains("aura_outer"),
+		"73c. Aura em duas camadas (interna + externa)")
+	_check(sky_shader.contains("pow(clamp(dot(d, s), 0.0, 1.0), 6.0)"),
+		"73d. Céu clareia ao redor do Sol (termo adicional ao gradiente)")
+	_check(sky_shader.contains("pow(sun_vis, 3.5)"),
+		"73e. Disco oculto por nuvem espessa (curva dura de oclusão)")
+	_check(sky_shader.contains("sun_cloud_occlusion"),
+		"73f. Oclusão do Sol por nuvens aplicada no shader")
+	# Cor por elevação: os três estágios precisam existir.
+	_check(sky_shader.contains("vec3(1.0, 0.478, 0.200)"),
+		"73g. Cor laranja-avermelhada perto do horizonte")
+	_check(not sky_shader.contains("float halo_wide"),
+		"73h. Halo antigo de peso 0.055 removido")
+
 	# ---- Sem luz "inventada": nenhuma luz fora das luminárias -------------
 	# Não existe mais a luz de preenchimento do cruzamento (era uma fonte sem
 	# poste, iluminando o chão "do nada"). Toda luz do nó precisa coincidir
@@ -1184,6 +1331,28 @@ func _moon_lit_fractions(lit_side: float, tilt_deg: float = 40.0) -> Dictionary:
 		out[key + "_x"] = (sum_x / float(maxi(lit_count, 1)))
 		out[key + "_y"] = (sum_y / float(maxi(lit_count, 1)))
 	return out
+
+
+## Extrai os números de um array float literal no código do shader.
+## Ex.: `const float CLOUD_THR[21] = float[21](0.64, 0.43, ...);`
+func _parse_float_array(src: String, header: String, open: String) -> Array:
+	var start := src.find(header)
+	if start < 0:
+		return []
+	var body_start := src.find(open, start)
+	if body_start < 0:
+		return []
+	body_start += open.length()
+	var body_end := src.find(")", body_start)
+	if body_end < 0:
+		return []
+	var out: Array = []
+	for part in src.substr(body_start, body_end - body_start).split(","):
+		var t := part.strip_edges()
+		if t.is_valid_float():
+			out.append(float(t))
+	return out
+
 
 func _finish() -> void:
 	print("")

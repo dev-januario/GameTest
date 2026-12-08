@@ -145,6 +145,30 @@ func _build_sky_material() -> void:
 	# Mapa de albedo REAL da Lua (foto de lua cheia processada). Se o arquivo
 	# não existir, o shader cai na superfície procedural (strength = 0).
 	_apply_moon_texture()
+	# Textura de ruído TILEÁVEL das nuvens (gerada por tools/make_cloud_noise.py).
+	# Substitui o ruído procedural por pixel: uma amostra de textura com mipmaps
+	# custa muito menos que um fbm de 4 oitavas e tem bordas definidas de graça.
+	var cloud_tex: Texture2D = load(CLOUD_NOISE_PATH) as Texture2D
+	if cloud_tex != null:
+		_sky_mat.set_shader_parameter("cloud_noise", cloud_tex)
+	else:
+		push_warning("cloud_noise.png ausente — rode tools/make_cloud_noise.py")
+
+
+## Textura de ruído das nuvens (512x512, RGB: forma/detalhe/fiapos).
+const CLOUD_NOISE_PATH := "res://resources/cloud_noise.png"
+
+
+## Vento das nuvens em unidades de TEXTURA por segundo.
+##
+## O shader amostra `cloud_noise` com UV = projeção_planar + cloud_wind*time.
+## Como a textura é tileável e a projeção não tem polo, a deriva atravessa o
+## céu em vários minutos sem costura nem tremor.
+##
+## Duas direções (base e alta) criam cisalhamento entre as camadas — é o que dá
+## a paralaxe: a camada baixa corre mais rápido que a alta.
+const CLOUD_WIND_BASE := Vector2(0.0042, 0.0011)
+const CLOUD_WIND_CIRRUS_SCALE := 0.30
 
 
 ## Carrega e aplica as texturas REAIS da Lua (NASA LRO) ao shader.
@@ -399,6 +423,12 @@ func _apply_sky(day_factor: float, wp: Dictionary, delta: float) -> void:
 	var day := day_factor
 	# Cobertura efetiva: base do clima + leve aumento noturno/em tempestade.
 	var coverage := clampf(float(wp.get("cloud_coverage", 0.1)), 0.0, 1.0)
+	# Override de calibração (ferramentas): tem precedência sobre o clima.
+	if _cloud_override_enabled:
+		coverage = _cloud_override_cov
+		wp = wp.duplicate()
+		wp["cloud_density"] = _cloud_override_dens
+		wp["cloud_kind"] = _cloud_override_kind
 
 	_sky_mat.set_shader_parameter("sun_direction", sun_dir)
 	_sky_mat.set_shader_parameter("moon_direction", moon_dir)
@@ -424,6 +454,13 @@ func _apply_sky(day_factor: float, wp: Dictionary, delta: float) -> void:
 	_sky_mat.set_shader_parameter("cloud_density", float(wp.get("cloud_density", 0.5)))
 	_sky_mat.set_shader_parameter("cloud_time", _cloud_time)
 	_sky_mat.set_shader_parameter("cloud_speed", config.cloud_speed)
+	# Vento: direção base escalada pelo vento do clima. A camada alta usa uma
+	# fração disso no shader (paralaxe).
+	var wind_mult := 1.0 + float(wp.get("wind", 0.0)) * 1.6
+	# Override de debug: multiplicador fixo, ignorando o vento do clima.
+	if _wind_override >= 0.0:
+		wind_mult = _wind_override
+	_sky_mat.set_shader_parameter("cloud_wind", CLOUD_WIND_BASE * wind_mult)
 	_sky_mat.set_shader_parameter("storminess", storm)
 	_sky_mat.set_shader_parameter("flash", _flash)
 	# Morfologia das nuvens (cirrus/stratus/cumulus/cumulonimbus) por clima.
@@ -453,13 +490,25 @@ func _apply_sky(day_factor: float, wp: Dictionary, delta: float) -> void:
 	var star := config.star_intensity * config.star_visibility_clear * (0.25 + 0.75 * clear) * fog_dim
 	_sky_mat.set_shader_parameter("star_intensity", star)
 
+	# OCLUSÃO DO SOL PELAS NUVENS (1 cálculo leve por frame).
+	#
+	# O disco e a aura do Sol são multiplicados por (1 - oclusão). Reaproveita a
+	# mesma fórmula da Lua (`_cloud_occlusion_from_weather`), então Sol e Lua
+	# reagem de forma consistente ao mesmo clima — sem duplicar lógica.
+	var sun_occ := _cloud_occlusion_from_weather(wp)
+	_celestial["sun_occlusion"] = sun_occ
+	_sky_mat.set_shader_parameter("sun_cloud_occlusion", sun_occ)
 
-## Oclusão atmosférica da Lua em função do clima (0 limpo → 1 encoberto).
+
+## Oclusão atmosférica por nuvens em função do clima (0 limpo → 1 encoberto).
 ##
-## Combina cobertura de nuvens, densidade, chuva e neblina. Nuvens densas e
-## tempestades escondem a Lua quase por completo; neblina a apaga e espalha o
-## halo. Guardamos o valor em `_celestial` para a HUD e para os testes.
-func _moon_occlusion_from_weather(wp: Dictionary) -> float:
+## FUNÇÃO PURA: só lê `wp`, não escreve em nada. É usada tanto pela Lua quanto
+## pelo Sol, garantindo que os dois reajam de forma CONSISTENTE ao mesmo clima
+## (sem duplicar a fórmula em dois lugares).
+##
+## Combina cobertura, densidade, chuva e neblina. Nuvens densas e tempestades
+## escondem quase por completo; neblina apaga e espalha o halo.
+func _cloud_occlusion_from_weather(wp: Dictionary) -> float:
 	var cov := clampf(float(wp.get("cloud_coverage", 0.0)), 0.0, 1.0)
 	var dens := clampf(float(wp.get("cloud_density", 0.5)), 0.0, 1.0)
 	var rain := clampf(float(wp.get("rain", 0.0)), 0.0, 1.0)
@@ -469,7 +518,12 @@ func _moon_occlusion_from_weather(wp: Dictionary) -> float:
 	var cloud := cov * lerpf(0.55, 1.0, dens)
 	var occ := maxf(cloud, maxf(rain * 0.85, storm * 0.9))
 	occ = maxf(occ, fog * 0.75)
-	occ = clampf(occ, 0.0, 1.0)
+	return clampf(occ, 0.0, 1.0)
+
+
+## Oclusão da Lua: calcula, guarda em `_celestial` (HUD/testes) e devolve.
+func _moon_occlusion_from_weather(wp: Dictionary) -> float:
+	var occ := _cloud_occlusion_from_weather(wp)
 	_celestial["moon_occlusion"] = occ
 	return occ
 
@@ -706,6 +760,30 @@ func set_cloud_scale(scale: float) -> void:
 var _cloud_scale: float = 1.0
 
 
+## Qualidade das nuvens: quantas camadas desenhar e quantas amostras de luz
+## falsa usar. Vem do preset gráfico (ver GraphicsSettings.PRESETS).
+##
+##   layers = 1 → só a camada baixa (Econômico)
+##   layers = 2 → baixa + cirros (Equilibrado/Alto)
+##   light_samples = 0 → sem volume (só a forma) — Econômico
+##   light_samples = 1 → 1 amostra deslocada ao Sol — Equilibrado
+##   light_samples = 2 → 2 amostras, mais contraste — Alto
+func set_cloud_quality(layers: float, light_samples: float) -> void:
+	_cloud_layers = clampf(layers, 1.0, 2.0)
+	_cloud_light_samples = clampf(light_samples, 0.0, 2.0)
+	if _sky_mat != null:
+		_sky_mat.set_shader_parameter("cloud_layers", _cloud_layers)
+		_sky_mat.set_shader_parameter("cloud_light_samples", _cloud_light_samples)
+
+
+func cloud_quality() -> Vector2:
+	return Vector2(_cloud_layers, _cloud_light_samples)
+
+
+var _cloud_layers: float = 2.0
+var _cloud_light_samples: float = 1.0
+
+
 ## Ajusta o detalhe dos ASTROS (Sol/Lua) no céu: crateras da Lua, halo e
 ## gradiente do disco solar. Só o preset ALTO liga o conjunto completo; os
 ## presets inferiores usam um Sol/Lua mais simples (sem custo extra de ruído).
@@ -718,9 +796,59 @@ func set_celestial_detail(detail: float) -> void:
 var _celestial_detail: float = 1.0
 
 
+## Sobrescreve a cobertura/densidade/morfologia de nuvens por cima do clima.
+## Usado por ferramentas de calibração (tools/calibrate_clouds_engine.gd) para
+## varrer valores arbitrários de cobertura sem criar 20 climas novos.
+## Passe `enabled = false` para voltar ao valor do clima.
+var _cloud_override_enabled: bool = false
+var _cloud_override_cov: float = 0.0
+var _cloud_override_dens: float = 0.5
+var _cloud_override_kind: float = 2.0
+
+
+func set_cloud_override(cov: float, dens: float, kind: float) -> void:
+	_cloud_override_enabled = true
+	_cloud_override_cov = clampf(cov, 0.0, 1.0)
+	_cloud_override_dens = clampf(dens, 0.0, 1.0)
+	_cloud_override_kind = clampf(kind, 0.0, 3.0)
+	# Reaplica imediatamente para a próxima captura já sair com o valor novo.
+	_apply_sky(day_factor(), weather.params if weather != null else {}, 0.0)
+
+
+func clear_cloud_override() -> void:
+	_cloud_override_enabled = false
+
+
+## Multiplicador de vento forçado (debug). `value < 0` volta ao vento do clima.
+## Reaproveita o mesmo caminho de `cloud_wind`, sem duplicar a fórmula.
+var _wind_override: float = -1.0
+
+
+func set_wind_override(value: float) -> void:
+	_wind_override = value
+
+
 ## Detalhe atual dos astros (para testes/HUD).
 func celestial_detail() -> float:
 	return _celestial_detail
+
+
+## Direção do Sol normalizada (aponta DO centro para o Sol). Usada por
+## ferramentas de captura/validação e pelo debug de iluminação.
+func sun_direction_vec() -> Vector3:
+	return _celestial.get("sun_dir", Vector3.UP)
+
+
+## Elevação do Sol em GRAUS (0 = horizonte, 90 = zênite). Negativa à noite.
+func sun_elevation_deg() -> float:
+	return rad_to_deg(asin(clampf(float(_celestial.get("sun_elevation", 0.0)),
+		-1.0, 1.0)))
+
+
+## Oclusão atual do Sol pelas nuvens (0 = livre, 1 = totalmente encoberto).
+## Calculada 1x por frame a partir do clima e aplicada ao disco e à aura.
+func sun_occlusion() -> float:
+	return float(_celestial.get("sun_occlusion", 0.0))
 
 
 func flash_value() -> float:

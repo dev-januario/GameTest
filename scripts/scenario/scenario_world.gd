@@ -20,6 +20,8 @@ var atmosphere: AtmosphereController
 var graphics: GraphicsSettings
 ## Modo debug de iluminação (F2): toggles por fonte + medições no HUD.
 var lighting_debug: LightingDebug
+## Modo debug do céu (F3): força clima/horário/cobertura/vento/camadas.
+var sky_debug: SkyDebug
 
 
 func generate() -> void:
@@ -108,6 +110,14 @@ func generate() -> void:
 	add_child(lighting_debug)
 	lighting_debug.setup(atmosphere, we.environment if we != null else null, sun,
 		moon, lights)
+
+	# 4e) MODO DEBUG DO CÉU (F3): força clima, horário, cobertura, vento e
+	# número de camadas de nuvem. Inativo por padrão; só escreve via
+	# `AtmosphereController`, nunca no shader diretamente.
+	sky_debug = SkyDebug.new()
+	sky_debug.name = "SkyDebug"
+	add_child(sky_debug)
+	sky_debug.setup(atmosphere, day_night)
 
 	# 5) Posiciona o jogador no ponto de nascimento do cenário.
 	var player := get_tree().get_first_node_in_group("player")

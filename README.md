@@ -213,7 +213,7 @@ Tudo em um único sky shader (sem texturas) — pensado para o renderer
 
 | Arquivo | Papel |
 | --- | --- |
-| `shaders/sky_atmosphere.gdshader` | Céu completo: gradiente dia/noite/crepúsculo, disco solar + halo, **Lua com fase geométrica** e crateras, estrelas em 3 camadas, Via Láctea, **nuvens em 2 camadas** com movimento independente, escurecimento e relâmpago. |
+| `shaders/sky_atmosphere.gdshader` | Céu completo: gradiente dia/noite/crepúsculo, **Sol com disco HDR de 2°, aura em duas camadas e oclusão por nuvens**, **Lua com fase geométrica** e crateras, estrelas em 3 camadas, Via Láctea, **nuvens em 2 camadas sobre textura de ruído tileável**, escurecimento e relâmpago. |
 | `scripts/atmosphere/celestial_system.gd` | Matemática pura: direção/elevação do Sol (nasce no **leste +X**, põe no **oeste −X**), arco da Lua, fase lunar pelo calendário simulado. |
 | `scripts/atmosphere/weather_types.gd` | Catálogo dos presets (11 diurnos + 10 noturnos): cobertura, densidade, chuva, neblina, tempestade, vento, molhagem. |
 | `scripts/atmosphere/weather_system.gd` | Máquina de estados do clima com **transições interpoladas** (sem saltos) e escolha automática natural. |
@@ -235,12 +235,169 @@ Tudo em um único sky shader (sem texturas) — pensado para o renderer
   aérea. O céu é um único shader; as nuvens animam por uniform (`cloud_time`)
   sem recalcular o cubemap em tempo real.
 
+### Nuvens por clima e Sol atmosférico (v1.9)
+
+Duas correções de fundo, ambas diagnosticadas por medição e não por inspeção.
+
+**1. As nuvens só apareciam em tempestade.** Duas causas independentes:
+
+- `cluster_mask = smoothstep(0.32, 0.62, cluster)` usava um ruído de frequência
+  **0.11**. No céu visível (câmera a 28° de elevação) esse campo variava apenas
+  de `0.109` a `0.203` — o `smoothstep` retornava **0 em todo o céu** e zerava
+  a densidade. Só `storm` escapava porque usava `max(shape, cov*0.95)`, que
+  ignora o campo.
+- `thr = mix(1.05, 0.05, cov)` estava fora da faixa real do campo (`0.12..0.65`):
+  `cov=0.20` pedia limiar `0.85` (acima de tudo → 0% de nuvem) e `cov=0.78`
+  pedia `0.27` (abaixo da mediana → céu fechava de uma vez).
+
+Medição antes/depois (fração de céu visivelmente nublado):
+
+| clima | cobertura | antes | depois |
+| --- | --- | --- | --- |
+| `partly_cloudy` | 0.20 | 0.2% | 20.1% |
+| `overcast` | 0.78 | 0.2% | 78.7% |
+| `rain` | 0.84 | 0.2% | 80.8% |
+| `storm` | 0.95 | 84.7% | 79.2% |
+| `fog` | 0.22 | 0.2% | 21.9% |
+
+A correção: **um único campo de densidade** para todas as morfologias (a
+morfologia controla só cor e sombreamento — antes o stratus misturava com a
+constante `0.62` e o cumulonimbus usava `max(campo, cov*0.95)`, deslocando a
+distribuição e tornando impossível calibrar), e um **limiar vindo de uma tabela
+de 21 nós** (`CLOUD_THR`) derivada invertendo a curva medida no engine
+nos a cada 0.05 de cobertura, de 0.00 a 1.00.
+(`tools/calibrate_cloud_texture_thr.py`). A calibração é feita com a mesma métrica do
+aceite, não com um proxy numérico.
+
+Nuvens noturnas: a base recebe **luz urbana refletida** (o clássico céu nublado
+iluminado por baixo). Sem isso as nuvens ficavam a `+15%` da luminância do céu
+limpo e o céu "fechava" sem parecer fechado. Agora ficam a `+42%`, com p90
+`0.121` contra `0.060` do céu limpo.
+
+**2. O Sol era um círculo branco chapado.** O disco misturava **55% de branco**,
+achatando a cor, e o halo tinha só duas exponenciais curtas. Agora:
+
+- cor **quente graduada pela elevação** (o branco entra só no núcleo, a 30%);
+- **limb darkening** (borda mais escura e mais vermelha, como a fotosfera real);
+- **granulação sutil** no disco, que quebra o contorno de "adesivo";
+- halo em **três escalas** — núcleo (~0.5°), aureola (~2°) e brilho largo (~8°).
+
+O ruído da granulação só é amostrado a menos de 3 raios solares do disco
+(guarda `sd < disk_r * 3.0`): um `fbm()` de 4 oitavas em todo pixel de céu
+derrubava o FPS de 152 para 47 na Iris Xe. Nenhum pixel satura (pico 0.99,
+0.004% acima de 0.99) — o Sol não estoura em clarão.
+
+### Nuvens brancas e espalhadas (v1.9.1)
+
+Três queixas, todas medidas antes de mexer:
+
+**1. Sombras muito escuras.** A base da nuvem era `topo * 0.62` e o
+sombreamento interno tinha fator `6.0`. Medido **dentro do núcleo** da nuvem,
+`p10/p90` era `0.23–0.25` — a sombra tinha um quarto do brilho do topo. Agora:
+base `topo * 0.78`, fator `3.2`, janela de `lit_low` mais larga, e stratus
+(céu fechado) recebe `lit_low = 0.72` para não ganhar manchas que não existem
+numa camada fina e uniforme.
+
+| clima | sombra/topo no núcleo (antes) | agora |
+| --- | --- | --- |
+| `partly_cloudy` | 0.23 | **0.71** |
+| `overcast` | 0.25 | **0.69** |
+| `rain` | 0.25 | **0.72** |
+| `night_overcast` | 0.39 | **0.60** |
+| `night_rain` | 0.44 | **0.69** |
+
+**2. Nuvens cinzas.** Duas causas somadas. A opacidade do núcleo tinha piso
+`0.62`, então em `partly_cloudy` (densidade 0.34) a opacidade máxima era 0.75 —
+**25% do azul do céu atravessava o núcleo** e a nuvem saía azulada. E a cor da
+luz urbana noturna era `(0.46, 0.37, 0.30)`, que puxava para o marrom e, somada
+ao luar azul, dava o tom cinza-sujo. Agora a opacidade tem piso `0.86` (cumulus
+é opaco: a cobertura decide *quanto* do céu tem nuvem, não quão transparente
+ela é) e a luz urbana é quase neutra `(0.60, 0.58, 0.55)`.
+
+Saturação HSV do núcleo: `partly_cloudy` **0.156**, `overcast` **0.011** —
+praticamente branco puro.
+
+**3. "Todas juntas".** O céu visível atravessava apenas **~2 células** de ruído,
+então o campo inteiro virava uma massa só. A escala do campo passou de `0.34`
+para `0.55`: o céu agora mostra **~8 nuvens distintas** e a maior ocupa 33% do
+céu nublado (antes: 3 nuvens, a maior com 73%). O warp caiu de `0.70` para
+`0.45` — acima disso ele funde nuvens vizinhas de volta numa massa.
+
+Em `overcast` (cobertura 0.78) uma massa contínua é o comportamento correto:
+céu fechado *é* uma massa só. A diferença aparece em `partly_cloudy`.
+
+`CLOUD_THR` foi recalibrada duas vezes (mudar escala e opacidade desloca a
+distribuição do campo). Cobertura final verificada: `partly_cloudy` 20.2%
+(alvo 20), `overcast` 78.6% (alvo 78), `fog` 22.6% (alvo 22).
+
+### Nuvens com bordas e Sol com brilho (v2)
+
+Evolução do céu existente — sem trocar o shader nem o pipeline.
+
+**Nuvens.** O campo era `fbm2` + `billow2` **procedurais por pixel**. Um fbm de
+3–4 oitavas não tem borda definida por construção: era isso que produzia as
+manchas borradas. Subir as oitavas custaria caro no renderer Compatibility.
+Agora as nuvens amostram uma **textura tileável de 512² com 3 canais**
+(`resources/cloud_noise.png`: forma, detalhe, fiapos), mipmaps e filtro
+trilinear — **1.0 MB em VRAM** e detalhe de alta frequência de graça.
+
+Duas camadas com paralaxe real (a alta a 2.6× a altura e 0.34× a velocidade),
+luz falsa por 1–2 amostras deslocadas na direção do Sol, borda prateada perto
+dele e fade de horizonte em `smoothstep(0.015, 0.115, up)`.
+
+**Sol.** O pico do disco era **1.04** e o `glow_hdr_threshold` é **1.25** — o
+Sol **nunca disparava o bloom**, daí o disco chapado sem brilho ao redor.
+Agora: disco de **2°** com `hdr = mix(7.0, 3.2, ...)`, aura em duas camadas
+(interna `exp(-sd·26)`, externa `exp(-sd·3.4)`), clareamento do céu com
+`pow(dot, 6.0)`, cor por elevação (branco → `#FFB066` → `#FF7A33`) e **oclusão
+por nuvens** com `pow(1−occ, 3.5)` no disco e curva suave na aura.
+
+Perfil radial medido (luma por raio):
+
+| raio | antes | depois |
+| --- | --- | --- |
+| 1° | 0.886 | **0.999** |
+| 4° | 0.664 | **0.933** |
+| 12° | 0.525 | **0.777** |
+| 25° | 0.418 | **0.621** |
+
+**Presets** (reaproveitando os existentes): Econômico = 1 camada sem luz
+(**3.0 ms**), Equilibrado = 2 camadas + 1 amostra (**4.4–5.1 ms**), Alto = 2
+camadas + 2 amostras (**5.3 ms**). Custo isolado das nuvens: **+1.6 ms**.
+
+**Debug:** `F3` liga o modo do céu — `[` `]` horário, `,` `.` cobertura,
+`;` `'` vento, `/` camadas, `\` amostras de luz, `0` limpa. O painel `F1` mostra
+o estado.
+
+**Validação:** `tools/validate_sky_battery.gd` gera 48 capturas (5 horários ×
+4 climas × 2 direções + giro 360°). `tools/analyze_sky_seams.py` mede costura
+(isolamento máx **2.15**, limite 5.0) e estiramento (`gx/gy` **0.84–1.14**).
+Detalhes em `docs/RELATORIO-nuvens-sol-v2.md`.
+
 ### Captura de telas do céu
 
 ```bash
 ./run_game.sh --sky   # /tmp/sky_*: nascer, manhã, meio-dia, pôr do sol, noite, tempestade
 ./run_game.sh --atmo  # /tmp/atmo_*: vistas de rua em horários/climas variados
 ```
+
+Ferramentas de medição (não fazem parte do jogo):
+
+```bash
+godot --path . --script tools/measure_sky_clouds.gd -- --out=/tmp/msc
+godot --path . --script tools/capture_sun.gd -- --out=/tmp/sun
+godot --path . --script tools/measure_sun_profile.gd      # perfil radial do Sol
+godot --path . --script tools/measure_sun_cloud_interaction.gd
+godot --path . --script tools/measure_sky_cost.gd         # ms por preset
+godot --path . --script tools/validate_sky_battery.gd -- --out=/tmp/skybat
+godot --path . --script tools/verify_cloud_texture.gd     # integridade da textura
+python3 tools/analyze_sky_seams.py /tmp/skybat            # costura/estiramento
+python3 tools/make_cloud_noise.py                         # regerar a textura
+python3 tools/calibrate_cloud_texture_thr.py              # recalibrar CLOUD_THR
+```
+
+Os scripts em Python precisam de `numpy` e `pillow` num venv local
+(`python3 -m venv .venv && .venv/bin/pip install numpy pillow`).
 
 ---
 
@@ -308,10 +465,10 @@ vermelhas de depuração no personagem` confirma isso.
 | `validate_scenario.gd` | Dimensões, seções das vias, sinalização, residências, ausência de agentes, limites, integridade geométrica e orientação dos postes (47 checagens). |
 | `validate_scenario_runtime.gd` | Física do jogador sobre as superfícies, colisão de casas, contenção do paredão, travessia pela faixa, canteiro caminhável e iluminação dos postes (25 checagens). |
 | `validate_time.gd` | Escala de tempo e ciclo dia/noite (22 checagens). |
-| `validate_atmosphere.gd` | Céu procedural, trajetória solar, fases lunares, climas diurnos/noturnos, transições, relâmpagos, chuva, molhagem, color grading, bloom, god rays, pool de postes, noite escura e configuração gráfica (126 checagens). |
+| `validate_atmosphere.gd` | Céu procedural, trajetória solar, fases lunares, climas diurnos/noturnos, transições, relâmpagos, chuva, molhagem, color grading, bloom, god rays, pool de postes, noite escura, cobertura de nuvens por clima, aparência das nuvens (sombreamento, brancura, espalhamento), halo solar e configuração gráfica (153 checagens). |
 
-Os testes do gerador antigo de 25 km² foram preservados em
-`tools/legacy_city/` e **não** fazem parte da suíte atual.
+Total atual: **514 verificações**. Os testes do gerador antigo de 25 km² foram
+preservados em `tools/legacy_city/` e **não** fazem parte da suíte atual.
 
 ---
 
@@ -329,3 +486,19 @@ Os testes do gerador antigo de 25 km² foram preservados em
   canal e por horário), tonemap filmico, bloom e god rays; postes com
   acendimento gradual e halos; copas arredondadas com smooth shading; sistema
   de qualidade gráfica com presets e limite de FPS. 60 FPS estáveis.
+- **v1.9 — Sol atmosférico e nuvens por clima** — Nuvens passam a renderizar em
+  **todos** os climas (antes só em tempestade): máscara de agrupamento que
+  zerava o campo e limiar fora da faixa foram substituídos por uma tabela de
+  quantis calibrada no engine. Sol deixa de ser círculo branco chapado: cor
+  quente graduada pela elevação, limb darkening, granulação sutil e halo em três
+  escalas. Nuvens noturnas recebem luz urbana refletida. 496 verificações.
+- **v1.9.1 — Nuvens brancas e espalhadas** — Sombras das nuvens clareadas
+  (`p10/p90` no núcleo de 0.23 para 0.71), núcleo opaco (o azul do céu
+  atravessava e deixava a nuvem azulada) e luz urbana neutra (era marrom).
+  Escala do campo de 0.34 para 0.55: de 3 nuvens (a maior com 73% do céu) para
+  8 nuvens (maior com 33%). Cobertura por clima preservada. 506 verificações.
+- **v2 — Nuvens e Sol realistas** — Nuvens passam a amostrar uma textura de
+  ruído tileável de 512² com 3 canais (bordas definidas, volume por luz falsa,
+  duas camadas com paralaxe) em vez de fbm procedural por pixel. Sol deixa de
+  ser disco chapado: HDR acima do limiar do bloom, aura em duas camadas, cor
+  por elevação e oclusão por nuvens. Modo debug F3. 514 verificações.

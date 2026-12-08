@@ -156,6 +156,21 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey and event.pressed and not event.echo \
+			and (event as InputEventKey).keycode == KEY_F3:
+		# F3 = modo debug do CÉU (força clima/horário/cobertura/vento/camadas).
+		var sd := _sky_debug_node()
+		if sd != null:
+			sd.toggle()
+			_flash_time_notice("Céu debug " + ("ON" if sd.enabled else "OFF"),
+				_world.day_night.current_hour() if _world != null else 12.0)
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventKey and event.pressed and not event.echo \
+			and _sky_debug_enabled() and _sky_debug_node().handle_key(
+				(event as InputEventKey).keycode):
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventKey and event.pressed and not event.echo \
 			and _lighting_debug_enabled() \
 			and (event as InputEventKey).keycode >= KEY_0 \
 			and (event as InputEventKey).keycode <= KEY_9:
@@ -574,7 +589,24 @@ func _update_debug() -> void:
 	if ld != null and ld.enabled:
 		for line in ld.hud_lines():
 			lines.append(line)
+	# Modo debug do céu (F3): clima/horário/cobertura/vento/camadas forçados.
+	var sd := _sky_debug_node()
+	if sd != null and sd.enabled:
+		for line in sd.hud_lines():
+			lines.append(line)
 	_debug_info.text = "\n".join(lines)
+
+
+## Nó de debug do céu do mundo atual (ou null).
+func _sky_debug_node() -> SkyDebug:
+	if _world is ScenarioWorld:
+		return (_world as ScenarioWorld).sky_debug
+	return null
+
+
+func _sky_debug_enabled() -> bool:
+	var sd := _sky_debug_node()
+	return sd != null and sd.enabled
 
 
 ## Nó de debug de iluminação do mundo atual (ou null).

@@ -46,6 +46,8 @@ var _builder: ScenarioBuilder
 ##  • glow_hdr_scale                   — espalhamento HDR do glow (baixo = contido).
 ##  • godray_strength                   — raios solares no céu.
 ##  • cloud_detail                      — oitavas/detalhe das nuvens (1 = cheio).
+##  • cloud_layers                      — camadas de nuvem (1 = só baixa).
+##  • cloud_light_samples               — amostras da luz falsa (0, 1 ou 2).
 ##  • celestial_detail                  — detalhe de Sol/Lua no céu (0..1).
 ##  • lamp_shadow_budget                — quantas luminárias projetam sombra.
 ##  • shadow_atlas                      — tamanho do atlas de sombras posicionais.
@@ -56,6 +58,7 @@ const PRESETS := {
 	Preset.ECONOMY: {
 		"bloom_intensity": 0.0, "bloom_threshold": 1.4,
 		"godray_strength": 0.0, "cloud_detail": 0.6, "celestial_detail": 0.0,
+		"cloud_layers": 1.0, "cloud_light_samples": 0.0,
 		"glow_hdr_scale": 1.0,
 		"lamp_shadow_budget": 2, "shadow_atlas": 2048,
 		"tree_detail": 0,
@@ -65,6 +68,7 @@ const PRESETS := {
 	Preset.BALANCED: {
 		"bloom_intensity": 0.32, "bloom_threshold": 1.25,
 		"godray_strength": 0.55, "cloud_detail": 1.0, "celestial_detail": 0.55,
+		"cloud_layers": 2.0, "cloud_light_samples": 1.0,
 		"glow_hdr_scale": 0.95,
 		"lamp_shadow_budget": 4, "shadow_atlas": 4096,
 		"tree_detail": 0,
@@ -74,6 +78,7 @@ const PRESETS := {
 	Preset.HIGH: {
 		"bloom_intensity": 0.40, "bloom_threshold": 1.20,
 		"godray_strength": 0.85, "cloud_detail": 1.0, "celestial_detail": 1.0,
+		"cloud_layers": 2.0, "cloud_light_samples": 2.0,
 		"glow_hdr_scale": 0.90,
 		"lamp_shadow_budget": 8, "shadow_atlas": 4096,
 		"tree_detail": 1,
@@ -179,6 +184,9 @@ func apply() -> void:
 		_atmo.set_celestial_detail(float(def.get("celestial_detail", 1.0)))
 		# Nuvens: no preset econômico reduz o detalhe (menos oitavas de FBM).
 		_atmo.set_cloud_scale(float(def["cloud_detail"]))
+		# Camadas e amostras de luz falsa das nuvens (custo por pixel do céu).
+		_atmo.set_cloud_quality(float(def.get("cloud_layers", 2.0)),
+			float(def.get("cloud_light_samples", 1.0)))
 		_atmo.apply_now()
 
 	preset_changed.emit(current_preset_name())
