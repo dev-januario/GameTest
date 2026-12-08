@@ -215,8 +215,11 @@ func _test_hud_integration() -> void:
 		for i in 40:
 			await process_frame
 		var total := lights.head_count()
-		_check(lights.active_light_count() == total,
-			"22. TODOS os postes ligados à noite (%d/%d)" % [lights.active_light_count(), total])
+		# RELÉ FOTOELÉTRICO: acendimento GLOBAL — todas as poças (visual) e o
+		# estado do relé ligados, independentemente da posição do jogador.
+		_check(lights.is_streetlight_time and lights.visual_lit_count() == total,
+			"22. TODOS os postes acesos à noite, juntos (%d/%d)" % [
+				lights.visual_lit_count(), total])
 		# NÚCLEO DA CORREÇÃO: o estado não pode depender da posição do jogador.
 		var spawn_pos := _player.global_position
 		var stable := true
@@ -225,10 +228,11 @@ func _test_hud_integration() -> void:
 			_player.global_position = far
 			for i in 20:
 				await process_frame
-			if lights.active_light_count() != total:
+			if not lights.is_streetlight_time \
+					or lights.visual_lit_count() != total:
 				stable = false
-		_check(stable, "22b. Luzes permanecem ligadas ao mover o jogador (%d/%d)" % [
-			lights.active_light_count(), total])
+		_check(stable, "22b. Postes permanecem acesos ao mover o jogador (%d/%d)" % [
+			lights.visual_lit_count(), total])
 		# A câmera girando também não pode apagar nada.
 		var cam := _world.get_viewport().get_camera_3d()
 		var stable_cam := true
@@ -237,14 +241,18 @@ func _test_hud_integration() -> void:
 				cam.rotation.y = ang
 				for i in 6:
 					await process_frame
-				if lights.active_light_count() != total:
+				if lights.visual_lit_count() != total:
 					stable_cam = false
-		_check(stable_cam, "22c. Luzes permanecem ligadas ao girar a câmera")
+		_check(stable_cam, "22c. Postes permanecem acesos ao girar a câmera")
 		_world.day_night.set_hour(12.0)
-		for i in 40:
+		# O apagamento também é um FADE global (3 s): espera assentar em 0.
+		var guard_d := 0
+		while lights.intensity() > 0.001 and guard_d < 900:
 			await process_frame
-		_check(lights.active_light_count() == 0,
-			"23. Todas as luzes apagadas de dia (%d)" % lights.active_light_count())
+			guard_d += 1
+		_check(not lights.is_streetlight_time \
+				and lights.visual_lit_count() == 0,
+			"23. TODOS os postes apagados de dia (%d)" % lights.visual_lit_count())
 		# Atalho de hora (tecla N): avança o relógio e a iluminação acompanha.
 		var hud_node := _main.get_node_or_null("HUD")
 		if hud_node != null and hud_node.has_method("_cycle_time_of_day"):
@@ -254,8 +262,8 @@ func _test_hud_integration() -> void:
 			hud_node.call("_cycle_time_of_day")   # -> Noite (21h)
 			for i in 30:
 				await process_frame
-			_check(lights.active_light_count() == total and absf(_world.day_night.current_hour() - 21.0) < 0.01,
-				"23b. Tecla N leva à noite e acende os postes (%.1fh)" % _world.day_night.current_hour())
+			_check(lights.visual_lit_count() == total and absf(_world.day_night.current_hour() - 21.0) < 0.01,
+				"23b. Tecla N leva à noite e acende TODOS os postes (%.1fh)" % _world.day_night.current_hour())
 		_world.day_night.auto_advance = true
 
 

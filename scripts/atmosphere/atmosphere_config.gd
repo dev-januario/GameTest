@@ -54,7 +54,8 @@ class_name AtmosphereConfig
 ## Energia da luz lunar direcional na LUA CHEIA (iluminação noturna suave).
 ## As demais fases são proporcionais à fração iluminada (crescente/minguante
 ## ≈ metade disto; nova ≈ 0). O TAMANHO aparente da Lua NÃO influencia.
-@export var moon_energy_max: float = 0.22
+## v1.7: reduzido em 15% (0,22 → 0,187).
+@export var moon_energy_max: float = 0.187
 ## Cor da LUZ lunar (azul-prateado). Ilumina o cenário e tinge APENAS o halo e
 ## o earthshine — nunca a superfície do disco (que é cinza neutro).
 @export var moon_color := Color(0.616, 0.706, 0.839)   # ~#9DB4D6
@@ -99,9 +100,12 @@ class_name AtmosphereConfig
 ## Energia ambiente de noite (piso de legibilidade). Calibrado para o chão
 ## longe dos postes ficar escuro mas ainda legível — e para a fase lunar
 ## (cheia × nova) ser perceptível.
-@export var ambient_energy_night: float = 0.42
+## v1.7: reduzido em 15% (0,42 → 0,357) a pedido do jogador, para uma noite
+## mais imersiva sem perder a leitura do asfalto.
+@export var ambient_energy_night: float = 0.357
 ## Piso absoluto da energia ambiente mesmo em tempestade/noite sem lua.
-@export var ambient_energy_floor: float = 0.30
+## v1.7: reduzido em 15% (0,30 → 0,255).
+@export var ambient_energy_floor: float = 0.255
 
 @export_group("Céu")
 ## Cor do zênite de dia.

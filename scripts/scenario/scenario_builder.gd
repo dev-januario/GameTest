@@ -1228,6 +1228,21 @@ const SURFACE_NO_CAST_SHADOW := [
 ## árvores etc.) continua funcionando normalmente.
 const LAMP_NO_CAST_SHADOW := ["lamp_pole", "lamp_lens"]
 
+## CAMADA DE RENDER DAS SUPERFÍCIES HORIZONTAIS DE CHÃO.
+##
+## As `SpotLight3D` dos postes têm `cull_mask` que EXCLUI esta camada. Assim a
+## luz dinâmica do pool NÃO ilumina o chão: quem ilumina o chão é SEMPRE a
+## poça aditiva (decal), que acende globalmente pela fotocélula.
+##
+## Por que: a luz real só existe nos ~6 postes mais próximos (pool de
+## performance). Se ela também iluminasse o chão, o piso mudaria de brilho
+## quando o jogador se aproximasse — o poste "acenderia" ao chegar perto.
+## Com esta separação o chão é 100% visual/global e o pool só reforça o
+## personagem, os veículos e as fachadas, o que é imperceptível.
+##
+## A camada 1 continua sendo a padrão; a 2 fica reservada para o chão.
+const GROUND_RENDER_LAYER := 2
+
 func _commit_meshes() -> void:
 	for key in _meshes.keys():
 		var sm: ScenarioMesh = _meshes[key]
@@ -1263,8 +1278,12 @@ func _commit_tiled(key: String, sm: ScenarioMesh, mat: Material, tile: float,
 		mi.name = "M_%s_t%d" % [key, i]
 		mi.mesh = t["mesh"]
 		mi.material_override = mat
+		# Chão vai para a camada dedicada: as luzes dos postes a excluem no
+		# `cull_mask`, então só a poça (decal) ilumina o piso.
 		if no_cast_shadow:
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if SURFACE_NO_CAST_SHADOW.has(key):
+			mi.layers = 1 << (GROUND_RENDER_LAYER - 1)
 		root.add_child(mi)
 		stats["draw_nodes"] += 1
 		stats["triangles"] += (t["mesh"] as ArrayMesh).get_faces().size() / 3

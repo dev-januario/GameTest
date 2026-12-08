@@ -84,11 +84,14 @@ func generate() -> void:
 	atmosphere.bind_day_night(day_night)
 	day_night.bind_atmosphere(atmosphere)
 
-	# 4b) Iluminação real dos postes (pool de luzes quentes à noite).
+	# 4b) Iluminação dos postes (relé fotoelétrico global + pool de luz real).
+	#     Recebe o controlador atmosférico (elevação do Sol = gatilho da
+	#     fotocélula) e o material do difusor (bulbo branco, compartilhado por
+	#     todos os postes, para acenderem juntos).
 	var lights := ScenarioLights.new()
 	lights.name = "ScenarioLights"
 	add_child(lights)
-	lights.setup(day_night)
+	lights.setup(day_night, atmosphere, kit.lamp_lens)
 
 	# 4c) Qualidade gráfica e limite de FPS (presets econômico/equilibrado/alto).
 	graphics = GraphicsSettings.new()

@@ -685,22 +685,38 @@ func _test_visual_refinement() -> void:
 
 	# Postes: acendimento gradual (intensidade intermediária no crepúsculo).
 	var lights := _world.get_node_or_null("ScenarioLights") as ScenarioLights
-	_dn.set_hour(18.0)  # entre 17h e 19h → parcial
-	for i in 5:
+	# ---- RELÉ FOTOELÉTRICO: acendimento GLOBAL, com fade único -----------
+	# O acendimento é UMA decisão para a cidade inteira (elevação do Sol), com
+	# fade global de `SWITCH_DELAY_SECONDS`. Aqui verificamos que a rampa sai
+	# de 0 e chega a 1 de forma CONTÍNUA (fade), sem saltos.
+	_dn.set_hour(12.0)
+	# O fade é de 3 s (SWITCH_DELAY_SECONDS): espera até assentar em 0.
+	var guard := 0
+	while lights.intensity() > 0.001 and guard < 900:
 		await process_frame
-	var mid_energy := 0.0
-	for l in lights._lights:
-		mid_energy = maxf(mid_energy, l.light_energy)
-	_check(mid_energy > 0.0 and mid_energy < ScenarioLights.LIGHT_ENERGY,
-		"56. Acendimento gradual ao anoitecer (energia %.1f/%.1f)" % [mid_energy, ScenarioLights.LIGHT_ENERGY])
+		guard += 1
+	_check(lights.intensity() < 0.001,
+		"56. De dia a rampa global do relé é 0 (%.3f)" % lights.intensity())
 	_dn.set_hour(22.0)
-	for i in 5:
+	# Após poucos frames a rampa já deve ter começado (fade), mas longe de 1.
+	for i in 4:
 		await process_frame
+	var early := lights.intensity()
+	# Espera o fade inteiro terminar.
+	guard = 0
+	while lights.intensity() < 0.999 and guard < 900:
+		await process_frame
+		guard += 1
+	var full := lights.intensity()
+	_check(early > 0.0 and early < 0.6,
+		"56b. Relé tem FADE (após 1 frame: %.3f, longe de 1)" % early)
+	_check(full >= 0.999,
+		"57. Rampa global chega a 1 à noite (%.3f)" % full)
 	var full_energy := 0.0
 	for l in lights._lights:
 		full_energy = maxf(full_energy, l.light_energy)
 	_check(absf(full_energy - ScenarioLights.LIGHT_ENERGY) < 0.1,
-		"57. Intensidade plena à noite (%.1f)" % full_energy)
+		"57b. Luz dinâmica com energia plena à noite (%.1f)" % full_energy)
 	# Halo luminoso presente por poste.
 	_check(lights._halos.size() >= ScenarioPlan.lamp_specs().size(),
 		"58. Halos luminosos por poste (%d)" % lights._halos.size())
@@ -809,11 +825,81 @@ func _test_visual_refinement() -> void:
 		"65b. Luzes reais nunca passam do pool (+1 do fade): %d" % real)
 	_check(halos_no_depth == 0,
 		"66. Halos dos postes respeitam a profundidade (%d ignoram)" % halos_no_depth)
-	# Todas as luminárias continuam LIGADAS à noite (estado só pelo horário);
-	# o pool muda apenas COMO cada uma é representada.
-	_check(lights.active_light_count() == lights.head_count(),
-		"67. Todas as luminárias continuam ligadas (%d/%d)" % [
-			lights.active_light_count(), lights.head_count()])
+
+	# ---- COR BRANCA em TODAS as camadas do poste -------------------------
+	# O usuário preferiu o LED branco moderno ao âmbar antigo. A cor precisa
+	# ser a MESMA (branco levemente frio) na luz real, no halo, na poça no chão
+	# e no bulbo emissivo — senão perto e longe do poste leem diferente.
+	var white := ScenarioLights.LIGHT_COLOR
+	var is_white := white.r > 0.85 and white.g > 0.90 and white.b > 0.95 \
+		and white.b >= white.r
+	_check(is_white, "66b. Cor da luz dos postes é branca/fria (%s)" % str(white))
+	var pool_col := Color(0.0, 0.0, 0.0)
+	if lights._pool_mats.size() > 0:
+		pool_col = (lights._pool_mats[0] as StandardMaterial3D).albedo_color
+	_check(pool_col.b >= pool_col.r and pool_col.g >= pool_col.r,
+		"66c. Poça no chão é branca/fria (%s)" % str(pool_col))
+	var halo_c := (lights._halos[0] as MeshInstance3D).material_override \
+		as StandardMaterial3D
+	if halo_c != null:
+		var hc := halo_c.albedo_color
+		_check(hc.b >= hc.r and hc.g >= hc.r,
+			"66d. Halo é branco/frio (%s)" % str(hc))
+	# Bulbo emissivo: branco e seguindo a rampa do relé (aceso à noite).
+	if lights.bulb_material != null:
+		var be := lights.bulb_material.emission
+		_check(be.b >= be.r and be.g >= be.r,
+			"66e. Bulbo emissivo é branco/frio (%s)" % str(be))
+		_check(lights.bulb_material.emission_energy_multiplier > 0.5,
+			"66f. Bulbo aceso junto com o relé (energia %.1f)" % \
+			lights.bulb_material.emission_energy_multiplier)
+	# RELÉ: TODAS as luminárias acendem juntas (visual), independentemente da
+	# distância. O pool muda apenas COMO cada uma é representada.
+	_check(lights.is_streetlight_time,
+		"67. Relé fotoelétrico em estado NOTURNO (ligado)")
+	_check(lights.visual_lit_count() == lights.head_count(),
+		"67a. TODAS as poças acesas juntas (%d/%d)" % [
+			lights.visual_lit_count(), lights.head_count()])
+
+	# ---- REGRESSÃO: VISUAL desacoplado do LOD (fotocélula real) -----------
+	# A cor da poça e a energia do bulbo NÃO podem depender da distância do
+	# jogador. Aqui movemos o jogador por 5 posições (inclusive longe de tudo)
+	# e exigimos que TODAS as poças fiquem com a MESMA cor em todas elas — se
+	# alguma poça apagar, o poste estaria "acendendo por proximidade".
+	if player != null:
+		var baseline := Color(-1, -1, -1)
+		var uniform := true
+		var dimmed := 0
+		for pos in [Vector3(0, 0.75, 0), Vector3(-48, 0.75, -48),
+				Vector3(48, 0.75, 48), Vector3(-48, 0.75, 48),
+				Vector3(7, 0.75, 26)]:
+			player.global_position = pos
+			for i in 6:
+				await process_frame
+			for i in lights._pool_mats.size():
+				var c := (lights._pool_mats[i] as StandardMaterial3D).albedo_color
+				if baseline.r < 0.0:
+					baseline = c
+				elif absf(c.r - baseline.r) > 0.001 \
+						or absf(c.b - baseline.b) > 0.001:
+					uniform = false
+				if c.r + c.g + c.b < 0.01:
+					dimmed += 1
+		_check(uniform and dimmed == 0,
+			"67e. Poças idênticas em qualquer posição (visual não depende do LOD; apagadas=%d)" % dimmed)
+		player.global_position = Vector3(7.0, 0.75, 26.0)
+		for i in 4:
+			await process_frame
+
+	# ---- REDUÇÃO DE 15% (v1.7) -------------------------------------------
+	# As quatro fontes noturnas foram multiplicadas por 0,85. Guarda os valores
+	# para que um ajuste futuro não "devolva" o brilho sem intenção.
+	_check(absf(lights.intensity() - 1.0) < 0.001,
+		"67f. Rampa do relé em 1,0 (referência para os -15%)")
+	_check(absf(ScenarioLights.LIGHT_ENERGY - 11.05) < 0.01,
+		"67g. Luz real dos postes reduzida em 15%% (%.2f)" % ScenarioLights.LIGHT_ENERGY)
+	_check(absf(ScenarioLights.POOL_TINT.r - 0.433) < 0.001,
+		"67h. Poça do chão calibrada para -15%% de luminância (%.4f)" % ScenarioLights.POOL_TINT.r)
 
 	# ---- Sem luz "inventada": nenhuma luz fora das luminárias -------------
 	# Não existe mais a luz de preenchimento do cruzamento (era uma fonte sem

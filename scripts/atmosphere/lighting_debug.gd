@@ -256,6 +256,13 @@ func hud_lines() -> PackedStringArray:
 	out.append("Postes: %s · reais %d" % [
 		"ON" if lamps_on else "OFF",
 		_lights.real_light_count() if _lights else 0])
+	# RELÉ FOTOELÉTRICO: estado global + rampa do fade + quantas luminárias
+	# estão visualmente acesas (deve ser o TOTAL, nunca um subconjunto).
+	if _lights != null:
+		out.append("Relé: %s · rampa %.2f · acesas %d/%d" % [
+			"NOITE" if _lights.is_streetlight_time else "DIA",
+			_lights.intensity(), _lights.visual_lit_count(),
+			_lights.head_count()])
 	out.append("Sombras: %s" % shadow_sources_text())
 	out.append("Chão longe de poste: %s" % (
 		"%.3f (a %.0f m)" % [_ground_luma, _ground_far_dist]

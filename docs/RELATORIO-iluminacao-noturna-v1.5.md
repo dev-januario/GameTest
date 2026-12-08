@@ -4,6 +4,10 @@
 **Escopo:** remover "luz inventada", escurecer a noite, corrigir a Lua e as
 sombras, eliminar as faixas no chão e criar um modo de debug de iluminação.
 
+> **Adendo v1.6 — relé fotoelétrico + luz branca.** Ver a seção 8 no fim do
+> documento: acendimento GLOBAL dos postes (efeito fotocélula, com fade único)
+> e troca do âmbar pelo LED branco em todas as camadas.
+
 ---
 
 ## 1. Sintomas relatados
@@ -272,3 +276,211 @@ reais reduziu draws e prims e subiu o FPS.
    Não foi observado como defeito visual.
 4. **Fase lunar e tamanho**: o tamanho aparente do disco é puramente visual; a
    luz depende só da fase. Isso é intencional (documentado em `26e`).
+
+---
+
+## 8. Adendo v1.6 — Relé fotoelétrico e luz branca
+
+### 8.1 Sintomas
+
+1. Os postes e as poças **acendiam individualmente conforme o jogador se
+   aproximava** (efeito do pool de luzes dinâmicas vazando para o visual).
+2. A iluminação estava **âmbar/quente**; o jogador preferiu **LED branco**.
+
+### 8.2 Acendimento GLOBAL (efeito fotocélula)
+
+Antes havia **duas coisas** governando o visual, e só uma devia:
+
+| Camada | Antes | Agora |
+|---|---|---|
+| Rampa de acendimento | **global** (horário) | **global** (elevação do Sol) |
+| Halo | global | global |
+| Poça no chão | **por poste, via `1 - pool_weight`** ← vazava o pool | **global** (rampa única) |
+| Bulbo emissivo | não seguia o relé | **global** (mesma rampa) |
+| Luz real (`SpotLight3D`) | pool (LOD) | pool (LOD) — **correto** |
+
+A causa do "acende ao aproximar" era o **cross-fade entre poça e luz real**:
+a poça de um poste caía a zero quando ele entrava no pool. Como as curvas das
+duas não eram iguais, o chão mudava de brilho na troca.
+
+**Correção:**
+- `is_streetlight_time` (relé) decidido pela **elevação do Sol**
+  (`PHOTOCELL_SUN_ELEVATION = 0.05`, ~3° acima do horizonte), lida do
+  `AtmosphereController`. Sem ele, cai numa janela de horas (fallback).
+- `_switch_level`: **UMA** rampa 0..1 para a cidade inteira, movida em
+  `SWITCH_DELAY_SECONDS = 3.0` (fade global, sem pop).
+- **Bulbo, halo e poça** leem só `_switch_level`. A poça **não olha mais** para
+  a distância do jogador.
+- A **luz real** continua limitada a `REAL_LIGHT_POOL = 6` postes e faz
+  cross-fade com a poça — mas com as **curvas calibradas iguais**, então o
+  switch é invisível.
+
+### 8.3 Calibração medida (o ponto delicado)
+
+A poça usava o mesmo falloff do halo (cúbico, raio 0,80), que **cai rápido
+demais** no chão. Medido em pontos de mundo (`tools/measure_single_switch.gd`),
+com o perfil antigo a poça valia 3 % do centro a 4 m, enquanto a luz real ainda
+tinha 30 % — daí o "pop".
+
+Sweep de perfil × amplitude (`tools/calibrate_pool_final.gd`) escolheu:
+
+- `POOL_PROFILE_EXPONENT = 1.0`, `POOL_PROFILE_RADIUS = 0.60` (mais plano);
+- `POOL_TINT = (0.45, 0.45, 0.477)` — branco, mesmo tom do bulbo;
+- textura própria de 128 px (a poça não reusa mais a textura do halo).
+
+Resultado medido — luminância do chão em anéis ao redor do poste, com o poste
+**fora** × **dentro** do pool:
+
+| Raio | Fora do pool (só poça) | Dentro (poça+luz real) | Diferença |
+|---|---|---|---|
+| 2 m | 0,466 | 0,459 | 0,007 |
+| 3 m | 0,466 | 0,448 | 0,018 |
+| 4 m | 0,461 | 0,438 | 0,023 |
+| 6 m | 0,378 | 0,347 | **0,031** |
+| 8 m | 0,266 | 0,243 | 0,022 |
+| 11 m | 0,165 | 0,180 | 0,015 |
+
+Diferença máxima **0,031** (antes da calibração era **0,31** — 10× pior).
+
+### 8.4 Cor branca
+
+| Camada | Antes | Agora |
+|---|---|---|
+| Luz real (`LIGHT_COLOR`) | `(1.00, 0.80, 0.48)` âmbar | **`(0.93, 0.96, 1.00)`** |
+| Bulbo (`lamp_lens`) | `(1.00, 0.82, 0.42)` @5.0 | **`(0.93, 0.96, 1.00)` @4.0** |
+| Halo | `(1.00, 0.82, 0.50)` | **branco** (mesma rampa) |
+| Poça no chão | âmbar | **`(0.45, 0.45, 0.477)`** |
+
+A energia da luz real caiu de **16,0 → 13,0**: branco "bate" mais forte e
+estourava o asfalto. Medido: centro da poça deixou de estourar em 0,97.
+
+### 8.5 Verificação
+
+`./run_tests.sh` — **444 verificações, 0 falhas**. Novas checagens:
+`56/56b/57/57b` (relé com fade contínuo), `66b–66f` (branco na luz, halo, poça
+e bulbo), `67/67a` (todas as poças acesas juntas), `22/22b/22c/23/23b` em
+runtime (acendimento global, imune a posição/câmera, tecla N).
+
+Ferramentas de verificação visual:
+- `tools/verify_photocell_relay.gd` — fade global + 360° (nenhum poste apagado);
+- `tools/measure_single_switch.gd` — a tabela do item 8.3;
+- `tools/verify_lighting_debug.gd` — toggles do F2.
+
+Medições finais: rampa 0 → 1 em **169 frames** com salto máximo **0,046/frame**
+(fade suave); 360° com **32/32** poças acesas em todas as 12 direções; FPS
+**144 / 115 / 112** (spawn / cruzamento / aérea), acima dos 60 exigidos.
+
+### 8.6 Preservado (verificado)
+
+Lua, ciclo dia/noite, sombras do Sol, clima, câmera, personagem, HUD e GPS não
+foram tocados. As faixas no chão continuam ausentes (energia de faixas 0,006–
+0,008) e o chão longe dos postes continua escuro (**0,051–0,091**), com a fase
+lunar ainda perceptível (cheia 0,073 × nova 0,051).
+
+---
+
+## 9. Adendo v1.7 — separação Visual × LOD e noite 15% mais escura
+
+### 9.1 Por que o acendimento ainda parecia individual
+
+O relé já existia (v1.6), mas o **visual** e o **LOD** ainda viviam na mesma
+função (`_update_pool`): a poça no chão era modulada por `1 - _pool_weight`,
+ou seja, **a distância do jogador**. Resultado: quando um poste entrava no pool
+a poça caía, e o chão mudava de brilho — o poste "acendia" ao chegar perto.
+
+Medido andando em direção a um poste, com um ponto fixo de chão a 2 m dele:
+
+| Modelo | Chão longe | Chão perto | Salto |
+|---|---|---|---|
+| v1.6 (poça modulada pela distância) | 0,334 | 0,617 | **0,283** |
+| v1.7 (camadas separadas) | 0,378 | 0,378 | **0,0000** |
+
+### 9.2 A correção estrutural
+
+O código foi dividido em **duas camadas que não se tocam**:
+
+1. **`_apply_night_state(delta)` — VISUAL, GLOBAL.** Decide
+   `is_streetlight_time` pela elevação do Sol e move a rampa única
+   `_switch_level` (3 s). **É o único lugar que escreve a cor da poça** e a
+   energia do bulbo. Nenhuma referência a distância.
+2. **`_apply_lod_pool(delta)` — LOD da luz dinâmica.** Mantém no máximo 6
+   `SpotLight3D` reais e faz o fade de cada uma. **Não toca em nada do visual.**
+
+Além da separação de código, a luz dinâmica foi impedida de iluminar o chão:
+
+- `ScenarioBuilder.GROUND_RENDER_LAYER = 2` — todos os tiles de piso
+  (`ground`, `asphalt`, `sidewalk`, `median`, `bike`, `plaza`, `curb`, …) vão
+  para essa camada de render.
+- `ScenarioLights.LIGHT_CULL_MASK` — as luzes dos postes têm `light_cull_mask`
+  **sem** essa camada.
+
+Consequência: **quem ilumina o chão é sempre a poça aditiva (global)**; a luz
+real reforça apenas personagem, veículos, fachadas e árvores. Como esse reforço
+não muda o piso, o switch do LOD é imperceptível — e a luz real continua
+iluminando o que importa perto do jogador.
+
+### 9.3 Redução de 15%
+
+As quatro fontes pedidas foram multiplicadas por 0,85:
+
+| Fonte | Antes (v1.6) | Agora (v1.7) |
+|---|---|---|
+| Ambiente — `ambient_energy_night` | 0,42 | **0,357** |
+| Ambiente — `ambient_energy_floor` | 0,30 | **0,255** |
+| Lua — `moon_energy_max` (cheia) | 0,22 | **0,187** |
+| Luz real dos postes — `LIGHT_ENERGY` | 13,0 | **11,05** |
+| Poça no chão — `POOL_TINT` | 0,45 | **0,433** (recalibrada) |
+
+A poça precisou de **recalibração**, não apenas −15%: como ela passou a ser a
+única fonte de luz do piso, o valor final foi medido com a mesma métrica do
+harness (`tools/calibrate_decal_5views.gd`) até o chão cair exatamente na meta.
+
+**Resultado medido** (`tools/night_acceptance.gd`, vista "rua ao cruzamento",
+21h):
+
+| Métrica | v1.6 | v1.7 | Variação |
+|---|---|---|---|
+| Luminância do chão | 0,2716 | **0,2291** | **−15,6 %** |
+| Chão longe de poste | 0,0726 | 0,0643 | −11 % |
+| Dentro da poça | 0,3016 | 0,2799 | −7 % |
+
+### 9.4 Legibilidade preservada
+
+O piso de legibilidade continua ativo. Contraste do personagem contra o chão às
+21h (medido por `tools/check_night_playability.gd`):
+
+| Situação | Corpo | Chão | Razão |
+|---|---|---|---|
+| Cruzamento, Lua cheia | 0,236 | 0,446 | 0,53 |
+| Rua longe de poste, cheia | 0,329 | 0,406 | 0,81 |
+| Avenida sob poste, cheia | 0,426 | 0,553 | 0,77 |
+| Cruzamento, Lua nova | 0,303 | 0,540 | 0,56 |
+
+O asfalto e as calçadas continuam legíveis longe dos postes (guiados pela luz
+azulada da Lua), e a fase lunar segue perceptível (cheia 0,064 × nova 0,044).
+
+### 9.5 Verificação
+
+`./run_tests.sh` — **448 verificações, 0 falhas**. Novas checagens:
+
+- `67e` — as poças têm a **mesma cor em 5 posições diferentes do jogador**
+  (inclusive longe de tudo): prova que o visual não depende do LOD;
+- `67f/67g/67h` — os valores da redução de 15 % estão travados (rampa 1,0,
+  `LIGHT_ENERGY` 11,05, `POOL_TINT` 0,433).
+
+Ferramentas:
+- `tools/measure_single_switch.gd` — pop fora × dentro do pool;
+- `tools/verify_photocell_relay.gd` — fade global + 360° + cores;
+- `tools/night_acceptance.gd` — luminância do chão antes/depois;
+- `tools/check_night_playability.gd` — contraste do personagem.
+
+Medições finais: rampa 0→1 em 169 frames com salto máximo 0,047/frame; 360° com
+**32/32** poças acesas em todas as 12 direções; faixas no chão em 0,006–0,008
+(sem artefato); FPS **81–114** (sem regressão).
+
+### 9.6 Preservado
+
+Cor branca dos postes, ciclo dia/noite, Lua (fases/tamanho/brilho/sombras),
+clima, câmera, personagem, HUD e GPS intactos. As correções de shadow acne e
+z-fighting continuam valendo (as superfícies de chão seguem com
+`cast_shadow = OFF`).

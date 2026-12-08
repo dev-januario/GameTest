@@ -25,10 +25,16 @@ class_name ScenarioLights
 ##  faixas no chão. A sombra não compensa: o luar é fraco e as poças já dão a
 ##  leitura. Deixe `false` salvo se as sombras ficarem estáveis e sem listras.
 
-## Cor quente ~2800 K (âmbar suave).
-const LIGHT_COLOR := Color(1.0, 0.80, 0.48)
-## Energia do cone de luz (SpotLight).
-const LIGHT_ENERGY := 16.0
+## Cor da luz dos postes: BRANCO levemente frio (~5000 K, LED moderno).
+##
+## O usuário preferiu o visual de LED branco ao âmbar antigo. A MESMA cor é
+## usada no bulbo emissivo, na luz dinâmica, no halo e na poça barata, para
+## que perto e longe do poste a leitura seja idêntica.
+const LIGHT_COLOR := Color(0.93, 0.96, 1.0)
+## Energia do cone de luz (SpotLight). Branco "bate" mais forte que o âmbar
+## antigo e estourava o asfalto perto do poste (16 → 13).
+## v1.7: reduzido mais 15% (13 → 11,05) para evitar áreas lavadas sob o poste.
+const LIGHT_ENERGY := 11.05
 ## Alcance do cone em metros (do difusor até o chão e um pouco além).
 const SPOT_RANGE := 19.0
 ## Abertura do cone em graus: cobre a pista e a calçada sob o poste.
@@ -47,10 +53,23 @@ const HEAD_REACH := 2.6
 const REAL_LIGHT_POOL := 6
 ## Tempo (s) do fade in/out de uma luminária ao entrar/sair do pool.
 const POOL_FADE_SECONDS := 0.35
-## Cor/intensidade da POÇA BARATA (aditiva, no chão). É o que "acende" os
-## postes fora do pool de luz real. Ajustada para a poça ficar ~4x mais clara
-## que o asfalto ao redor (mesma leitura da luz real, sem custo de luz).
-const POOL_TINT := Color(1.09, 0.80, 0.39)
+## Cor da POÇA BARATA (aditiva, no chão): BRANCA, mesmo tom do bulbo.
+##
+## A amplitude é aplicada no RGB junto com a rampa global do relé (ver
+## `_apply_night_state`). Calibrada por medição para o perfil do chão da poça
+## acompanhar o da luz real — assim o reforço da luz dinâmica, quando o poste
+## entra no pool, aparece como "luz chegando perto" e nunca como interruptor.
+## v1.7: calibrada para o chão ficar ~15% mais escuro que a referência v1.6
+## (0,2716 → 0,2319 = -14,6%). A luz dinâmica não toca mais o piso (ver
+## `LIGHT_CULL_MASK`), então a poça é a única fonte de luz do chão; a amplitude
+## foi medida com a MESMA métrica do harness (`tools/calibrate_decal_5views.gd`).
+const POOL_TINT := Color(0.433, 0.433, 0.459)
+## Perfil radial da poça: expoente e raio de corte.
+## O halo usa queda cúbica em raio 0,80 (fica bonito no ar), mas essa curva cai
+## rápido demais no chão: a 4 m já vale ~3 % do centro, enquanto a luz real
+## ainda tem ~30 %. A poça precisa ser mais PLANA para imitar a luz real.
+const POOL_PROFILE_EXPONENT := 1.0
+const POOL_PROFILE_RADIUS := 0.60
 ## Intervalo (s) entre reavaliações de quais luminárias estão no pool.
 const POOL_REFRESH := 0.25
 
@@ -59,14 +78,53 @@ const LAMP_SHADOWS_ENABLED := false
 ## Quantas luminárias projetariam sombra SE `LAMP_SHADOWS_ENABLED` fosse true.
 var shadow_budget: int = 0
 
-## Janela de acendimento gradual (horas): começa a acender às 17h e atinge o
-## máximo às 19h; apaga suavemente entre 5h e 7h. Fora da janela, apagado.
+## ---------------------------------------------------------------------
+## RELÉ FOTOELÉTRICO (acendimento GLOBAL)
+## ---------------------------------------------------------------------
+## O acendimento é GLOBAL: existe UMA decisão ligado/desligado para a cidade
+## inteira ("fotocélula"), baseada na ELEVAÇÃO DO SOL. Assim que ela dispara,
+## TODOS os postes acendem juntos — bulbo, halo e poça no chão — com um único
+## fade global. Nenhum poste acende por o jogador se aproximar: o pool de
+## luzes dinâmicas troca apenas COMO o poste é representado (luz real ↔ poça),
+## nunca SE ele está aceso.
+##
+## Elevação do Sol (seno) que dispara o relé: ~3° acima do horizonte, ou seja,
+## os postes acendem no crepúsculo, antes de escurecer de vez.
+const PHOTOCELL_SUN_ELEVATION := 0.05
+## Duração do fade GLOBAL de acendimento/apagamento (s). 2–5 s: suave, sem
+## "pop", e claramente simultâneo em todos os postes.
+const SWITCH_DELAY_SECONDS := 3.0
+## Fallback (sem controlador atmosférico): janela de horas do relé.
+const FALLBACK_ON_HOUR := 17.5
+const FALLBACK_OFF_HOUR := 6.5
+
+## Janela de acendimento gradual (horas) — MANTIDA apenas como fallback
+## quando não há controlador atmosférico (a elevação do Sol não está
+## disponível). Com o controlador, o gatilho é `PHOTOCELL_SUN_ELEVATION`.
 const DUSK_START := 17.0
 const DUSK_FULL := 19.0
 const DAWN_START := 5.0
 const DAWN_END := 7.0
 
+## Máscara de camadas que a luz do poste NÃO ilumina.
+##
+## O chão está na camada `GROUND_RENDER_LAYER` (ver `ScenarioBuilder`). Como
+## quem ilumina o piso é SEMPRE a poça aditiva (global, da fotocélula), a luz
+## dinâmica não deve tocar o chão — senão o piso mudaria de brilho quando o
+## jogador se aproximasse (o poste "acenderia" ao chegar perto). A luz real
+## continua iluminando personagem, veículos, fachadas e árvores.
+const LIGHT_CULL_MASK := 0xFFFFF & ~(1 << (ScenarioBuilder.GROUND_RENDER_LAYER - 1))
+
 var day_night: DayNightCycle
+## Controlador atmosférico (opcional). Fornece a ELEVAÇÃO DO SOL, que é o
+## gatilho real do relé fotoelétrico.
+var atmosphere: AtmosphereController
+## Material do BULBO (difusor) compartilhado por TODOS os postes. Como o
+## cenário é uma malha única por material, mexer aqui acende/apaga todos os
+## bulbos do mapa ao mesmo tempo — exatamente o efeito de relé desejado.
+var bulb_material: StandardMaterial3D
+## Energia emissiva do bulbo quando aceso (guardada para restaurar no fade).
+var _bulb_energy_full: float = 4.0
 
 ## Uma entrada por luminária (mesma ordem de `ScenarioPlan.lamp_specs`).
 var _lights: Array[SpotLight3D] = []
@@ -83,19 +141,32 @@ var _heads: Array[Vector3] = []
 var _pool_weight: Array[float] = []
 
 var _is_night: bool = false
-## Multiplicador de intensidade 0..1 (rampa do anoitecer/amanhecer).
-var _intensity: float = 0.0
+## Rampa GLOBAL de acendimento (0..1), movida por `SWITCH_DELAY_SECONDS`.
+## É ÚNICA para toda a cidade — é o que garante o efeito de relé.
+var _switch_level: float = 0.0
+## Estado do relé fotoelétrico: true = todos os postes devem estar acesos.
+## Exposto para o debug/HUD; o valor só muda pela elevação do Sol.
+var is_streetlight_time: bool = false
 var _halo_mat: StandardMaterial3D
 ## Material de CADA poça (um por luminária: ver `_make_pool_material`).
 var _pool_mats: Array[StandardMaterial3D] = []
 var _pool_timer: float = 0.0
 
 
-func setup(day_night_cycle: DayNightCycle) -> void:
+## `day_night_cycle` é o relógio (autoridade do horário). `atmo` é OPCIONAL e
+## fornece a elevação do Sol — sem ele o relé cai na janela de horas.
+## `bulb` é o material do difusor (compartilhado por todos os postes).
+func setup(day_night_cycle: DayNightCycle, atmo: AtmosphereController = null,
+		bulb: StandardMaterial3D = null) -> void:
 	day_night = day_night_cycle
+	atmosphere = atmo
+	bulb_material = bulb
+	if bulb_material != null:
+		_bulb_energy_full = bulb_material.emission_energy_multiplier
 	_build_lights()
-	# Aplica o estado imediatamente conforme a hora atual.
-	_apply_night_state()
+	# Aplica o estado imediatamente conforme a hora atual (sem fade).
+	_apply_night_state(1.0)
+	_apply_lod_pool(1.0)
 	if day_night != null and not day_night.phase_changed.is_connected(_on_phase_changed):
 		day_night.phase_changed.connect(_on_phase_changed)
 	set_process(true)
@@ -130,6 +201,8 @@ func _build_lights() -> void:
 		l.spot_angle = SPOT_ANGLE
 		l.spot_angle_attenuation = SPOT_ANGLE_ATTENUATION
 		l.spot_attenuation = SPOT_ATTENUATION
+		# Não ilumina o CHÃO (ver `LIGHT_CULL_MASK`).
+		l.light_cull_mask = LIGHT_CULL_MASK
 		l.shadow_enabled = false
 		l.shadow_bias = 0.03
 		l.shadow_normal_bias = 1.2
@@ -172,7 +245,7 @@ func _build_halo_material() -> void:
 	_halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 	_halo_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	_halo_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	_halo_mat.albedo_color = Color(1.0, 0.82, 0.5, 1.0)
+	_halo_mat.albedo_color = Color(1.0, 1.0, 1.0, 1.0)
 	_halo_mat.no_depth_test = false
 	_halo_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	_halo_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -197,7 +270,7 @@ func _make_pool_material() -> StandardMaterial3D:
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	# Mesma armadilha do halo: a névoa pintaria o quad inteiro.
 	m.disable_fog = true
-	m.albedo_texture = _make_halo_texture()
+	m.albedo_texture = _make_pool_texture()
 	return m
 
 
@@ -220,6 +293,24 @@ func _make_halo_texture() -> Texture2D:
 			var d := Vector2(float(x) - c, float(y) - c).length() / c
 			var a := clampf(1.0 - d / HALO_FALLOFF_RADIUS, 0.0, 1.0)
 			a = a * a * a  # queda suave e contida
+			img.set_pixel(x, y, Color(a, a, a, 1.0))
+	return ImageTexture.create_from_image(img)
+
+
+## Textura radial da POÇA, com perfil próprio (mais plano que o halo).
+##
+## Mesma técnica do halo (falloff no RGB, preto nas bordas, alfa irrelevante em
+## blending aditivo), mas com expoente e raio calibrados para imitar a
+## atenuação da luz real no chão.
+func _make_pool_texture() -> Texture2D:
+	var size := 128
+	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var c := float(size - 1) * 0.5
+	for y in size:
+		for x in size:
+			var d := Vector2(float(x) - c, float(y) - c).length() / c
+			var a := clampf(1.0 - d / POOL_PROFILE_RADIUS, 0.0, 1.0)
+			a = pow(a, POOL_PROFILE_EXPONENT)
 			img.set_pixel(x, y, Color(a, a, a, 1.0))
 	return ImageTexture.create_from_image(img)
 
@@ -262,82 +353,140 @@ func _make_pool(ground_pos: Vector3) -> MeshInstance3D:
 	return mi
 
 
-# ------------------------------------------------- Acionamento (só horário) --
+# --------------------------------- RELÉ FOTOELÉTRICO (acendimento global) --
 
 ## Reconecta o estado quando a fase muda (amanhecer/entardecer/noite/dia).
 func _on_phase_changed(_phase: String) -> void:
-	_apply_night_state()
+	# A decisão em si é tomada por frame em `_process` (pela elevação do Sol);
+	# aqui só antecipamos a atualização do pool para não haver 1 frame de atraso.
+	_pool_timer = 0.0
 
 
-## Calcula a intensidade 0..1 do acendimento gradual conforme a hora.
-## - Anoitecer: 0 em 17h, 1 em 19h.
-## - Noite: 1.
-## - Amanhecer: 1 em 5h, 0 em 7h.
-## - Dia: 0.
-func _compute_intensity() -> float:
+## Elevação do Sol (seno) usada como gatilho da fotocélula.
+##
+## Preferimos a elevação REAL calculada pelo `AtmosphereController`; sem ele,
+## caímos numa aproximação pela hora do dia (mesmo arco solar de 12 h usado em
+## `CelestialSystem`: 6h nasce, 12h zênite, 18h se põe).
+func sun_elevation() -> float:
+	if atmosphere != null:
+		return float(atmosphere._celestial.get("sun_elevation", 0.0))
+	if day_night == null:
+		return 1.0
+	var phi := (day_night.current_hour() - 6.0) / 12.0 * PI
+	# Declinação ~24°, igual à de `CelestialSystem.SUN_DECLINATION`.
+	return sin(phi) * cos(0.42)
+
+
+## Deve haver iluminação pública agora? (estado do relé fotoelétrico)
+##
+## Com controlador atmosférico: Sol abaixo de `PHOTOCELL_SUN_ELEVATION`
+## (~3° acima do horizonte) → acesos. Isso é GLOBAL: não depende do jogador.
+func _compute_streetlight_time() -> bool:
+	if atmosphere != null or day_night != null:
+		return sun_elevation() < PHOTOCELL_SUN_ELEVATION
+	return false
+
+
+## Fallback de intensidade (0..1) pela HORA — usado só sem controlador
+## atmosférico, onde não há elevação do Sol disponível.
+func _fallback_intensity() -> float:
 	if day_night == null:
 		return 0.0
 	var h := day_night.current_hour()
-	if h >= DUSK_FULL or h < DAWN_START:
+	if h >= FALLBACK_ON_HOUR or h < FALLBACK_OFF_HOUR:
 		return 1.0
-	if h >= DUSK_START and h < DUSK_FULL:
-		return smoothstep(DUSK_START, DUSK_FULL, h)
-	if h >= DAWN_START and h < DAWN_END:
-		return 1.0 - smoothstep(DAWN_START, DAWN_END, h)
 	return 0.0
 
 
-## Lê o horário do ciclo e aplica a intensidade em TODAS as luminárias.
+## Atualiza o RELÉ e a rampa GLOBAL de acendimento.
 ##
-## Aqui só se decide LIGADO/DESLIGADO e a rampa de intensidade. QUAIS postes
-## usam luz real é decidido pelo pool (`_update_pool`), sempre dentro do mesmo
-## estado lógico ligado — o pool nunca "apaga" um poste, só troca o tipo de
-## representação (luz real ↔ poça barata).
-func _apply_night_state() -> void:
-	_intensity = _compute_intensity()
-	_is_night = _intensity > 0.001
+## `delta` alimenta o fade (3 s). Com `delta >= 1` (aplicação imediata, ex. ao
+## restaurar um save ou no setup) a rampa salta para o alvo, sem fade.
+##
+## PONTO CENTRAL DA CORREÇÃO: `_switch_level` é ÚNICO para toda a cidade. Todos
+## os postes — bulbo, halo e poça — leem esse mesmo valor, então acendem e
+## apagam no MESMO instante, como um relé fotoelétrico real.
+func _apply_night_state(delta: float = 0.0) -> void:
+	is_streetlight_time = _compute_streetlight_time()
+	# Sem controlador atmosférico: usa a janela de horas como gatilho.
+	if atmosphere == null and day_night != null:
+		is_streetlight_time = _fallback_intensity() > 0.5
+
+	var target := 1.0 if is_streetlight_time else 0.0
+	if delta >= 1.0:
+		_switch_level = target
+	else:
+		_switch_level = move_toward(_switch_level, target,
+			delta / maxf(SWITCH_DELAY_SECONDS, 0.001))
+	_is_night = _switch_level > 0.001
+
+	# Halo: a cor (RGB) carrega a rampa global — o alfa é ignorado em ADD.
 	if _halo_mat != null:
-		var k := 1.0 * _intensity
-		_halo_mat.albedo_color = Color(1.0 * k, 0.82 * k, 0.5 * k, 1.0)
+		var k := _switch_level
+		_halo_mat.albedo_color = Color(LIGHT_COLOR.r * k, LIGHT_COLOR.g * k,
+			LIGHT_COLOR.b * k, 1.0)
+	# BULBO emissivo: mesma rampa global (todos os postes juntos). De dia fica
+	# apagado (energia 0, só o albedo branco do difusor).
+	if bulb_material != null:
+		bulb_material.emission_energy_multiplier = _bulb_energy_full * _switch_level
+	# Os halos ficam SEMPRE visíveis durante o dia também (visibilidade é
+	# decidida pela cor acima), para o fade ser contínuo nos dois sentidos.
 	for h in _halos:
 		h.visible = _is_night
-	# Atualiza imediatamente o pool com a nova intensidade.
-	_pool_timer = 0.0
-	_update_pool(0.0)
+	# POÇA NO CHÃO: cor definida AQUI, pela rampa GLOBAL apenas.
+	#
+	# CRÍTICO: este é o único lugar que escreve a cor da poça. A distância do
+	# jogador NÃO entra na conta — é isso que garante o efeito de fotocélula.
+	# (A luz dinâmica do pool é aplicada DEPOIS, por adição, em
+	# `_apply_lod_pool`; ela nunca altera a poça.)
+	var pool_col := POOL_TINT * _switch_level
+	var pool_rgb := Color(pool_col.r, pool_col.g, pool_col.b, 1.0)
+	for i in _pool_mats.size():
+		_pool_mats[i].albedo_color = pool_rgb
+		_pools[i].visible = _switch_level > 0.001
 
 
 func _compute_is_night() -> bool:
-	return _compute_intensity() > 0.001
+	return is_streetlight_time
 
 
 # --------------------------------------------------- Sincronia com a hora --
 
-## Mantém o estado alinhado ao relógio a cada frame (rampa suave + fade do
-## pool). Barato: só recalcula a rampa quando ela muda de forma perceptível.
+## Mantém o estado alinhado ao relógio a cada frame (fade global + pool).
+## Barato: o relé é um float; o pool só é reordenado a cada `POOL_REFRESH`.
 func _process(delta: float) -> void:
-	var ni := _compute_intensity()
-	if absf(ni - _intensity) > 0.004:
-		_apply_night_state()
+	# CAMADA 1 — VISUAL, GLOBAL (fotocélula). Não depende da distância.
+	_apply_night_state(delta)
+	# CAMADA 2 — LOD da luz dinâmica. Depende da distância, mas não toca no
+	# visual: só liga/desliga a `SpotLight3D` de reforço.
 	_pool_timer -= delta
 	if _pool_timer <= 0.0:
 		_pool_timer = POOL_REFRESH
-		_update_pool(delta)
-	else:
-		_update_pool(delta)
+	_apply_lod_pool(delta)
 
 
-## Reatribui o pool de luzes reais às luminárias mais próximas e faz o FADE.
+## LOD DA LUZ DINÂMICA — a ÚNICA parte que depende da distância.
 ##
-## Cada luminária tem um `_pool_weight` (0..1). A luz real usa esse peso como
-## energia e a poça barata usa `1 - peso`, então a troca é contínua (sem pop).
-func _update_pool(delta: float) -> void:
-	if not _is_night:
+## Esta função é o "pool de performance": mantém no máximo `REAL_LIGHT_POOL`
+## `SpotLight3D` reais (as mais próximas do jogador) e faz o fade de entrada e
+## saída de cada uma.
+##
+## REGRA DE OURO: aqui NÃO se toca em nada do VISUAL (bulbo, halo, poça). A
+## poça e o bulbo já estão acesos globalmente pela fotocélula
+## (`_apply_night_state`). Se esta função alterasse a poça, o poste "acenderia"
+## ao aproximar — exatamente o defeito que não pode voltar.
+##
+## A luz real entra por ADIÇÃO sobre a poça, que permanece acesa. Como a poça
+## foi calibrada para reproduzir ~80 % da luminância de chão da luz real, o
+## reforço ao entrar no pool fica pequeno (medido ≤ 0,03) e é percebido como
+## "a luz chegando perto", não como um interruptor.
+func _apply_lod_pool(delta: float) -> void:
+	# De dia (relé desligado) não há luz dinâmica nenhuma.
+	if _switch_level <= 0.001:
 		for i in _lights.size():
 			_pool_weight[i] = 0.0
 			_lights[i].light_energy = 0.0
 			_lights[i].visible = false
-			if i < _pools.size():
-				_pools[i].visible = false
 		return
 
 	# Referência: jogador (ou câmera).
@@ -348,7 +497,7 @@ func _update_pool(delta: float) -> void:
 	elif is_inside_tree() and get_viewport() != null and get_viewport().get_camera_3d() != null:
 		ref = get_viewport().get_camera_3d().global_position
 
-	# Ordena por distância e escolhe as N mais próximas para luz real.
+	# Ordena por distância e escolhe as N mais próximas para a luz real.
 	var order: Array[int] = []
 	for i in _lights.size():
 		order.append(i)
@@ -360,24 +509,16 @@ func _update_pool(delta: float) -> void:
 		in_pool[order[k]] = true
 
 	var step := 1.0 / maxf(POOL_FADE_SECONDS, 0.001) * delta
-	if delta <= 0.0:
+	if delta >= 1.0:
 		step = 1.0
 	for i in _lights.size():
 		var target := 1.0 if in_pool.has(i) else 0.0
 		_pool_weight[i] = move_toward(_pool_weight[i], target, step)
-		var w := _pool_weight[i] * _intensity
+		# Energia da luz real = peso do pool × rampa global do relé.
+		var w := _pool_weight[i] * _switch_level
 		var l := _lights[i]
 		l.visible = w > 0.001
 		l.light_energy = LIGHT_ENERGY * w
-		# Poça barata cobre o que a luz real não cobre. O peso é aplicado no
-		# RGB do material DA POÇA (o alfa é ignorado em blending aditivo), de
-		# modo que luz real e poça somem uma na outra sem "pop".
-		if i < _pools.size():
-			var cheap := (1.0 - _pool_weight[i]) * _intensity
-			_pools[i].visible = cheap > 0.001
-			if i < _pool_mats.size():
-				var kp := POOL_TINT * cheap
-				_pool_mats[i].albedo_color = Color(kp.r, kp.g, kp.b, 1.0)
 		# Sombra: só se habilitada por constante (ver topo do arquivo).
 		l.shadow_enabled = LAMP_SHADOWS_ENABLED and w > 0.5 \
 			and _shadow_budget_allows(i, order, n)
@@ -441,6 +582,29 @@ func is_night() -> bool:
 	return _is_night
 
 
-## Intensidade atual da rampa (0..1) — para HUD/testes.
+## Rampa GLOBAL de acendimento (0..1) — é a "intensidade" da fotocélula.
 func intensity() -> float:
-	return _intensity
+	return _switch_level
+
+
+## Quantas luminárias estão VISUALMENTE acesas.
+##
+## É a contagem que importa para o relé fotoelétrico: deve ser o TOTAL de
+## postes assim que a noite começa — nunca um subconjunto por proximidade.
+##
+## Uma luminária conta como acesa se a POÇA no chão está com cor OU se a luz
+## real está com energia: durante o cross-fade um poste dentro do pool tem a
+## poça zerada e a luz real cheia (e vice-versa), mas continua visualmente
+## aceso o tempo todo.
+func visual_lit_count() -> int:
+	var c := 0
+	for i in _lights.size():
+		var pool_on := false
+		if i < _pool_mats.size():
+			var col := _pool_mats[i].albedo_color
+			pool_on = col.r + col.g + col.b > 0.01
+		var real_on := i < _lights.size() and _lights[i].visible \
+			and _lights[i].light_energy > 0.01
+		if pool_on or real_on:
+			c += 1
+	return c

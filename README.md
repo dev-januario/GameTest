@@ -113,16 +113,29 @@ calçada │ estacion. │ circ. │ circ. │ ciclovia │ canteiro │ ciclovi
 - **32 postes** de iluminação padronizados: 20 nas calçadas (avenida e rua),
   **8 no canteiro central** e **4 nas esquinas do cruzamento**. Base
   tronco-cônica com plinto, mastro esbelto com anéis, **braço curvo tipo
-  "cobra"** e luminária afilada com **difusor amarelo-âmbar** (~2800 K). O
-  braço aponta **sempre para a pista** (as esquinas apontam para o centro).
-- **Iluminação noturna por POOL de luzes reais** (`ScenarioLights`): cada
-  poste tem sua luminária lógica, mas só os **6 postes mais próximos do
-  jogador** usam `SpotLight3D` real (com fade in/out na troca); os demais usam
-  uma **poça barata** (quad aditivo no chão, mesmo raio do cone) + difusor
-  emissivo + halo. Acionada **exclusivamente pelo horário** — todos os postes
-  ficam ligados a noite inteira e desligados de dia, **independentemente da
-  posição do jogador ou da câmera**. Não existe mais a luz de preenchimento do
-  cruzamento (era uma fonte **sem poste** = "luz inventada").
+  "cobra"** e luminária afilada com **difusor LED branco** (~5000 K). O braço
+  aponta **sempre para a pista** (as esquinas apontam para o centro).
+- **Acendimento GLOBAL — relé fotoelétrico** (`ScenarioLights`): o estado
+  ligado/desligado é **UM só para a cidade inteira**, decidido pela **elevação
+  do Sol** (`PHOTOCELL_SUN_ELEVATION`, ~3° acima do horizonte) e aplicado por
+  uma rampa única (`SWITCH_DELAY_SECONDS = 3 s`). **Bulbo, halo e poça no chão
+  acendem e apagam JUNTOS**, como um relé fotoelétrico real — nenhum poste
+  acende porque o jogador chegou perto.
+- **Pool de luzes reais (só desempenho)**: as `SpotLight3D` dinâmicas continuam
+  limitadas às **6 luminárias mais próximas** (`REAL_LIGHT_POOL`). O LOD é
+  **estruturalmente separado do visual**: as luzes dos postes têm
+  `light_cull_mask` que **exclui a camada do chão** (`GROUND_RENDER_LAYER`), de
+  modo que o piso é iluminado **apenas pela poça aditiva** (global). A luz real
+  reforça só personagem, veículos e fachadas — por isso o switch é invisível
+  (salto medido **0,0000** ao caminhar até um poste).
+- **Iluminação BRANCA (LED ~5000 K)**: luz real, bulbo emissivo, halo e poça no
+  chão usam o mesmo branco levemente frio `(0.93, 0.96, 1.00)`; a poça usa
+  `(0.433, 0.433, 0.459)`. Energia da luz real 16 → 13 → **11,05** (branco
+  estourava o asfalto).
+- **Noite 15% mais escura (v1.7)**: ambiente 0,42 → **0,357** (piso 0,30 →
+  0,255), Lua cheia 0,22 → **0,187**, luz real 13 → **11,05** e poça
+  recalibrada para **0,433**. Medido: chão de 0,2716 → **0,2291** (−15,6 %),
+  mantendo o piso de legibilidade e a fase lunar perceptível.
 - **Sombras dos postes DESLIGADAS por padrão** (`LAMP_SHADOWS_ENABLED =
   false`). Medido nesta build (Iris Xe, `gl_compatibility`): ligar
   `shadow_enabled` numa SpotLight de poste deixa o chão **1,5–1,6× mais
@@ -140,7 +153,8 @@ calçada │ estacion. │ circ. │ circ. │ ciclovia │ canteiro │ ciclovi
 - **Modo debug de iluminação (F2)**: liga/desliga uma fonte por vez (`1` Sol,
   `2` Lua, `3` ambiente, `4` postes, `5` sombra do Sol, `6` sombra dos postes,
   `7` névoa, `8` grade, `9` glow; `0` restaura) e mostra no painel F1 a
-  elevação do Sol/Lua, a energia de cada luz, **quais luzes projetam sombra** e
+  elevação do Sol/Lua, a energia de cada luz, **o estado do relé fotoelétrico**
+  (rampa e quantas luminárias estão acesas), **quais luzes projetam sombra** e
   a **luminância do chão longe dos postes**.
 
 ### Residências
@@ -168,7 +182,7 @@ O cenário é modular e separado por responsabilidade:
 | `scripts/scenario/scenario_kit.gd` | Materiais compartilhados (reaproveita `TextureFactory` e o shader de fachada). |
 | `scripts/scenario/scenario_builder.gd` | Constrói asfalto, calçadas, canteiro, ciclovias, marcações, casas, vegetação, postes, semáforos, placas e paredão; gera a colisão. |
 | `scripts/scenario/scenario_world.gd` | `extends CityWorld`; preenche `CityMapData` (vias, cruzamentos, quadras, POIs) e monta o grafo/GPS, o ciclo dia/noite e o ponto de nascimento. |
-| `scripts/scenario/scenario_lights.gd` | Iluminação pública: pool de **6 `SpotLight3D` reais** (as mais próximas) + **poça barata** (quad aditivo no chão) para as demais, ligadas/desligadas **só pelo horário**. Sombras de poste desligadas por padrão. |
+| `scripts/scenario/scenario_lights.gd` | Iluminação pública: **relé fotoelétrico GLOBAL** (acende todos juntos pela elevação do Sol, fade de 3 s). Duas camadas separadas: **visual** (bulbo + halo + poça, só a rampa global) e **LOD** (6 `SpotLight3D` reais que **não iluminam o chão**). Cor **branca**. Sombras de poste desligadas por padrão. |
 
 ### Desempenho
 

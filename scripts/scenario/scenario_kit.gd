@@ -127,9 +127,11 @@ func ensure_built() -> void:
 	signal_green = _emissive(Color(0.10, 0.85, 0.35), 0.15)
 
 	lamp_led = _emissive(Color(0.930, 0.960, 1.0), 2.4)
-	# Poste de iluminação padrão: metal claro + difusor amarelo-âmbar quente.
+	# Poste de iluminação padrão: metal claro + difusor LED BRANCO (~5000 K).
 	lamp_pole = _tex(Color(0.640, 0.650, 0.670), 0.52, TextureFactory.metal(), 0.7, 0.55)
-	lamp_lens = _emissive(Color(1.0, 0.82, 0.42), 5.0)
+	# Bulbo branco levemente frio — mesma cor da luz dinâmica e da poça no chão
+	# (`ScenarioLights.LIGHT_COLOR`), para perto e longe lerem igual.
+	lamp_lens = _emissive(Color(0.93, 0.96, 1.0), 4.0)
 	lamp_lens.roughness = 0.35
 
 	# Fachadas: o shader já desenha janelas/porta/telhado por matemática.
