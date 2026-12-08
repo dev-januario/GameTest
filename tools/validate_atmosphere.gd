@@ -817,12 +817,13 @@ func _test_visual_refinement() -> void:
 		"64. Sombras de poste desligadas por padrão (constante)")
 	_check(shadowed == 0,
 		"64b. Nenhuma luminária projeta sombra (%d)" % shadowed)
-	var pooled := lights.pool_count()
-	_check(pooled == ScenarioLights.REAL_LIGHT_POOL,
-		"65. Pool de luzes reais fixo em %d (%d no pool)" % [
-			ScenarioLights.REAL_LIGHT_POOL, pooled])
-	_check(real <= ScenarioLights.REAL_LIGHT_POOL + 1,
-		"65b. Luzes reais nunca passam do pool (+1 do fade): %d" % real)
+	# v1.8: SEM POOL — TODAS as luminárias usam luz real ao mesmo tempo.
+	_check(real == lights.head_count(),
+		"65. TODAS as luminárias com luz real, sem pool (%d/%d)" % [
+			real, lights.head_count()])
+	_check(lights.pool_count() == lights.head_count(),
+		"65b. Nenhuma luminária fica de fora por distância (%d)" %
+			lights.pool_count())
 	_check(halos_no_depth == 0,
 		"66. Halos dos postes respeitam a profundidade (%d ignoram)" % halos_no_depth)
 
@@ -896,10 +897,42 @@ func _test_visual_refinement() -> void:
 	# para que um ajuste futuro não "devolva" o brilho sem intenção.
 	_check(absf(lights.intensity() - 1.0) < 0.001,
 		"67f. Rampa do relé em 1,0 (referência para os -15%)")
-	_check(absf(ScenarioLights.LIGHT_ENERGY - 11.05) < 0.01,
-		"67g. Luz real dos postes reduzida em 15%% (%.2f)" % ScenarioLights.LIGHT_ENERGY)
-	_check(absf(ScenarioLights.POOL_TINT.r - 0.433) < 0.001,
-		"67h. Poça do chão calibrada para -15%% de luminância (%.4f)" % ScenarioLights.POOL_TINT.r)
+	# v1.8: sem pool, as 32 luzes se somam no chão; a energia foi recalibrada
+	# para o MESMO alvo de luminância (-15% da referência v1.6).
+	_check(absf(ScenarioLights.LIGHT_ENERGY - 6.1) < 0.01,
+		"67g. Luz real calibrada para o alvo de -15%% (%.2f)" % ScenarioLights.LIGHT_ENERGY)
+	_check(absf(ScenarioLights.POOL_TINT.r - 0.12) < 0.001,
+		"67h. Poça é REALCE suave sobre a luz real (%.3f)" % ScenarioLights.POOL_TINT.r)
+
+	# ---- v1.8: NENHUM LOD — todas as luzes reais acesas o tempo todo ------
+	# A causa do "poste acende ao aproximar" era o pool por distância: a luz
+	# real entrava/saía e a parede/fachada mudava de brilho. Aqui garantimos que
+	# a energia de TODAS as luzes reais seja idêntica em 4 posições do jogador
+	# (nenhuma fica de fora, nenhuma muda de intensidade).
+	if player != null:
+		var energies: Array[float] = []
+		var uniform := true
+		var off_count := 0
+		for pos in [Vector3(0, 0.75, 0), Vector3(-48, 0.75, -48),
+				Vector3(48, 0.75, 48), Vector3(7, 0.75, 26)]:
+			player.global_position = pos
+			for i in 6:
+				await process_frame
+			var e0 := -1.0
+			for l in lights._lights:
+				if not l.visible or l.light_energy < 0.01:
+					off_count += 1
+				elif e0 < 0.0:
+					e0 = l.light_energy
+				elif absf(l.light_energy - e0) > 0.01:
+					uniform = false
+		_check(off_count == 0,
+			"67i. Nenhuma luz real apagada em qualquer posição (%d)" % off_count)
+		_check(uniform,
+			"67j. Energia idêntica em todas as luzes reais (sem LOD)")
+		player.global_position = Vector3(7.0, 0.75, 26.0)
+		for i in 4:
+			await process_frame
 
 	# ---- Sem luz "inventada": nenhuma luz fora das luminárias -------------
 	# Não existe mais a luz de preenchimento do cruzamento (era uma fonte sem

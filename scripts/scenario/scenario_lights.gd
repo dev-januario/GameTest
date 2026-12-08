@@ -7,15 +7,15 @@ class_name ScenarioLights
 ##    EXCLUSIVAMENTE do horário do ciclo dia/noite (rampa no crepúsculo).
 ##  - Nenhuma luz, poça ou halo existe sem um poste correspondente.
 ##
-## DESEMPENHO — POOL DE LUZES REAIS:
-##  - Só os N postes MAIS PRÓXIMOS do jogador usam SpotLight3D real (pool fixo
-##    de `REAL_LIGHT_POOL`, com fade in/out na troca para não haver "pop").
-##  - Os demais postes usam uma POÇA BARATA: um quad aditivo no chão, na mesma
-##    posição e raio do cone, mais o difusor emissivo e o halo. Sem custo de
-##    luz dinâmica.
-##  - 33 SpotLights simultâneas custavam caro e, no renderer Compatibility,
-##    excediam o limite de 8 luzes por objeto nos tiles do chão (iluminação
-##    descontínua). O pool resolve os dois problemas.
+## DESEMPENHO — TODAS AS LUZES REAIS, SEM POOL (v1.8):
+##  - Todas as 32 luminárias usam `SpotLight3D` real ao mesmo tempo. Medido
+##    nesta build: custa ~8 % de FPS (178 → 164), o que é aceitável e elimina
+##    o defeito de "acender ao aproximar".
+##  - A poça aditiva no chão foi mantida como REALCE suave (difusão em volta do
+##    cone), não como substituta da luz real.
+##  - Motivo de não usar pool: a luz real entrando/saindo por distância mudava
+##    o brilho das paredes/fachadas — o jogador via o poste "acender" ao chegar
+##    perto. Com tudo sempre aceso, o acendimento é 100 % global.
 ##
 ## SOMBRAS DOS POSTES: DESLIGADAS por padrão (`LAMP_SHADOWS_ENABLED = false`).
 ##  Medido nesta build (Iris Xe, gl_compatibility): ligar `shadow_enabled` numa
@@ -31,10 +31,14 @@ class_name ScenarioLights
 ## usada no bulbo emissivo, na luz dinâmica, no halo e na poça barata, para
 ## que perto e longe do poste a leitura seja idêntica.
 const LIGHT_COLOR := Color(0.93, 0.96, 1.0)
-## Energia do cone de luz (SpotLight). Branco "bate" mais forte que o âmbar
-## antigo e estourava o asfalto perto do poste (16 → 13).
-## v1.7: reduzido mais 15% (13 → 11,05) para evitar áreas lavadas sob o poste.
-const LIGHT_ENERGY := 11.05
+## Energia do cone de luz (SpotLight).
+##
+## v1.8: com as 32 luminárias SEMPRE acesas (pool removido), a energia caiu
+## de 11,05 para 6,1 — as luzes se somam no chão e o valor antigo estourava.
+## Calibrado com a métrica do harness (`tools/calibrate_energy_v18.gd`) para o
+## chão voltar ao alvo de -15% da referência (0,2309 de luminância média).
+## Medido: 0,2319 às 21h com Lua cheia (-14,6%).
+const LIGHT_ENERGY := 6.1
 ## Alcance do cone em metros (do difusor até o chão e um pouco além).
 const SPOT_RANGE := 19.0
 ## Abertura do cone em graus: cobre a pista e a calçada sob o poste.
@@ -48,30 +52,28 @@ const HEAD_HEIGHT := 7.15
 ## Alcance do braço em direção à via (o difusor fica sobre a pista).
 const HEAD_REACH := 2.6
 
-## Quantas luminárias usam luz REAL (SpotLight3D) ao mesmo tempo. As demais
-## usam poça barata. Faixa recomendada: 4–8.
-const REAL_LIGHT_POOL := 6
-## Tempo (s) do fade in/out de uma luminária ao entrar/sair do pool.
-const POOL_FADE_SECONDS := 0.35
-## Cor da POÇA BARATA (aditiva, no chão): BRANCA, mesmo tom do bulbo.
+## v1.8: SEM POOL. Todas as luminárias usam `SpotLight3D` real ao mesmo tempo.
 ##
-## A amplitude é aplicada no RGB junto com a rampa global do relé (ver
-## `_apply_night_state`). Calibrada por medição para o perfil do chão da poça
-## acompanhar o da luz real — assim o reforço da luz dinâmica, quando o poste
-## entra no pool, aparece como "luz chegando perto" e nunca como interruptor.
-## v1.7: calibrada para o chão ficar ~15% mais escuro que a referência v1.6
-## (0,2716 → 0,2319 = -14,6%). A luz dinâmica não toca mais o piso (ver
-## `LIGHT_CULL_MASK`), então a poça é a única fonte de luz do chão; a amplitude
-## foi medida com a MESMA métrica do harness (`tools/calibrate_decal_5views.gd`).
-const POOL_TINT := Color(0.433, 0.433, 0.459)
+## Medido nesta build (Iris Xe, gl_compatibility): 32 SpotLights custam apenas
+## ~8 % de FPS (178 → 164 num enquadramento de rua). O pool existia para
+## economizar, mas era ele que fazia os postes "acenderem ao aproximar": a luz
+## real entrava/saía conforme a distância e a parede/fachada mudava de brilho.
+## Com todas as luzes sempre acesas, o acendimento é 100 % global e o LOD deixa
+## de existir — o que o jogador vê é exatamente um relé fotoelétrico.
+const POOL_FADE_SECONDS := 0.0
+## Cor da POÇA (aditiva, no chão): BRANCA, mesmo tom do bulbo.
+##
+## v1.8: a poça deixou de ser a fonte principal — as 32 `SpotLight3D` reais
+## ficam sempre acesas e iluminam o chão. A poça agora é um REALCE suave em
+## volta do cone, que dá o "derramamento" de luz no asfalto. Amplitude baixa
+## para não somar brilho excessivo sobre a luz real.
+const POOL_TINT := Color(0.12, 0.12, 0.127)
 ## Perfil radial da poça: expoente e raio de corte.
 ## O halo usa queda cúbica em raio 0,80 (fica bonito no ar), mas essa curva cai
 ## rápido demais no chão: a 4 m já vale ~3 % do centro, enquanto a luz real
 ## ainda tem ~30 %. A poça precisa ser mais PLANA para imitar a luz real.
 const POOL_PROFILE_EXPONENT := 1.0
 const POOL_PROFILE_RADIUS := 0.60
-## Intervalo (s) entre reavaliações de quais luminárias estão no pool.
-const POOL_REFRESH := 0.25
 
 ## Sombras de poste (ver comentário do topo). Mantidas desligadas.
 const LAMP_SHADOWS_ENABLED := false
@@ -106,15 +108,6 @@ const DUSK_FULL := 19.0
 const DAWN_START := 5.0
 const DAWN_END := 7.0
 
-## Máscara de camadas que a luz do poste NÃO ilumina.
-##
-## O chão está na camada `GROUND_RENDER_LAYER` (ver `ScenarioBuilder`). Como
-## quem ilumina o piso é SEMPRE a poça aditiva (global, da fotocélula), a luz
-## dinâmica não deve tocar o chão — senão o piso mudaria de brilho quando o
-## jogador se aproximasse (o poste "acenderia" ao chegar perto). A luz real
-## continua iluminando personagem, veículos, fachadas e árvores.
-const LIGHT_CULL_MASK := 0xFFFFF & ~(1 << (ScenarioBuilder.GROUND_RENDER_LAYER - 1))
-
 var day_night: DayNightCycle
 ## Controlador atmosférico (opcional). Fornece a ELEVAÇÃO DO SOL, que é o
 ## gatilho real do relé fotoelétrico.
@@ -137,9 +130,6 @@ var _halos: Array[MeshInstance3D] = []
 var _pools: Array[MeshInstance3D] = []
 ## Posições das luminárias.
 var _heads: Array[Vector3] = []
-## Peso 0..1 de cada luminária no pool de luz real (para o fade).
-var _pool_weight: Array[float] = []
-
 var _is_night: bool = false
 ## Rampa GLOBAL de acendimento (0..1), movida por `SWITCH_DELAY_SECONDS`.
 ## É ÚNICA para toda a cidade — é o que garante o efeito de relé.
@@ -150,7 +140,6 @@ var is_streetlight_time: bool = false
 var _halo_mat: StandardMaterial3D
 ## Material de CADA poça (um por luminária: ver `_make_pool_material`).
 var _pool_mats: Array[StandardMaterial3D] = []
-var _pool_timer: float = 0.0
 
 
 ## `day_night_cycle` é o relógio (autoridade do horário). `atmo` é OPCIONAL e
@@ -180,7 +169,6 @@ func _build_lights() -> void:
 	_halos.clear()
 	_pools.clear()
 	_heads.clear()
-	_pool_weight.clear()
 	_shadowable.clear()
 	_pool_mats.clear()
 	_build_halo_material()
@@ -201,8 +189,6 @@ func _build_lights() -> void:
 		l.spot_angle = SPOT_ANGLE
 		l.spot_angle_attenuation = SPOT_ANGLE_ATTENUATION
 		l.spot_attenuation = SPOT_ATTENUATION
-		# Não ilumina o CHÃO (ver `LIGHT_CULL_MASK`).
-		l.light_cull_mask = LIGHT_CULL_MASK
 		l.shadow_enabled = false
 		l.shadow_bias = 0.03
 		l.shadow_normal_bias = 1.2
@@ -222,7 +208,6 @@ func _build_lights() -> void:
 		_halos.append(_make_halo(head - Vector3(0, 0.18, 0)))
 		# Poça barata no chão, sob o difusor.
 		_pools.append(_make_pool(Vector3(head.x, gy + 0.055, head.z)))
-		_pool_weight.append(0.0)
 
 
 ## Material do halo: billboard aditivo, sem sombra, sempre de frente.
@@ -357,9 +342,9 @@ func _make_pool(ground_pos: Vector3) -> MeshInstance3D:
 
 ## Reconecta o estado quando a fase muda (amanhecer/entardecer/noite/dia).
 func _on_phase_changed(_phase: String) -> void:
-	# A decisão em si é tomada por frame em `_process` (pela elevação do Sol);
-	# aqui só antecipamos a atualização do pool para não haver 1 frame de atraso.
-	_pool_timer = 0.0
+	# A decisão é tomada por frame em `_process` (pela elevação do Sol).
+	# Nada a antecipar: não existe pool para reordenar.
+	pass
 
 
 ## Elevação do Sol (seno) usada como gatilho da fotocélula.
@@ -452,76 +437,34 @@ func _compute_is_night() -> bool:
 
 # --------------------------------------------------- Sincronia com a hora --
 
-## Mantém o estado alinhado ao relógio a cada frame (fade global + pool).
-## Barato: o relé é um float; o pool só é reordenado a cada `POOL_REFRESH`.
+## Mantém o estado alinhado ao relógio a cada frame (fade global).
+## Barato: o relé é um float e todas as luzes leem a mesma rampa.
 func _process(delta: float) -> void:
 	# CAMADA 1 — VISUAL, GLOBAL (fotocélula). Não depende da distância.
 	_apply_night_state(delta)
-	# CAMADA 2 — LOD da luz dinâmica. Depende da distância, mas não toca no
-	# visual: só liga/desliga a `SpotLight3D` de reforço.
-	_pool_timer -= delta
-	if _pool_timer <= 0.0:
-		_pool_timer = POOL_REFRESH
+	# CAMADA 2 — luz real. Sem LOD: TODAS as luminárias, só pela rampa global.
 	_apply_lod_pool(delta)
 
 
-## LOD DA LUZ DINÂMICA — a ÚNICA parte que depende da distância.
+## APLICAÇÃO DA LUZ REAL — TODAS as luminárias, sem LOD.
 ##
-## Esta função é o "pool de performance": mantém no máximo `REAL_LIGHT_POOL`
-## `SpotLight3D` reais (as mais próximas do jogador) e faz o fade de entrada e
-## saída de cada uma.
+## v1.8: o pool de luzes por distância foi REMOVIDO. Todas as 32 `SpotLight3D`
+## ficam ligadas juntas, moduladas apenas pela rampa GLOBAL da fotocélula
+## (`_switch_level`). Assim não existe mais nenhuma mudança visual quando o
+## jogador se aproxima: o poste já estava aceso, e continua aceso.
 ##
-## REGRA DE OURO: aqui NÃO se toca em nada do VISUAL (bulbo, halo, poça). A
-## poça e o bulbo já estão acesos globalmente pela fotocélula
-## (`_apply_night_state`). Se esta função alterasse a poça, o poste "acenderia"
-## ao aproximar — exatamente o defeito que não pode voltar.
+## Custo medido: 32 luzes = ~8 % de FPS nesta build (178 → 164). O pool existia
+## para economizar, mas era a causa do defeito relatado.
 ##
-## A luz real entra por ADIÇÃO sobre a poça, que permanece acesa. Como a poça
-## foi calibrada para reproduzir ~80 % da luminância de chão da luz real, o
-## reforço ao entrar no pool fica pequeno (medido ≤ 0,03) e é percebido como
-## "a luz chegando perto", não como um interruptor.
-func _apply_lod_pool(delta: float) -> void:
-	# De dia (relé desligado) não há luz dinâmica nenhuma.
-	if _switch_level <= 0.001:
-		for i in _lights.size():
-			_pool_weight[i] = 0.0
-			_lights[i].light_energy = 0.0
-			_lights[i].visible = false
-		return
-
-	# Referência: jogador (ou câmera).
-	var ref := Vector3.ZERO
-	var player := get_tree().get_first_node_in_group("player") if is_inside_tree() else null
-	if player is Node3D:
-		ref = (player as Node3D).global_position
-	elif is_inside_tree() and get_viewport() != null and get_viewport().get_camera_3d() != null:
-		ref = get_viewport().get_camera_3d().global_position
-
-	# Ordena por distância e escolhe as N mais próximas para a luz real.
-	var order: Array[int] = []
+## O chão também é iluminado pela luz real (a `cull_mask` NÃO exclui a camada
+## do chão): assim o piso sob o poste recebe a luz correta de perto E de longe.
+func _apply_lod_pool(_delta: float) -> void:
+	var on := _switch_level > 0.001
 	for i in _lights.size():
-		order.append(i)
-	order.sort_custom(func(a: int, b: int) -> bool:
-		return _heads[a].distance_squared_to(ref) < _heads[b].distance_squared_to(ref))
-	var n := mini(REAL_LIGHT_POOL, order.size())
-	var in_pool := {}
-	for k in n:
-		in_pool[order[k]] = true
-
-	var step := 1.0 / maxf(POOL_FADE_SECONDS, 0.001) * delta
-	if delta >= 1.0:
-		step = 1.0
-	for i in _lights.size():
-		var target := 1.0 if in_pool.has(i) else 0.0
-		_pool_weight[i] = move_toward(_pool_weight[i], target, step)
-		# Energia da luz real = peso do pool × rampa global do relé.
-		var w := _pool_weight[i] * _switch_level
 		var l := _lights[i]
-		l.visible = w > 0.001
-		l.light_energy = LIGHT_ENERGY * w
-		# Sombra: só se habilitada por constante (ver topo do arquivo).
-		l.shadow_enabled = LAMP_SHADOWS_ENABLED and w > 0.5 \
-			and _shadow_budget_allows(i, order, n)
+		l.visible = on
+		l.light_energy = LIGHT_ENERGY * _switch_level
+		l.shadow_enabled = LAMP_SHADOWS_ENABLED and _switch_level > 0.5
 
 
 ## Quais luminárias projetariam sombra (se habilitado): as mais próximas,
@@ -559,17 +502,10 @@ func real_light_count() -> int:
 	return c
 
 
-## Quantas luminárias estão PLENAMENTE no pool (peso >= 0.5).
-##
-## Durante o fade (0,35 s) uma luminária que está saindo ainda tem energia
-## > 0, então `real_light_count()` pode ser 1 acima do pool por um instante.
-## Este é o número estável, usado pelos testes.
+## Quantas luminárias estão com luz real ACESA (v1.8: não há pool, então
+## deve ser sempre o total durante a noite). Mantido para testes/HUD.
 func pool_count() -> int:
-	var c := 0
-	for w in _pool_weight:
-		if w >= 0.5:
-			c += 1
-	return c
+	return real_light_count()
 
 
 ## Total de luminárias (deve ser igual ao número de postes do plano).

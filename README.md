@@ -121,20 +121,17 @@ calçada │ estacion. │ circ. │ circ. │ ciclovia │ canteiro │ ciclovi
   uma rampa única (`SWITCH_DELAY_SECONDS = 3 s`). **Bulbo, halo e poça no chão
   acendem e apagam JUNTOS**, como um relé fotoelétrico real — nenhum poste
   acende porque o jogador chegou perto.
-- **Pool de luzes reais (só desempenho)**: as `SpotLight3D` dinâmicas continuam
-  limitadas às **6 luminárias mais próximas** (`REAL_LIGHT_POOL`). O LOD é
-  **estruturalmente separado do visual**: as luzes dos postes têm
-  `light_cull_mask` que **exclui a camada do chão** (`GROUND_RENDER_LAYER`), de
-  modo que o piso é iluminado **apenas pela poça aditiva** (global). A luz real
-  reforça só personagem, veículos e fachadas — por isso o switch é invisível
-  (salto medido **0,0000** ao caminhar até um poste).
+- **Sem LOD: todas as 32 luzes reais sempre acesas (v1.8)**: o pool de luzes
+  dinâmicas foi **removido**. Medido nesta build, manter as 32 `SpotLight3D`
+  acesas custa apenas **~8 % de FPS** (178 → 164), e o pool era justamente o
+  que fazia as paredes/fachadas "acenderem" ao aproximar. Agora nenhuma luz
+  entra ou sai por distância: o acendimento é 100 % global.
 - **Iluminação BRANCA (LED ~5000 K)**: luz real, bulbo emissivo, halo e poça no
-  chão usam o mesmo branco levemente frio `(0.93, 0.96, 1.00)`; a poça usa
-  `(0.433, 0.433, 0.459)`. Energia da luz real 16 → 13 → **11,05** (branco
-  estourava o asfalto).
-- **Noite 15% mais escura (v1.7)**: ambiente 0,42 → **0,357** (piso 0,30 →
-  0,255), Lua cheia 0,22 → **0,187**, luz real 13 → **11,05** e poça
-  recalibrada para **0,433**. Medido: chão de 0,2716 → **0,2291** (−15,6 %),
+  chão usam o mesmo branco levemente frio `(0.93, 0.96, 1.00)`; a poça é um
+  realce suave `(0.12, 0.12, 0.127)`. Energia da luz real 16 → 13 → **6,1**
+  (recalibrada quando as 32 luzes passaram a somar no chão).
+- **Noite 15% mais escura**: ambiente 0,42 → **0,357** (piso 0,30 → 0,255),
+  Lua cheia 0,22 → **0,187**. Medido: chão de 0,2716 → **0,2319** (−14,6 %),
   mantendo o piso de legibilidade e a fase lunar perceptível.
 - **Sombras dos postes DESLIGADAS por padrão** (`LAMP_SHADOWS_ENABLED =
   false`). Medido nesta build (Iris Xe, `gl_compatibility`): ligar
@@ -182,7 +179,7 @@ O cenário é modular e separado por responsabilidade:
 | `scripts/scenario/scenario_kit.gd` | Materiais compartilhados (reaproveita `TextureFactory` e o shader de fachada). |
 | `scripts/scenario/scenario_builder.gd` | Constrói asfalto, calçadas, canteiro, ciclovias, marcações, casas, vegetação, postes, semáforos, placas e paredão; gera a colisão. |
 | `scripts/scenario/scenario_world.gd` | `extends CityWorld`; preenche `CityMapData` (vias, cruzamentos, quadras, POIs) e monta o grafo/GPS, o ciclo dia/noite e o ponto de nascimento. |
-| `scripts/scenario/scenario_lights.gd` | Iluminação pública: **relé fotoelétrico GLOBAL** (acende todos juntos pela elevação do Sol, fade de 3 s). Duas camadas separadas: **visual** (bulbo + halo + poça, só a rampa global) e **LOD** (6 `SpotLight3D` reais que **não iluminam o chão**). Cor **branca**. Sombras de poste desligadas por padrão. |
+| `scripts/scenario/scenario_lights.gd` | Iluminação pública: **relé fotoelétrico GLOBAL** (acende todos juntos pela elevação do Sol, fade de 3 s). **Sem pool/LOD** — as 32 `SpotLight3D` ficam sempre acesas e só leem a rampa global. Cor **branca**. Sombras de poste desligadas por padrão. |
 
 ### Desempenho
 

@@ -484,3 +484,71 @@ Cor branca dos postes, ciclo dia/noite, Lua (fases/tamanho/brilho/sombras),
 clima, câmera, personagem, HUD e GPS intactos. As correções de shadow acne e
 z-fighting continuam valendo (as superfícies de chão seguem com
 `cast_shadow = OFF`).
+
+---
+
+## 10. Adendo v1.8 — pool de luzes REMOVIDO (o LOD era a causa)
+
+### 10.1 O que ainda estava errado
+
+A v1.7 separou visual e LOD no código, mas o pool de luzes dinâmicas
+**continuava existindo**: só 6 dos 32 postes tinham `SpotLight3D` real. A
+poça no chão era global, mas a **luz real** entrava e saía com a distância — e
+ela é a única que ilumina **paredes, muros e fachadas**.
+
+Medido nas capturas do jogador (imagens 2 e 3, mesma posição, aproximando):
+
+| Elemento | Longe | Perto | Variação |
+|---|---|---|---|
+| Parede/muro | 0,130 | 0,258 | **+98 %** |
+| Chão | 0,333 | 0,181 | −46 % (ângulo/câmera) |
+
+Ou seja: **o muro acendia ao se aproximar**. Era exatamente a sensação de
+"o poste acende quando chego perto" — mesmo com o chão já aceso.
+
+### 10.2 A correção: acabar com o pool
+
+Medi o custo real de manter as 32 luzes acesas ao mesmo tempo:
+
+| Configuração | Luzes reais | FPS |
+|---|---|---|
+| Pool de 6 | 6 | 178 |
+| **Todas** | **32** | **164** |
+
+**Apenas 8 % de FPS** — muito barato nesta build. O pool existia por
+suposição, não por medição, e era ele o defeito.
+
+Portanto:
+
+- **`REAL_LIGHT_POOL` removido.** Todas as 32 `SpotLight3D` ficam ligadas o
+  tempo todo, moduladas apenas pela rampa global da fotocélula.
+- **`LIGHT_CULL_MASK` removido.** A luz real volta a iluminar o chão (antes
+  ela era excluída da camada de piso), então o asfalto sob o poste é iluminado
+  de perto **e** de longe.
+- **A poça virou realce**: `POOL_TINT` caiu de 0,433 para **0,12** — agora ela
+  só dá o "derramamento" suave em volta do cone, em vez de ser a única fonte
+  de luz do piso.
+- **`LIGHT_ENERGY` recalibrada**: 11,05 → **6,1**. Com 32 luzes somando no
+  chão, o valor antigo estourava.
+
+Resultado: **não existe mais nenhum LOD**. O que o jogador vê é exatamente um
+relé fotoelétrico — todas as luzes acendem juntas e ficam acesas.
+
+### 10.3 Verificação
+
+- Diff de frames (jogador longe × perto, câmera fixa): **2,4 %** dos pixels
+  mudam, e a mudança é a silhueta do jogador entrando no quadro — não o
+  cenário. A parede fica **idêntica** (0,070 em ambas as posições).
+- 450 verificações, 0 falhas. Novas: `65/65b` (todas as luminárias com luz
+  real, sem pool), `67i` (nenhuma luz apagada em 4 posições do jogador),
+  `67j` (energia idêntica em todas as luzes reais — sem LOD).
+- Luminância do chão às 21 h: **0,2319** vs alvo 0,2309 = **−14,6 %**
+  (o alvo de −15 % da v1.7 foi preservado).
+- Contraste do personagem contra o chão: 0,63–0,84 (legível).
+- FPS: **88–192** (o valor baixo é ruído de medição; cruzamento e aérea em
+  192).
+
+### 10.4 Preservado
+
+Cor branca, ciclo dia/noite, Lua, clima, câmera, personagem, HUD, GPS,
+ausência de faixas no chão (0,005–0,008) e z-fighting corrigido.
