@@ -45,6 +45,12 @@ func _initialize() -> void:
 		var pc := _find_cam(player)
 		if pc != null:
 			pc.current = false
+	# ESCONDE O HUD. Sem isso as métricas de pixel medem o painel de debug, não
+	# o céu: a primeira análise desta bateria reportou "listras em TODOS os 40
+	# frames" e cobertura de céu limpo em 0.59 — era o HUD entrando no recorte.
+	var hud := _main.get_node_or_null("HUD")
+	if hud is CanvasLayer:
+		(hud as CanvasLayer).visible = false
 	_cam = Camera3D.new()
 	_cam.fov = 70.0
 	_cam.far = 2000.0

@@ -609,6 +609,14 @@ func _sun_shadow_strength(energy: float, elevation: float,
 ## rasantes (que viram faixas) e mantém a luz coerente com a fase.
 const MOON_LIGHT_MIN_ELEVATION := 0.50   # sen(30°)
 
+## Densidade de fog correspondente à neblina CHEIA (`fog` do clima = 1.0).
+##
+## É a referência para normalizar o peso da neblina no céu (`fog_sky_mix`).
+## Existe como constante para que a coerência céu↔cenário não dependa do valor
+## de `fog` escolhido no preset: antes a Neblina usava `fog = 0.6`, o peso no céu
+## chegava só a 0.51 e o céu continuava azul saturado (defeito D4).
+const FOG_REFERENCE := 0.050
+
 func _moon_light_dir(dir: Vector3) -> Vector3:
 	var d := dir.normalized()
 	if d.y >= MOON_LIGHT_MIN_ELEVATION:
@@ -662,10 +670,21 @@ func _apply_environment(day_factor: float, wp: Dictionary) -> void:
 
 	# Nevoeiro: base + neblina do clima + chuva/ tempestade reduzem visibilidade.
 	var fog_base := 0.0011
-	var fog_density := fog_base + fog_i * 0.045 + rain * 0.010 + storm * 0.012
+	var fog_density := fog_base + fog_i * FOG_REFERENCE + rain * 0.010 + storm * 0.012
 	_env.fog_enabled = true
 	_env.fog_density = fog_density
-	var fog_col := amb.lerp(Color(0.70, 0.76, 0.86), day_factor * 0.7)
+	# COR DA FOG.
+	#
+	# `amb` é azul de dia (0.62, 0.70, 0.82), então a fog herdava um azul
+	# saturado e o céu enevoado continuava azul — a neblina real é
+	# CINZA-ESBRANQUIÇADA. Por isso o alvo claro é quase neutro (só um resíduo
+	# de azul, 0.86/0.88/0.90) e a mistura com ele cresce com a densidade da
+	# neblina: sem neblina a fog acompanha o ambiente (como antes), com neblina
+	# cheia ela vai para o branco-acinzentado.
+	var fog_target := Color(0.86, 0.88, 0.90)
+	var fog_neutral := clampf(fog_i, 0.0, 1.0)
+	var fog_col := amb.lerp(fog_target, day_factor * 0.7)
+	fog_col = fog_col.lerp(fog_target, fog_neutral * 0.85)
 	if storm > 0.4:
 		fog_col = fog_col.lerp(Color(0.30, 0.32, 0.36), storm * 0.5)
 	_env.fog_light_color = fog_col
@@ -691,12 +710,17 @@ func _apply_environment(day_factor: float, wp: Dictionary) -> void:
 		# assim o valor acompanha qualquer combinação de neblina + chuva +
 		# tempestade, e não só a neblina pura.
 		#
-		# A escala 0.85/0.045 normaliza para a neblina cheia (fog_i = 1) dar
-		# 0.85, que é a faixa pedida pelo spec (0.7–0.85). O resto da densidade
-		# (chuva/tempestade) entra com peso menor, porque nesses climas o céu
-		# deve escurecer, não esbranquiçar.
-		var fog_from_density := clampf((fog_density - fog_base) / 0.045, 0.0, 1.0)
-		var sky_mix := clampf(fog_from_density * 0.85, 0.0, 0.85)
+		# A normalização usa `FOG_REFERENCE` = densidade da neblina CHEIA, então
+		# `fog_i = 1` dá exatamente o topo da faixa (0.85). Sem essa referência,
+		# o teto dependia do valor de `fog` do preset e a Neblina ficava em 0.51
+		# — ainda azul, que era o defeito D4.
+		#
+		# O fator é 1.0 (e não 0.85) porque o preset de Neblina usa `fog = 0.80`
+		# e não 1.0: com 0.85 o peso chegava a 0.68, logo ABAIXO da faixa
+		# 0.7–0.85 que o spec pede. Assim 0.80 de neblina → 0.80 de peso.
+		var fog_from_density := clampf((fog_density - fog_base) / FOG_REFERENCE,
+			0.0, 1.0)
+		var sky_mix := clampf(fog_from_density, 0.0, 0.85)
 		_sky_mat.set_shader_parameter("fog_sky_mix", sky_mix)
 		# Nuvens: a neblina as esconde MAIS do que esbranquiça o fundo. Em
 		# Neblina cheia elas ficam quase invisíveis (0.90), como no mundo real.

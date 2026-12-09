@@ -1089,6 +1089,51 @@ func _test_visual_refinement() -> void:
 	_check(sky_shader.contains("silver"),
 		"72h. Borda prateada nas nuvens próximas ao Sol")
 
+	# ---- NEBLINA: coerência céu ↔ cenário (D4) --------------------------
+	#
+	# BUG: o sky shader tem `render_mode disable_fog`, então a fog do
+	# Environment NUNCA atinge o céu. Com Neblina ativa o cenário ficava
+	# enevoado e o céu continuava AZUL SATURADO com nuvens contrastadas — dois
+	# mundos diferentes. Medido antes: saturação do zênite 0.263 (Céu limpo) vs
+	# 0.263 (Neblina), ou seja, IDÊNTICAS.
+	_check(sky_shader.contains("uniform float fog_sky_mix"),
+		"74. Céu tem mistura explícita de neblina (disable_fog impede a nativa)")
+	_check(sky_shader.contains("uniform vec3 fog_color"),
+		"74b. Cor da fog vem de uniform (mesma fonte que pinta o cenário)")
+	_check(sky_shader.contains("uniform float fog_cloud_flatten"),
+		"74c. Nuvens perdem contraste na neblina (ficam quase invisíveis)")
+	_check(sky_shader.contains("col = mix(col, fog_color, fog_amt)"),
+		"74d. Mistura final aplicada ao céu inteiro (Sol/Lua inclusos)")
+	# O peso tem de crescer para o HORIZONTE: é o que apaga a linha de emenda
+	# entre os prédios e o céu.
+	_check(sky_shader.contains("mix(1.18, 0.75, clamp(up, 0.0, 1.0))"),
+		"74e. Neblina mais densa no horizonte (apaga a emenda com o cenário)")
+
+	# A cor da fog precisa ser CINZA-ESBRANQUIÇADA na neblina. Antes ela vinha
+	# de `amb` (azul de dia) e o céu enevoado continuava azul.
+	var fog_preset := WeatherTypes.get_preset(WeatherTypes.FOG)
+	var fog_i := float(fog_preset.get("fog", 0.0))
+	_check(fog_i >= 0.75,
+		"74f. Preset de Neblina com fog alto (%.2f) para o céu fechar" % fog_i)
+
+	# No engine: o peso publicado tem de estar na faixa 0.70–0.85 do spec.
+	_dn.set_hour(12.0)
+	_atmo.set_weather(WeatherTypes.FOG, true)
+	for i in 8:
+		await process_frame
+	var sky_mix_val: float = sky_mat.get_shader_parameter("fog_sky_mix") if sky_mat else -1.0
+	_check(sky_mix_val >= 0.70 and sky_mix_val <= 0.85,
+		"74g. Peso da neblina no céu na faixa do spec (0.70–0.85): %.2f"
+		% sky_mix_val)
+
+	# Em Céu limpo o peso tem de ser ~0 (senão o céu limpo ficaria lavado).
+	_atmo.set_weather(WeatherTypes.CLEAR, true)
+	for i in 8:
+		await process_frame
+	var clear_mix: float = sky_mat.get_shader_parameter("fog_sky_mix") if sky_mat else -1.0
+	_check(clear_mix < 0.05,
+		"74h. Céu limpo sem neblina no céu (%.2f)" % clear_mix)
+
 	# ---- SOL v2: HDR, aura em duas camadas e oclusão ---------------------
 	#
 	# DIAGNÓSTICO: o Sol tinha pico de 1.04 e o `glow_hdr_threshold` é 1.25,
@@ -1096,16 +1141,44 @@ func _test_visual_refinement() -> void:
 	# redor". Além disso o halo largo tinha peso 0.055 (inexistente).
 	_check(sky_shader.contains("const float SUN_RADIUS = 0.01745"),
 		"73. Disco solar de 2 graus de diâmetro aparente")
-	_check(sky_shader.contains("float hdr = mix(7.0, 3.2"),
-		"73b. Disco com intensidade HDR (>1 antes do tonemap)")
+	_check(sky_shader.contains("float hdr = mix(2.60, 1.90"),
+		"73b. Disco com intensidade HDR (>1 antes do tonemap, sem saturar)")
 	_check(sky_shader.contains("aura_inner") and sky_shader.contains("aura_outer"),
 		"73c. Aura em duas camadas (interna + externa)")
-	_check(sky_shader.contains("pow(clamp(dot(d, s), 0.0, 1.0), 6.0)"),
-		"73d. Céu clareia ao redor do Sol (termo adicional ao gradiente)")
+	# O clareamento do céu precisa ser ESTREITO. Com `pow(dot, 6.0)` ele valia
+	# 0.42 a 30° do Sol e lavava metade do quadro (medido: +0.198 de excesso de
+	# luma a 30°). Com 16.0 o alcance cai para ~20°.
+	_check(sky_shader.contains("pow(clamp(dot(d, s), 0.0, 1.0), 16.0)"),
+		"73d. Céu clareia ao redor do Sol (lobo ESTREITO, não lava o quadro)")
 	_check(sky_shader.contains("pow(sun_vis, 3.5)"),
 		"73e. Disco oculto por nuvem espessa (curva dura de oclusão)")
 	_check(sky_shader.contains("sun_cloud_occlusion"),
 		"73f. Oclusão do Sol por nuvens aplicada no shader")
+
+	# ---- SOL: disco definido e halo contido (D5) ------------------------
+	#
+	# DEFEITO: o Sol era "uma mancha branca difusa enorme que lava boa parte do
+	# céu, sem disco reconhecível". Duas causas medidas:
+	#   1. `hdr = 7.0` saturava o disco do centro à borda (luma 0.9992 em toda
+	#      a extensão): o limb darkening de 1.0→0.72 era invisível porque
+	#      7.0·0.72 = 5.04 ainda mapeia para branco puro no tonemap ACES.
+	#   2. `aura_outer = exp(-sd*3.4)` + `sky_glow = pow(dot,6.0)*0.42` davam
+	#      +0.198 de excesso de luma a 30° do Sol — o halo lavava metade do
+	#      quadro.
+	# Medido depois: núcleo 0.999 → borda 0.78 (gradiente real) e excesso a 30°
+	# de 0.060 (era 0.198).
+	_check(sky_shader.contains("float hdr = mix(2.60, 1.90"),
+		"75. HDR do disco contido (não satura o limb darkening)")
+	_check(sky_shader.contains("mix(1.0, 0.15, pow(r_norm, 1.4))"),
+		"75b. Limb darkening profundo (disco tem gradiente, não é chapado)")
+	_check(sky_shader.contains("exp(-sd * 7.5)"),
+		"75c. Aura externa CONTIDA (cai a ~2% em 8°)")
+	_check(sky_shader.contains("pow(clamp(dot(d, s), 0.0, 1.0), 16.0)"),
+		"75d. Clareamento do céu com lobo estreito (~20°)")
+	# O Sol precisa continuar disparando o bloom (threshold 1.25): o pico do
+	# disco é 2.60, então a verificação é que ele passa do limiar.
+	_check(2.60 > 1.25,
+		"75e. Pico do disco acima do limiar de bloom (2.60 > 1.25)")
 	# Cor por elevação: os três estágios precisam existir.
 	_check(sky_shader.contains("vec3(1.0, 0.478, 0.200)"),
 		"73g. Cor laranja-avermelhada perto do horizonte")

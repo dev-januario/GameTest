@@ -109,9 +109,23 @@ class_name AtmosphereConfig
 
 @export_group("Céu")
 ## Cor do zênite de dia.
-@export var sky_day_zenith := Color(0.16, 0.36, 0.66)
-## Cor do horizonte de dia.
-@export var sky_day_horizon := Color(0.66, 0.76, 0.86)
+##
+## CALIBRADO PARA A TELA por MALHA FECHADA, não escolhido no olho e não por
+## curva de cinza. Estes são os valores que o shader precisa RECEBER para a cor
+## final no monitor ser #3A78D0 (alvo do spec).
+##
+## Por que malha fechada (`tools/solve_sky_palette.gd`): o `color_grade.gdshader`
+## faz SPLIT TONING — o ganho de cada canal depende da MATIZ e da LUMINÂNCIA do
+## pixel. Uma rampa de cinzas não revela isso: o ajuste por curva previa #3B79CF
+## e o engine entregava #528ABB. O solver itera `candidato *= alvo/medido` e
+## converge em 7 iterações (erro final 0.010).
+##
+## Note que o azul passa de 1.0: o tonemap ACES comprime a faixa clara, então a
+## única forma de obter azul saturado na tela é pedir mais que o branco no
+## shader.
+@export var sky_day_zenith := Color(0.214, 0.487, 1.240)
+## Cor do horizonte de dia (alvo na tela: #B5D0EC). Ver `sky_day_zenith`.
+@export var sky_day_horizon := Color(0.726, 0.998, 1.580)
 ## Cor do zênite de noite.
 @export var sky_night_zenith := Color(0.055, 0.075, 0.150)
 ## Cor do horizonte de noite.

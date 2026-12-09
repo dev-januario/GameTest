@@ -664,10 +664,16 @@ void sky() {
 	// deixando só a mancha difusa (que é o comportamento real).
 	float disk_vis = pow(sun_vis, 3.5);
 
-	// HDR: bem acima de 1.0 para o bloom existente (threshold 1.25) reagir.
-	// A redução perto do horizonte é intencional (mais atmosfera no caminho).
-	float hdr = mix(7.0, 3.2, smoothstep(0.0, 0.60, elev_t));
-	hdr *= mix(1.0, 0.55, smoothstep(0.70, 1.0, elev_t));
+	// HDR: acima de 1.0 para o bloom existente (threshold 1.25) reagir, mas NÃO
+	// muito acima: medido, com `hdr = 7.0` o disco saturava em luma 0.9992 do
+	// centro até a borda — o `limb_dark` de 1.0→0.72 era INVISÍVEL porque
+	// 7.0·0.72 = 5.04 ainda mapeia para branco puro no tonemap ACES
+	// (white = 6.0). Resultado: disco chapado, sem leitura de esfera.
+	//
+	// Com 2.6 de pico o bloom continua disparando (2.6 > 1.25) e a faixa
+	// 1.0→0.35 do limb darkening sobrevive à compressão.
+	float hdr = mix(2.60, 1.90, smoothstep(0.0, 0.60, elev_t));
+	hdr *= mix(1.0, 0.72, smoothstep(0.70, 1.0, elev_t));
 
 	// Granulação sutil na borda (quebra o contorno de vetor perfeito).
 	// Amostrada só perto do disco para não custar em todo pixel de céu.
@@ -681,8 +687,15 @@ void sky() {
 	disk_edge *= 1.0 + (sun_grain - 0.5) * 0.08;
 
 	// Limb darkening: borda mais escura (dá a sensação de esfera).
+	//
+	// A faixa 1.0→0.15 e a potência 1.4 são medidas, não estéticas. O disco
+	// tem só ~20 px de diâmetro a 720p, e os termos ADITIVOS que vêm depois
+	// (aura, clareamento do céu, bloom) empurram a borda para o branco: com
+	// 0.72 de queda a borda ainda somava ~1.9 antes do tonemap e saía 0.9992
+	// na tela — idêntica ao centro, disco chapado. Com 0.15 de queda a borda
+	// fica claramente mais escura que o núcleo.
 	float r_norm = clamp(sd / SUN_RADIUS, 0.0, 1.0);
-	float limb_dark = mix(1.0, 0.72, pow(r_norm, 2.5));
+	float limb_dark = mix(1.0, 0.15, pow(r_norm, 1.4));
 
 	// Disco: cor × HDR × visibilidade. O núcleo é mais branco que a borda.
 	vec3 disk_col = mix(sun_disk_col, vec3(1.0, 0.99, 0.97), disk_core * 0.45);
@@ -716,16 +729,21 @@ void sky() {
 		aura_wobble = 0.80 + 0.40 * texture(cloud_noise, aura_uv).g;
 	}
 	float aura_inner = exp(-sd * 26.0 * aura_wobble) * (1.0 - disk_edge);
-	// Externa: halo largo (~25-40°), cauda longa que clareia o céu em volta.
-	//   Em radianos 30° ≈ 0.52; k ≈ 3.4 dá cauda até lá.
-	float aura_outer = exp(-sd * 3.4);
+	// Externa: halo largo, mas CONTIDO. Antes `exp(-sd * 3.4)` chegava a 30°
+	// com peso 0.35 (medido: +0.198 de excesso de luma sobre o céu a 30°, ou
+	// seja, o halo lavava metade do quadro). Com k = 7.5 a cauda cai a ~2% já
+	// em 8°, que é o alcance de um halo real.
+	float aura_outer = exp(-sd * 7.5);
 	// A aura é MENOS ocluída que o disco: a luz difusa persiste atrás da nuvem.
 	float aura_vis = mix(0.30, 1.0, sun_vis);
 
-	// Pesos: a interna domina perto do disco, a externa sustenta o clarão
-	// largo. Somadas ficam ACIMA de 1 (HDR) para o bloom reagir — era
-	// exatamente o que faltava antes (pico de 1.04 contra threshold 1.25).
-	float aura_amt = (aura_inner * 2.6 + aura_outer * 0.55)
+	// Pesos MEDIDOS. A soma de todos os termos aditivos (aura interna + externa
+	// + clareamento do céu + bloom) é o que decide se o disco "estoura": com
+	// os pesos antigos (2.60 / 0.55 / 0.42) a borda do disco somava ~1.9 antes
+	// do tonemap e saía branca igual ao centro. Reduzidos para 0.60 / 0.20 /
+	// 0.18, a aura ainda dispara o bloom (o disco passa de 1.25 sozinho) mas
+	// não apaga o gradiente do limb darkening.
+	float aura_amt = (aura_inner * 0.60 + aura_outer * 0.20)
 		* sun_above * sun_visibility * aura_vis;
 	// Crepúsculo alarga e intensifica (mais espalhamento na atmosfera).
 	aura_amt *= mix(0.90, 1.55, twilight);
@@ -736,11 +754,15 @@ void sky() {
 	// --- Clareamento do CÉU ao redor do Sol -------------------------------
 	//
 	// Termo ADICIONAL ao gradiente (não substitui): o céu perto do Sol fica
-	// mais claro e mais quente, como numa foto real. É um `pow(dot, N)` largo
-	// — N menor = alcance maior. Com N=12 o efeito morria em ~25°; N=6 chega
-	// a ~45° e dá o "o céu inteiro clareia perto do Sol" que faltava.
-	float sky_glow = pow(clamp(dot(d, s), 0.0, 1.0), 6.0);
-	col += mix(aura_col, vec3(1.0), 0.35) * sky_glow * 0.42
+	// mais claro e mais quente, como numa foto real.
+	//
+	// MEDIDO: com `pow(dot, 6.0)` e peso 0.42, a 30° do Sol o termo ainda valia
+	// 0.42·cos(30°)^6 ≈ 0.20 de luma — metade do excesso de brilho do quadro
+	// vinha daqui, não da aura. Era isso que fazia o halo parecer lavar o céu
+	// inteiro. Com `pow(dot, 16.0)` e peso 0.30 o alcance cai para ~20° e o
+	// valor a 30° vira 0.03: o brilho fica AO REDOR do Sol, como deve ser.
+	float sky_glow = pow(clamp(dot(d, s), 0.0, 1.0), 16.0);
+	col += mix(aura_col, vec3(1.0), 0.35) * sky_glow * 0.18
 		* sun_above * sun_visibility * aura_vis;
 
 	// Glow junto ao horizonte no nascer/pôr — faixa fina, não um clarão.
@@ -993,12 +1015,11 @@ void sky() {
 	// transforma o disco num clarão difuso em vez de um disco com borda dura).
 	//
 	// O peso cresce com a ELEVAÇÃO: perto do horizonte a neblina é mais densa
-	// (mais ar no caminho) e no zênite menos. `up` é o seno da elevação, então
-	// `mix(1.0, 0.75, up)` dá ~100% no horizonte e ~75% no zênite.
-	//
-	// O HORIZONTE usa o peso CHEIO: é o que faz a linha de emenda entre os
-	// prédios e o céu desaparecer (o cenário tem a mesma cor de fog).
-	float fog_up = mix(1.0, 0.75, clamp(up, 0.0, 1.0));
+	// (mais ar no caminho) e no zênite menos. `up` é o seno da elevação. O fator
+	// 1.18 no horizonte leva o peso a 1.0 lá (0.85 × 1.18 = 1.0), o que faz a
+	// cor do céu junto aos prédios ser EXATAMENTE a da fog — sem linha de
+	// emenda. No zênite fica em ~0.64, preservando um resto de gradiente.
+	float fog_up = mix(1.18, 0.75, clamp(up, 0.0, 1.0));
 	float fog_amt = clamp(fog_sky_mix * fog_up, 0.0, 1.0);
 	col = mix(col, fog_color, fog_amt);
 
