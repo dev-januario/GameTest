@@ -126,6 +126,30 @@ uniform vec3 ground_color : source_color = vec3(0.045, 0.055, 0.070);
 // --- Relâmpago (0..1, decai no controlador) ------------------------------
 uniform float flash = 0.0;
 
+// --- Neblina: COERÊNCIA entre o céu e a fog do cenário (D4) --------------
+//
+// O shader tem `render_mode disable_fog`, então a fog do `Environment` NUNCA
+// toca o céu — por construção. Era essa a causa de D4: com Neblina ativa o
+// cenário ficava enevoado e o céu continuava azul saturado, com nuvens
+// contrastadas, como se fossem dois mundos diferentes.
+//
+// A correção não é ligar a fog no céu (ela escurece o zênite de forma errada e
+// depende da distância da câmera, que num sky shader é infinita). É misturar
+// explicitamente com a MESMA cor de fog que o `Environment` usa, com um peso
+// que cresce com a densidade da neblina.
+//
+// `fog_color` é escrito pelo `AtmosphereController` a partir de
+// `_env.fog_light_color` — a MESMA variável que pinta o cenário. Assim não há
+// como divergirem: uma única fonte de verdade.
+uniform vec3 fog_color : source_color = vec3(0.70, 0.76, 0.86);
+// Peso da neblina no céu (0 = céu limpo, 1 = céu totalmente esbranquiçado).
+// Vem do controlador, calculado a partir da densidade da fog do clima.
+uniform float fog_sky_mix = 0.0;
+// Quanto a neblina "achata" o contraste das nuvens (0 = normal, 1 = nuvens
+// quase invisíveis). Separado de `fog_sky_mix` porque a neblina esconde as
+// nuvens MAIS do que esbranquiça o fundo.
+uniform float fog_cloud_flatten = 0.0;
+
 // --- God rays (raios solares volumétricos fakes) -------------------------
 uniform float godray_strength = 0.0;
 uniform float godray_occlusion = 0.0;
@@ -948,10 +972,35 @@ void sky() {
 		// decide QUANTO do céu tem nuvem, não quão transparente ela é.
 		float alpha_low = c_low * mix(0.88, 1.0, dens) * hfade;
 
+		// NEBLINA: as nuvens perdem contraste e cor. Feito ANTES de compor
+		// porque o efeito é sobre a nuvem em si (o vapor d'água na frente dela),
+		// não sobre o resultado final. `fog_cloud_flatten` vai a ~0.9 na
+		// Neblina: as nuvens ficam quase invisíveis, como no mundo real.
+		cloud_col = mix(cloud_col, fog_color, fog_cloud_flatten);
+
 		col = mix(col, cloud_col, clamp(alpha_low, 0.0, 1.0) * 0.98);
 	}
 	// Relâmpago no céu aberto (clareia o fundo durante o flash).
 	col += vec3(0.55, 0.60, 0.80) * flash * 0.35;
+
+	// ============================================================ NEBLINA ===
+	//
+	// MISTURA FINAL com a cor da fog do cenário. Esta é a correção de D4.
+	//
+	// Por que aqui, no fim: a neblina real é um véu ATMOSFÉRICO entre a câmera
+	// e tudo — céu, nuvens, Sol e Lua. Aplicar por último reproduz isso sem
+	// precisar de ordem especial. O Sol e a Lua também são afetados (é o que
+	// transforma o disco num clarão difuso em vez de um disco com borda dura).
+	//
+	// O peso cresce com a ELEVAÇÃO: perto do horizonte a neblina é mais densa
+	// (mais ar no caminho) e no zênite menos. `up` é o seno da elevação, então
+	// `mix(1.0, 0.75, up)` dá ~100% no horizonte e ~75% no zênite.
+	//
+	// O HORIZONTE usa o peso CHEIO: é o que faz a linha de emenda entre os
+	// prédios e o céu desaparecer (o cenário tem a mesma cor de fog).
+	float fog_up = mix(1.0, 0.75, clamp(up, 0.0, 1.0));
+	float fog_amt = clamp(fog_sky_mix * fog_up, 0.0, 1.0);
+	col = mix(col, fog_color, fog_amt);
 
 	COLOR = col;
 }

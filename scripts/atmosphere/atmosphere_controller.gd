@@ -673,6 +673,36 @@ func _apply_environment(day_factor: float, wp: Dictionary) -> void:
 	if _flash > 0.01:
 		_env.fog_light_color = _env.fog_light_color.lightened(_flash * 0.4)
 
+	# ---------------------------------------------------------------------
+	# COERÊNCIA DO CÉU COM A NEBLINA (D4)
+	# ---------------------------------------------------------------------
+	#
+	# O shader do céu tem `render_mode disable_fog`, então a fog do Environment
+	# NUNCA o atinge: com Neblina ativa o cenário ficava enevoado e o céu
+	# continuava azul saturado, com nuvens contrastadas — dois mundos
+	# diferentes. Aqui a MESMA cor (`fog_col`) e a MESMA densidade que pintam o
+	# cenário são publicadas como uniforms, e o shader mistura explicitamente.
+	#
+	# Uma única fonte de verdade: se a cor da fog mudar, o céu acompanha sem
+	# ninguém precisar lembrar de sincronizar dois lugares.
+	if _sky_mat != null:
+		_sky_mat.set_shader_parameter("fog_color", fog_col)
+		# Peso no céu a partir da DENSIDADE (não do parâmetro `fog` do clima):
+		# assim o valor acompanha qualquer combinação de neblina + chuva +
+		# tempestade, e não só a neblina pura.
+		#
+		# A escala 0.85/0.045 normaliza para a neblina cheia (fog_i = 1) dar
+		# 0.85, que é a faixa pedida pelo spec (0.7–0.85). O resto da densidade
+		# (chuva/tempestade) entra com peso menor, porque nesses climas o céu
+		# deve escurecer, não esbranquiçar.
+		var fog_from_density := clampf((fog_density - fog_base) / 0.045, 0.0, 1.0)
+		var sky_mix := clampf(fog_from_density * 0.85, 0.0, 0.85)
+		_sky_mat.set_shader_parameter("fog_sky_mix", sky_mix)
+		# Nuvens: a neblina as esconde MAIS do que esbranquiça o fundo. Em
+		# Neblina cheia elas ficam quase invisíveis (0.90), como no mundo real.
+		var flatten := clampf(fog_from_density * 0.90, 0.0, 0.90)
+		_sky_mat.set_shader_parameter("fog_cloud_flatten", flatten)
+
 
 func _apply_wetness(wp: Dictionary, delta: float) -> void:
 	var target := clampf(float(wp.get("wetness", 0.0)), 0.0, 1.0)
