@@ -14,7 +14,7 @@ Street curb runs stop at `z = ±AVE_HALF` (16.1) and avenue curb runs stop at
 two straight strips plus the corner itself expose `ground` at `y = -0.10`:
 
 | region | extent | topmost surface |
-|---|---|---|
+| --- | --- | --- |
 | avenue curb-top band missing | `x ∈ [6.0, 8.0]`, `z ∈ [13.6, 13.8]` | `ground` (grass) |
 | street curb-top band missing | `x ∈ [6.0, 6.2]`, `z ∈ [13.6, 16.1]` | `ground` (grass) |
 | corner return | around `(6.0, 13.6)` | `ground` (grass) |

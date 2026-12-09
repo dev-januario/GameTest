@@ -22,7 +22,7 @@
 da abertura. Consequências, comprovadas por sonda:
 
 | medição | antes |
-|---|---|
+| --- | --- |
 | superfícies em `(5.63, 18.30)` | `asphalt`, `curb`, `curb` — todas em `y=+0.0200` → **z-fighting** |
 | borda da moldura no lado da pista | chega a `x=5.58` (borda do asfalto é `5.65`) → **7 cm sobre a pista** |
 | borda da moldura no lado da calçada | chega a `x=6.38` → **38 cm além da guia** (`CURB_W = 0.20`) |
@@ -94,7 +94,7 @@ A moldura deixou de ser um anel plano na pista. Agora:
 Medido em worktree limpo (HEAD) vs. após a mudança, vista de spawn:
 
 | | draws | prims |
-|---|---|---|
+| --- | --- | --- |
 | HEAD | 248 | 214 468 |
 | após | 248 | 215 204 |
 
