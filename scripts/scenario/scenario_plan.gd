@@ -93,6 +93,16 @@ const CURB_JOINT_SPACING := 1.8
 ## Largura da junta de dilatação (m).
 const CURB_JOINT_W := 0.016
 
+## Raio da concordância (curva) nas esquinas do cruzamento (m).
+##
+## As quatro esquinas deixam de ser cantos vivos de 90° e passam a ter um
+## ARCO tangente às duas guias (rua e avenida). O arco é a fonte única da
+## geometria de esquina: o meio-fio, o pano de sarjeta, a laje de calçada e a
+## colisão derivam todos dele.
+const CORNER_RADIUS := 1.2
+## Número de segmentos retos que aproximam cada arco de esquina.
+const CORNER_SEGMENTS := 12
+
 # ------------------------------------------------ Drenagem urbana ---------
 
 ## Boca de lobo: comprimento ao longo da guia (m).
@@ -101,10 +111,12 @@ const DRAIN_LEN := 0.80
 ## sarjeta, m). Precisa caber DENTRO do pano de sarjeta (`GUTTER_W`), senão
 ## o bocal avança sobre o asfalto.
 const DRAIN_SPAN := 0.30
-## Profundidade visual da caixa (m). Precisa deixar o FUNDO da caixa ACIMA
-## do plano visual do gramado (`GROUND_Y - 0.10`); se ficar abaixo, o gramado
-## fica mais próximo da câmera e aparece dentro do bocal.
-const DRAIN_DEPTH := 0.10
+## Profundidade visual da caixa (m), medida a partir do TOPO da caixa (que
+## fica no pano de sarjeta, y = ROAD_Y - GUTTER_DIP). Precisa deixar o FUNDO
+## da caixa ACIMA do plano visual do gramado (`GROUND_Y - 0.10`); se ficar
+## abaixo, o gramado fica mais próximo da câmera e aparece dentro do bocal.
+## Com topo em 0.002 e profundidade 0.09, o fundo fica em -0.088 (> -0.10).
+const DRAIN_DEPTH := 0.09
 ## Moldura de concreto em volta do bocal (m).
 const DRAIN_FRAME := 0.10
 ## Altura das barras da grade (m).
@@ -429,6 +441,130 @@ static func street_walk_inner() -> float:
 ## Idem para a calçada externa da avenida (|z|).
 static func avenue_walk_inner() -> float:
 	return AVE_CARRIAGE_OUTER + CURB_W
+
+
+# ------------------------------------------------------ Concordância ------
+
+## Concordância (curb return) de UMA esquina do cruzamento.
+##
+## A esquina deixa de ser um canto vivo de 90°. O meio-fio segue uma CURVA
+## (arco de raio `CORNER_RADIUS`) tangente às duas guias — a da rua
+## (|x| = STREET_ASPHALT_HALF) e a da avenida (|z| = AVE_CARRIAGE_OUTER).
+##
+## `sx` e `sz` são os sinais do quadrante (+1/-1). Devolve:
+##   center : Vector2  — centro do arco (dentro do bloco de calçada)
+##   a      : Vector2  — ponto de tangência na guia da RUA (x = sx*ASPHALT_HALF)
+##   b      : Vector2  — ponto de tangência na guia da AVENIDA (z = sz*AVE_OUT)
+##   points : PackedVector2Array — arco amostrado de `a` até `b` (inclusive),
+##            com `CORNER_SEGMENTS + 1` pontos
+##
+## O arco "empurra" para dentro do cruzamento (na direção do canto nominal),
+## de modo que a calçada fica arredondada e a pista ganha o recorte da curva.
+static func corner_return(sx: float, sz: float) -> Dictionary:
+	var r := CORNER_RADIUS
+	var center := Vector2(
+		sx * (STREET_ASPHALT_HALF + r), sz * (AVE_CARRIAGE_OUTER + r))
+	var a := Vector2(sx * STREET_ASPHALT_HALF, sz * (AVE_CARRIAGE_OUTER + r))
+	var b := Vector2(sx * (STREET_ASPHALT_HALF + r), sz * AVE_CARRIAGE_OUTER)
+	# Varredura do arco: gira o raio inicial u=(-sx,0) até v=(0,-sz). O sentido
+	# (sinal do ângulo) é dado por sx*sz, garantindo o arco CURTO de 90°.
+	var sweep := (PI * 0.5) * sx * sz
+	var n := CORNER_SEGMENTS
+	var points := PackedVector2Array()
+	for i in range(n + 1):
+		var phi := sweep * float(i) / float(n)
+		var p := center + Vector2(-sx * r * cos(phi), -sx * r * sin(phi))
+		points.append(p)
+	# Fixa as pontas exatas (evita erro de ponto flutuante nos extremos).
+	points[0] = a
+	points[n] = b
+	return {"center": center, "a": a, "b": b, "points": points}
+
+
+## Normal (no plano XZ) apontando do ARCO para dentro da CALÇADA num ponto.
+##
+## É o "outward" usado pelo perfil do meio-fio: o centro do arco fica do lado
+## da calçada, então `center - p` aponta da pista para a calçada.
+static func corner_outward(center: Vector2, p: Vector2) -> Vector2:
+	var d := center - p
+	if d.length_squared() < 1e-12:
+		return Vector2.ZERO
+	return d.normalized()
+
+
+## Polígono da LAJE DE CALÇADA numa esquina, já com o canto arredondado.
+##
+## É o retângulo [walk_inner, STREET_HALF] × [avenue_walk_inner, AVE_HALF] com
+## o canto interno (o mais próximo do cruzamento) recortado por um arco de raio
+## `CORNER_RADIUS - CURB_W` (a largura do topo do meio-fio é descontada). O
+## polígono é CONVEXO e vem em ordem de contorno, pronto para triangulação em
+## leque.
+static func corner_slab_polygon(sx: float, sz: float) -> PackedVector2Array:
+	var r := CORNER_RADIUS - CURB_W
+	var c := corner_return(sx, sz)
+	var center: Vector2 = c["center"]
+	var wi := street_walk_inner()
+	var awi := avenue_walk_inner()
+	# Pontos de tangência do arco da LAJE (offset `CURB_W` para dentro do bloco).
+	var t1 := Vector2(sx * wi, sz * (AVE_CARRIAGE_OUTER + CORNER_RADIUS))
+	var t2 := Vector2(sx * (STREET_ASPHALT_HALF + CORNER_RADIUS), sz * awi)
+	var sweep := (PI * 0.5) * sx * sz
+	var n := CORNER_SEGMENTS
+	var poly := PackedVector2Array()
+	for i in range(n + 1):
+		var phi := sweep * float(i) / float(n)
+		poly.append(center + Vector2(-sx * r * cos(phi), -sx * r * sin(phi)))
+	poly[0] = t1
+	poly[n] = t2
+	# Cantos externos do retângulo da esquina (sentido de contorno coerente).
+	poly.append(Vector2(sx * STREET_HALF, sz * awi))
+	poly.append(Vector2(sx * STREET_HALF, sz * AVE_HALF))
+	poly.append(Vector2(sx * wi, sz * AVE_HALF))
+	return poly
+
+
+## Polígono de ASFALTO que preenche o recorte (fillet) criado pela concordância.
+##
+## Ao arredondar a esquina, o canto vivo entre a borda do asfalto da rua
+## (|x| = street_asphalt_edge) e a da avenida (|z| = avenue_asphalt_edge) deixa
+## de ser pavimentado pela guia/calçada: sobra um triângulo de PISTA entre as
+## duas bordas retas e o arco externo do pano de sarjeta (raio
+## `CORNER_RADIUS + GUTTER_W`). Este polígono é exatamente essa área, para que
+## nenhum ponto do canto exponha o gramado.
+static func corner_asphalt_polygon(sx: float, sz: float) -> PackedVector2Array:
+	var rg := CORNER_RADIUS + GUTTER_W
+	var c := corner_return(sx, sz)
+	var center: Vector2 = c["center"]
+	var se_x := street_asphalt_edge()
+	var ae_z := avenue_asphalt_edge()
+	# Pontas do arco externo do pano de sarjeta (raio R + GUTTER_W).
+	var e1 := Vector2(sx * se_x, sz * (AVE_CARRIAGE_OUTER + CORNER_RADIUS))
+	var e2 := Vector2(sx * (STREET_ASPHALT_HALF + CORNER_RADIUS), sz * ae_z)
+	var sweep := (PI * 0.5) * sx * sz
+	var n := CORNER_SEGMENTS
+	var poly := PackedVector2Array()
+	# 1) arco externo e1 → e2 (pano de sarjeta), no sentido do contorno.
+	for i in range(n + 1):
+		var phi := sweep * float(i) / float(n)
+		poly.append(center + Vector2(-sx * rg * cos(phi), -sx * rg * sin(phi)))
+	poly[0] = e1
+	poly[n] = e2
+	# 2) canto do asfalto (interseção das duas bordas retas) e volta.
+	poly.append(Vector2(sx * se_x, sz * ae_z))
+	return poly
+
+
+## Área (absoluta) de um polígono simples em XZ (fórmula do laço/shoelace).
+static func polygon_area(poly: PackedVector2Array) -> float:
+	var n := poly.size()
+	if n < 3:
+		return 0.0
+	var a := 0.0
+	for i in n:
+		var p := poly[i]
+		var q := poly[(i + 1) % n]
+		a += p.x * q.y - q.x * p.y
+	return absf(a) * 0.5
 
 
 ## Posições das BOCAS DE LOBO, seguindo a lógica de escoamento.

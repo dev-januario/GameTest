@@ -51,6 +51,8 @@ func _initialize() -> void:
 	_test_geometry_integrity()
 	_test_curb_and_drainage()
 	_test_curb_collision_and_width()
+	_test_corner_returns()
+	_test_drain_integration()
 	await _test_weather_integration()
 	_test_terrain()
 	_test_vegetation()
@@ -960,6 +962,163 @@ func _test_curb_collision_and_width() -> void:
 				blocked += 1
 	_check(blocked == 0,
 		"44al. Sarjeta livre para caminhar (%d/%d bloqueados)" % [blocked, probed])
+
+
+## Concordância (curb return) arredondada nas quatro esquinas do cruzamento.
+##
+## Verifica que (a) nenhuma esquina expõe grama, (b) a esquina é CURVA (arco de
+## `CORNER_RADIUS`) e não um canto vivo, e (c) a colisão do arco é caminhável.
+func _test_corner_returns() -> void:
+	var grass_keys := ["ground", "terrain_0", "terrain_1", "terrain_2",
+		"terrain_3", "median", "plaza", "grass"]
+
+	# (a) Nenhum ponto do quadrado da esquina expõe grama.
+	var grass_total := 0
+	var samples := 0
+	for sxv in [1.0, -1.0]:
+		for szv in [1.0, -1.0]:
+			var sx := float(sxv)
+			var sz := float(szv)
+			var z := 13.2
+			while z <= 16.2:
+				var x := 5.6
+				while x <= 8.0:
+					var top := _top_surface_at(Vector2(x * sx, z * sz))
+					samples += 1
+					if grass_keys.has(String(top.get("key", ""))):
+						grass_total += 1
+					x += 0.1
+				z += 0.1
+	_check(samples > 0 and grass_total == 0,
+		"44am. Nenhuma grama exposta nas 4 esquinas (%d/%d)" % [grass_total, samples])
+
+	# (b) A esquina é CURVA: os pontos do arco estão a `CORNER_RADIUS` do
+	# centro e o arco varre ~90°; o ponto médio do arco está RECUADO em
+	# relação ao canto vivo (prova de que não é um canto de 90°).
+	var arc_ok := true
+	var r := ScenarioPlan.CORNER_RADIUS
+	for sxv in [1.0, -1.0]:
+		for szv in [1.0, -1.0]:
+			var sx := float(sxv)
+			var sz := float(szv)
+			var arc := ScenarioPlan.corner_return(sx, sz)
+			var center: Vector2 = arc["center"]
+			var pts: PackedVector2Array = arc["points"]
+			for p in pts:
+				if absf(p.distance_to(center) - r) > 1e-3:
+					arc_ok = false
+			# O canto vivo estaria em (sx*ASPHALT_HALF, sz*AVE_OUT).
+			var live := Vector2(sx * ScenarioPlan.STREET_ASPHALT_HALF,
+				sz * ScenarioPlan.AVE_CARRIAGE_OUTER)
+			var mid := pts[pts.size() / 2]
+			# Uma concordância CORTAr o canto: o meio do arco fica mais
+			# PRÓXIMO do canto vivo que as tangentes, mas nunca o alcança
+			# (distância > 0). Um canto de 90° teria o meio EM CIMA do canto.
+			var d_mid := mid.distance_to(live)
+			var d_end := pts[0].distance_to(live)
+			if d_mid <= 0.1 or d_mid >= d_end:
+				arc_ok = false
+	_check(arc_ok,
+		"44an. Esquinas arredondadas (arco r=%.1f m, 4 cantos)" % r)
+
+	# (c) A colisão do arco é caminhável: nenhum buraco, nada abaixo do
+	# nível da calçada.
+	var space := (_builder.root as Node3D).get_world_3d().direct_space_state
+	var bad := 0
+	var probed := 0
+	for sxv in [1.0, -1.0]:
+		for szv in [1.0, -1.0]:
+			var sx := float(sxv)
+			var sz := float(szv)
+			var arc := ScenarioPlan.corner_return(sx, sz)
+			var pts: PackedVector2Array = arc["points"]
+			for p in pts:
+				var q := PhysicsRayQueryParameters3D.create(
+					Vector3(p.x, 2.0, p.y), Vector3(p.x, -1.0, p.y))
+				var hit := space.intersect_ray(q)
+				probed += 1
+				if hit.is_empty() or float(hit["position"].y) < 0.10:
+					bad += 1
+	_check(probed > 0 and bad == 0,
+		"44ao. Colisão do arco caminhável, sem buraco (%d/%d)" % [bad, probed])
+
+
+## Moldura da boca de lobo integrada à sarjeta (não uma chapa sobre a pista).
+##
+## Antes a moldura era um anel PLANO em ROAD_Y que se estendia sobre o asfalto
+## (z-fighting + borda mais larga que a calçada). Agora a moldura é o próprio
+## pano de sarjeta em volta do bocal: fica DENTRO da faixa da sarjeta e segue o
+## perfil rebaixado, sem superfície coplanar com o asfalto.
+func _test_drain_integration() -> void:
+	var specs := ScenarioPlan.drain_specs()
+	var gutter_w := ScenarioPlan.GUTTER_W
+	var asph := ScenarioPlan.street_asphalt_edge()
+	var ave_edge := ScenarioPlan.avenue_asphalt_edge()
+
+	# (a) A moldura NÃO sobrepõe o asfalto: no ponto 2 cm para dentro da pista,
+	# a partir da borda do asfalto, o topo NÃO pode ser concreto (curb) acima
+	# do próprio asfalto.
+	var spill := 0
+	var checked := 0
+	for sp in specs:
+		var p: Vector2 = sp["pos"]
+		var axis := String(sp["axis"])
+		var inward: Vector2 = sp["dir"]
+		var along := Vector2(0.0, 1.0) if axis == "z" else Vector2(1.0, 0.0)
+		# Amostra na lateral da boca, 2 cm além da borda do asfalto (na pista).
+		var probe := p + inward * 0.02
+		var layers := _surfaces_at(probe)
+		checked += 1
+		# Camadas de concreto (curb) coplanares com o asfalto (ROAD_Y) indicam
+		# a moldura antiga invadindo a pista.
+		for l in layers:
+			if String(l["key"]) == "curb" \
+					and absf(float(l["y"]) - ScenarioPlan.ROAD_Y) < 0.006:
+				spill += 1
+				break
+	_check(checked > 0 and spill == 0,
+		"44ap. Moldura da boca não invade a pista (%d/%d)" % [spill, checked])
+
+	# (b) A moldura fica DENTRO da faixa da sarjeta e não passa da borda do
+	# asfalto. Mede a extensão transversal das faces de concreto do bocal: o
+	# ponto na borda do asfalto (+2 cm p/ dentro da calçada) deve ser concreto
+	# rebaixado (sarjeta), nunca asfalto descoberto.
+	var inside := 0
+	for sp in specs:
+		var p: Vector2 = sp["pos"]
+		var inward: Vector2 = sp["dir"]
+		var edge_pt := p - inward * 0.02   # exatamente na borda do asfalto
+		var top := _top_surface_at(edge_pt)
+		var k := String(top.get("key", ""))
+		if k == "curb" or k == "drain_void" or k == "metal_dark":
+			inside += 1
+	_check(inside == specs.size(),
+		"44aq. Borda do asfalto coberta pela sarjeta/moldura (%d/%d)"
+		% [inside, specs.size()])
+
+	# (c) O fundo da caixa fica ACIMA do plano de gramado (senão o gramado
+	# aparece dentro do bocal), e há profundidade real (fundo abaixo da sarjeta).
+	var box_bottom := ScenarioPlan.ROAD_Y - ScenarioPlan.GUTTER_DIP \
+		- ScenarioPlan.DRAIN_DEPTH
+	_check(box_bottom > ScenarioPlan.GROUND_Y - 0.10 + 0.001,
+		"44ar. Fundo da boca acima do gramado (y=%.3f > %.3f)"
+		% [box_bottom, ScenarioPlan.GROUND_Y - 0.10])
+	# E existe profundidade: o fundo está abaixo do nível da sarjeta.
+	_check(box_bottom < ScenarioPlan.ROAD_Y - ScenarioPlan.GUTTER_DIP,
+		"44as. Boca tem profundidade real (fundo %.3f < sarjeta %.3f)"
+		% [box_bottom, ScenarioPlan.ROAD_Y - ScenarioPlan.GUTTER_DIP])
+
+	# (d) A abertura mostra a caixa (drain_void) e não o gramado.
+	var void_seen := 0
+	for sp in specs:
+		var p: Vector2 = sp["pos"]
+		var layers := _surfaces_at(p)
+		for l in layers:
+			if String(l["key"]) == "drain_void":
+				void_seen += 1
+				break
+	_check(void_seen == specs.size(),
+		"44at. Abertura da boca mostra a caixa (%d/%d)" % [void_seen, specs.size()])
 
 
 func _test_preserved_systems(main: Node) -> void:

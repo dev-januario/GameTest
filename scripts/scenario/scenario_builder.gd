@@ -244,35 +244,93 @@ func _build_sidewalks() -> void:
 			_add_collision_box(Vector2(x0 + absf(xb - xa) * 0.5, z0 + awalk_w * 0.5),
 				Vector2(absf(xb - xa), awalk_w), top, 0.0)
 
-	# --- Pads de esquina: fecham o encontro rua×avenida. ---
+	# --- Pads de esquina: fecham o encontro rua×avenida com CINTO ARREDONDADO.
+	#     A laje é o polígono convexo de `corner_slab_polygon()` (canto interno
+	#     recortado pelo arco). O fillet de asfalto preenche o triângulo de
+	#     pista que sobra entre a borda reta do asfalto e o arco do pano de
+	#     sarjeta, de modo que nenhum ponto do canto exponha o gramado.
+	var asphalt_corner := _m("asphalt", kit.asphalt)
+	var road_y := ScenarioPlan.ROAD_Y
 	for sxv in [1.0, -1.0]:
 		for szv in [1.0, -1.0]:
 			var sx := float(sxv)
 			var sz := float(szv)
-			var cx0 := minf(sx * wi, sx * (wi + walk_w))
-			var cz0 := minf(sz * awi, sz * ave_half)
-			_slab(sw, Rect2(Vector2(cx0, cz0), Vector2(walk_w, awalk_w)), top)
-			_add_collision_box(Vector2(cx0 + walk_w * 0.5, cz0 + awalk_w * 0.5),
-				Vector2(walk_w, awalk_w), top, 0.0)
+			# 1) Fillet de asfalto (pista) — desenhado PRIMEIRO (cota menor).
+			asphalt_corner.polygon_up(
+				ScenarioPlan.corner_asphalt_polygon(sx, sz), road_y)
+			# 2) Laje de calçada com o canto arredondado.
+			var poly := ScenarioPlan.corner_slab_polygon(sx, sz)
+			sw.polygon_up(poly, top)
+			# Colisão da laje: duas caixas que cobrem o retângulo MENOS o
+			# quadradinho do arco (as caixas finas do arco cobrem o resto).
+			var r := ScenarioPlan.CORNER_RADIUS
+			var xa := minf(sx * wi, sx * ScenarioPlan.STREET_HALF)
+			var xb := maxf(sx * wi, sx * ScenarioPlan.STREET_HALF)
+			var za := minf(sz * awi, sz * ScenarioPlan.AVE_HALF)
+			var zb := maxf(sz * awi, sz * ScenarioPlan.AVE_HALF)
+			# Faixa além do arco (largura cheia, comprimento total − R).
+			_add_collision_box(
+				Vector2((xa + xb) * 0.5, sz * (awi + (ave_half - awi + 0.0) * 0.5)),
+				Vector2(xb - xa, maxf(0.05, (ave_half - awi) - r)), top, 0.0)
+			# Faixa lateral (só a parte além do arco em X).
+			_add_collision_box(
+				Vector2(sx * (wi + (ScenarioPlan.STREET_HALF - wi) * 0.5),
+					sz * (awi + r * 0.5)),
+				Vector2(maxf(0.05, (ScenarioPlan.STREET_HALF - wi) - r), r),
+				top, 0.0)
 			# Rampa de acessibilidade rebaixada no canto (cunha suave).
-			_access_ramp(sw, Vector2(cx0 + walk_w * 0.5, cz0 + awalk_w * 0.5), sx, sz)
+			_access_ramp(sw, Vector2(
+				sx * (wi + (ScenarioPlan.STREET_HALF - wi) * 0.5),
+				sz * (awi + (ave_half - awi) * 0.5)), sx, sz)
 
 	# --- MEIO-FIO: volume real ao longo de cada guia, com as bocas de lobo
 	#     recortadas na face (a água entra por ali). ---
 	var drains := ScenarioPlan.drain_specs()
 	var edge := ScenarioPlan.STREET_ASPHALT_HALF
+	var cr := ScenarioPlan.CORNER_RADIUS
+	# As guias RETAS param na tangente do arco (não mais no canto vivo).
 	for sxv in [1.0, -1.0]:
 		var sx := float(sxv)
-		for zr in [Vector2(ave_half, se), Vector2(-se, -ave_half)]:
+		for zr in [Vector2(ave_out + cr, se), Vector2(-se, -(ave_out + cr))]:
 			var a := Vector2(sx * edge, zr.x)
 			var b := Vector2(sx * edge, zr.y)
 			_curb_run(curb, a, b, Vector2(sx, 0.0), _skips_for(a, b, drains))
 	for szv in [1.0, -1.0]:
 		var sz := float(szv)
-		for xr in [Vector2(8.0, half), Vector2(-half, -8.0)]:
+		for xr in [Vector2(edge + cr, half), Vector2(-half, -(edge + cr))]:
 			var a2 := Vector2(xr.x, sz * ave_out)
 			var b2 := Vector2(xr.y, sz * ave_out)
 			_curb_run(curb, a2, b2, Vector2(0.0, sz), _skips_for(a2, b2, drains))
+	# --- MEIO-FIO DO ARCO: extrusão CONTÍNUA do perfil ao longo da curva.
+	#     Feita por `_curb_arc` (sem tampas internas) para não deixar emendas
+	#     entre os segmentos do arco.
+	for sxv in [1.0, -1.0]:
+		for szv in [1.0, -1.0]:
+			var sx := float(sxv)
+			var sz := float(szv)
+			var arc := ScenarioPlan.corner_return(sx, sz)
+			var center: Vector2 = arc["center"]
+			var pts: PackedVector2Array = arc["points"]
+			_curb_arc(curb, pts, center)
+			# Colisão do arco: caixas finas por segmento (mesmo estilo da guia).
+			for i in range(pts.size() - 1):
+				var pa2 := pts[i]
+				var pb2 := pts[i + 1]
+				var seg_mid := (pa2 + pb2) * 0.5
+				var seg_out := ScenarioPlan.corner_outward(center, seg_mid)
+				var s_in := -0.02
+				var s_out := ScenarioPlan.CURB_W
+				var thick := s_out - s_in
+				var seg_dir := (pb2 - pa2)
+				var seg_len := seg_dir.length()
+				seg_dir = seg_dir / seg_len
+				# Caixa alinhada aos eixos que envolve o segmento inclinado com
+				# segurança (nunca invade a pista porque o arco está recuado).
+				var box_center := seg_mid + seg_out * ((s_in + s_out) * 0.5)
+				var size_x := absf(seg_dir.x) * seg_len + absf(seg_out.x) * thick
+				var size_z := absf(seg_dir.y) * seg_len + absf(seg_out.y) * thick
+				_add_collision_box(box_center,
+					Vector2(maxf(0.05, size_x), maxf(0.05, size_z)), top, 0.0)
 
 
 ## Intervalos (em metros ao longo do trecho a→b) onde a FACE do meio-fio deve
@@ -436,6 +494,114 @@ func _curb_pt(a: Vector2, along: Vector2, outward: Vector2, s: float, z: float,
 		y: float) -> Vector3:
 	var p := a + along * z + outward * s
 	return Vector3(p.x, y, p.y)
+
+
+## Constrói o MEIO-FIO ao longo de um ARCO de esquina (concordância).
+##
+## `pts` é o arco amostrado (de uma tangente à outra) e `center` é o centro do
+## arco (do lado da calçada). O perfil transversal (`curb_profile()`) é
+## extrudado de forma CONTÍNUA: para cada par de amostras consecutivas gera-se
+## uma faixa do perfil, com a normal radial (para a pista). Não há tampas
+## internas — só nas duas extremidades do arco — então o meio-fio fecha com as
+## guias retas sem emenda. O topo recebe juntas de dilatação como nas retas.
+func _curb_arc(m: ScenarioMesh, pts: PackedVector2Array, center: Vector2) -> void:
+	var prof := ScenarioPlan.curb_profile()
+	var n := pts.size()
+	if n < 2:
+		return
+	# Comprimento acumulado ao longo do arco (para as juntas de dilatação).
+	var arc_len := 0.0
+	var seg_len := PackedFloat32Array()
+	for i in range(n - 1):
+		var l := pts[i].distance_to(pts[i + 1])
+		seg_len.append(l)
+		arc_len += l
+	# NÃO registra trecho de escoamento no arco: o escoamento é por guia reta
+	# (8 trechos) e o arco não tem boca de lobo.
+
+	var dist := 0.0
+	for i in range(n - 1):
+		var pa := pts[i]
+		var pb := pts[i + 1]
+		var mid := (pa + pb) * 0.5
+		var outward := ScenarioPlan.corner_outward(center, mid)
+		var along := (pb - pa)
+		var l := along.length()
+		if l < 1e-5:
+			dist += l
+			continue
+		along = along / l
+		var out3 := Vector3(outward.x, 0.0, outward.y).normalized()
+		for k in range(prof.size() - 1):
+			var p0: Dictionary = prof[k]
+			var p1: Dictionary = prof[k + 1]
+			var s0 := float(p0["s"])
+			var s1 := float(p1["s"])
+			var y0 := float(p0["y"])
+			var y1 := float(p1["y"])
+			var q0 := _curb_pt(pa, along, outward, s0, 0.0, y0)
+			var q1 := _curb_pt(pa, along, outward, s1, 0.0, y1)
+			var q2 := _curb_pt(pb, along, outward, s1, l, y1)
+			var q3 := _curb_pt(pb, along, outward, s0, l, y0)
+			var ds := s1 - s0
+			var dy := y1 - y0
+			var n2 := Vector2(-dy, ds)
+			if n2.length_squared() < 1e-12:
+				n2 = Vector2(0.0, 1.0)
+			n2 = n2.normalized()
+			var nrm := (Vector3(outward.x, 0.0, outward.y) * n2.x
+				+ Vector3.UP * n2.y).normalized()
+			m.quad_facing(q0, q1, q2, q3, nrm)
+		# Junta de dilatação no TOPO, se cair neste segmento.
+		var jz := _curb_joint_center(dist, dist + l)
+		if jz >= 0.0:
+			var t := (jz - dist) / l
+			var jpt := pa + (pb - pa) * t
+			var jw := ScenarioPlan.CURB_JOINT_W * 0.5
+			var s_top0 := ScenarioPlan.CURB_BATTER + ScenarioPlan.CURB_CHAMFER
+			var s_top1 := ScenarioPlan.CURB_W
+			var jy := ScenarioPlan.CURB_H - 0.006
+			var r0 := Vector3(jpt.x + outward.x * s_top0, ScenarioPlan.CURB_H,
+				jpt.y + outward.y * s_top0)
+			var r1 := Vector3(jpt.x + outward.x * s_top1, ScenarioPlan.CURB_H,
+				jpt.y + outward.y * s_top1)
+			var tang := along * jw
+			var r0a := Vector3(r0.x - tang.x, r0.y, r0.z - tang.y)
+			var r0b := Vector3(r0.x + tang.x, r0.y, r0.z + tang.y)
+			var r1a := Vector3(r1.x - tang.x, r1.y, r1.z - tang.y)
+			var r1b := Vector3(r1.x + tang.x, r1.y, r1.z + tang.y)
+			var f0a := Vector3(r0a.x, jy, r0a.z)
+			var f1a := Vector3(r1a.x, jy, r1a.z)
+			var f0b := Vector3(r0b.x, jy, r0b.z)
+			var f1b := Vector3(r1b.x, jy, r1b.z)
+			m.quad_facing(f0a, f1a, f1b, f0b, Vector3.UP)
+			m.quad_facing(r0a, r1a, f1a, f0a, -out3)
+		dist += l
+
+	# Tampas só nas duas extremidades do arco (fecham contra as guias retas).
+	for end_i in [0, n - 1]:
+		var p_end := pts[end_i]
+		var out_end := ScenarioPlan.corner_outward(center, p_end)
+		# Direção tangente na ponta (para a normal da tampa).
+		var tang2: Vector2
+		if end_i == 0:
+			tang2 = (pts[1] - pts[0]).normalized()
+		else:
+			tang2 = (pts[n - 1] - pts[n - 2]).normalized()
+		var cap_n := -tang2 if end_i == 0 else tang2
+		for k in range(prof.size() - 1):
+			var p0: Dictionary = prof[k]
+			var p1: Dictionary = prof[k + 1]
+			var s0 := float(p0["s"])
+			var s1 := float(p1["s"])
+			var y0 := float(p0["y"])
+			var y1 := float(p1["y"])
+			var e0 := Vector3(p_end.x + out_end.x * s0, y0, p_end.y + out_end.y * s0)
+			var e1 := Vector3(p_end.x + out_end.x * s1, y1, p_end.y + out_end.y * s1)
+			m.quad_facing(
+				Vector3(e0.x, y0, e0.z), Vector3(e1.x, y0, e1.z),
+				Vector3(e1.x, y1, e1.z), Vector3(e0.x, y1, e0.z),
+				Vector3(cap_n.x, 0.0, cap_n.y))
 
 
 ## Centro de uma junta de dilatação dentro do intervalo [z0,z1], ou -1 se não
@@ -701,7 +867,9 @@ func _build_drains() -> void:
 		var along := Vector2(0.0, 1.0) if axis == "z" else Vector2(1.0, 0.0)
 		var hl := ScenarioPlan.DRAIN_LEN * 0.5
 		var span := ScenarioPlan.DRAIN_SPAN
-		var top := ScenarioPlan.ROAD_Y
+		# Topo da caixa no nível do PANO DE SARJETA (rebaixado), não na cota da
+		# rua — assim a moldura/grades não sobressaem acima da sarjeta.
+		var top := ScenarioPlan.ROAD_Y - ScenarioPlan.GUTTER_DIP
 		var bottom := top - ScenarioPlan.DRAIN_DEPTH
 		var fr := ScenarioPlan.DRAIN_FRAME
 
@@ -733,51 +901,63 @@ func _build_drains() -> void:
 			_drain_pt(p, along, inward, -iu, iv, bottom),
 			Vector3(inward.x, 0.0, inward.y))
 
-		# --- 2) Moldura de concreto: ANEL PLANO em volta do bocal. ---
-		# Fica na cota da rua e vai de (opening) até (opening + DRAIN_FRAME),
-		# sem cobrir o vão — é o que dá o acabamento de concreto em volta da
-		# grade, como numa boca de lobo real.
-		var fu := hl
-		var fv := span
-		var fo := fr
-		# Quatro tiras do anel (topo horizontal, voltado para cima).
-		# +u / -u / +v / -v
+		# --- 2) MOLDURA de concreto INTEGRADA À SARJETA (não uma chapa na pista).
+		# Antes a moldura era um anel PLANO na cota da rua (ROAD_Y), que se
+		# estendia sobre o asfalto (z-fighting + borda mais larga que a
+		# calçada). Agora a moldura é o próprio PANO DE SARJETA em volta do
+		# bocal: fica DENTRO da faixa da sarjeta (nunca sobre a pista) e segue
+		# o perfil rebaixado da sarjeta, casando com o pano desenhado por
+		# `_curb_run` nas bordas u=±hl e com a face do meio-fio em v=0.
+		#
+		# Convenção de `v` (via `_drain_pt`): v=0 no pé da face do meio-fio;
+		# v cresce para DENTRO da pista. A sarjeta ocupa v∈[0, GUTTER_W-0.02].
+		var v_lo := 0.0
+		# A borda da pista fica em `GUTTER_W - 0.02` porque a boca é colocada
+		# 2 cm dentro da calçada (`STREET_ASPHALT_HALF - 0.02`); assim a moldura
+		# termina EXATAMENTE na borda do asfalto (sem faixa de grama nem
+		# sobreposição coplanar).
+		var v_hi := ScenarioPlan.GUTTER_W - 0.02
+		var ou := iu                      # borda u do bocal (abertura)
+		var ov := iv                      # borda v do bocal (abertura)
+		var ylo := _gutter_y(v_lo)
+		var yhi := _gutter_y(v_hi)
+		var yov := _gutter_y(ov)
+		# Tira de fundo (curb→bocal) NÃO existe: a abertura encosta na guia.
+		# Tira lateral +u (do bocal até a ponta do recorte, largura cheia).
 		frame.quad_facing(
-			_drain_pt(p, along, inward, fu, -fo, top),
-			_drain_pt(p, along, inward, fu + fo, -fo, top),
-			_drain_pt(p, along, inward, fu + fo, fv + fo, top),
-			_drain_pt(p, along, inward, fu, fv + fo, top), Vector3.UP)
+			_drain_pt(p, along, inward, ou, v_lo, ylo),
+			_drain_pt(p, along, inward, hl, v_lo, ylo),
+			_drain_pt(p, along, inward, hl, v_hi, yhi),
+			_drain_pt(p, along, inward, ou, v_hi, yhi), Vector3.UP)
+		# Tira lateral -u.
 		frame.quad_facing(
-			_drain_pt(p, along, inward, -fu - fo, -fo, top),
-			_drain_pt(p, along, inward, -fu, -fo, top),
-			_drain_pt(p, along, inward, -fu, fv + fo, top),
-			_drain_pt(p, along, inward, -fu - fo, fv + fo, top), Vector3.UP)
+			_drain_pt(p, along, inward, -hl, v_lo, ylo),
+			_drain_pt(p, along, inward, -ou, v_lo, ylo),
+			_drain_pt(p, along, inward, -ou, v_hi, yhi),
+			_drain_pt(p, along, inward, -hl, v_hi, yhi), Vector3.UP)
+		# Tira do lado da PISTA (entre o bocal e a borda do asfalto).
 		frame.quad_facing(
-			_drain_pt(p, along, inward, -fu, -fo, top),
-			_drain_pt(p, along, inward, fu, -fo, top),
-			_drain_pt(p, along, inward, fu, 0.0, top),
-			_drain_pt(p, along, inward, -fu, 0.0, top), Vector3.UP)
-		frame.quad_facing(
-			_drain_pt(p, along, inward, -fu, fv, top),
-			_drain_pt(p, along, inward, fu, fv, top),
-			_drain_pt(p, along, inward, fu, fv + fo, top),
-			_drain_pt(p, along, inward, -fu, fv + fo, top), Vector3.UP)
+			_drain_pt(p, along, inward, -ou, ov, yov),
+			_drain_pt(p, along, inward, ou, ov, yov),
+			_drain_pt(p, along, inward, ou, v_hi, yhi),
+			_drain_pt(p, along, inward, -ou, v_hi, yhi), Vector3.UP)
 
 		# --- 3) GRADE metálica: barras longitudinais elevadas. ---
 		var bars := ScenarioPlan.DRAIN_BARS
 		var bar_h := ScenarioPlan.DRAIN_BAR_H
-		# As barras cobrem TODO o vão e ficam logo ABAIXO do nível da rua,
-		# apoiadas no topo da caixa — visíveis de cima, sem sobressair ao piso.
-		var usable := span
+		# As barras cobrem o BOCAL (dentro da abertura) e ficam logo abaixo da
+		# sarjeta, apoiadas no topo da caixa — visíveis de cima, sem
+		# sobressair ao piso.
+		var usable := ov
 		for bi in bars:
 			var v := usable * (float(bi) + 0.5) / float(bars)
 			var bw := usable / float(bars) * 0.46
-			var y1 := top - 0.008
+			var y1 := ScenarioPlan.ROAD_Y - ScenarioPlan.GUTTER_DIP - 0.004
 			var y0 := y1 - bar_h
-			var s0 := _drain_pt(p, along, inward, -iu, v - bw * 0.5, y0)
-			var s1 := _drain_pt(p, along, inward, iu, v - bw * 0.5, y0)
-			var s2 := _drain_pt(p, along, inward, iu, v + bw * 0.5, y0)
-			var s3 := _drain_pt(p, along, inward, -iu, v + bw * 0.5, y0)
+			var s0 := _drain_pt(p, along, inward, -ou, v - bw * 0.5, y0)
+			var s1 := _drain_pt(p, along, inward, ou, v - bw * 0.5, y0)
+			var s2 := _drain_pt(p, along, inward, ou, v + bw * 0.5, y0)
+			var s3 := _drain_pt(p, along, inward, -ou, v + bw * 0.5, y0)
 			grate.quad_facing(s0, s1, s2, s3, Vector3.DOWN)
 			var t0 := Vector3(s0.x, y1, s0.z)
 			var t1 := Vector3(s1.x, y1, s1.z)
@@ -798,6 +978,29 @@ func _drain_pt(p: Vector2, along: Vector2, inward: Vector2, u: float, v: float,
 		y: float) -> Vector3:
 	var w := p + along * u + inward * v
 	return Vector3(w.x, y, w.y)
+
+
+## Altura (y) do PANO DE SARJETA na distância `v` do pé da face do meio-fio
+## (v=0 no pé, v>0 para dentro da pista). Interpola o trecho de sarjeta do
+## perfil `curb_profile()` — os dois primeiros pontos, s∈[-GUTTER_W, -0.02],
+## que vão de ROAD_Y (borda da pista) até ROAD_Y-GUTTER_DIP (fundo da calha).
+func _gutter_y(v: float) -> float:
+	var s := -v   # `v` cresce para dentro da pista; `s` do perfil é o oposto.
+	var prof := ScenarioPlan.curb_profile()
+	# Pontos do pano de sarjeta: prof[0] (s=-GUTTER_W, y=ROAD_Y) e
+	# prof[1] (s=-0.12, y=ROAD_Y-GUTTER_DIP) e prof[2] (s=-0.02, idem).
+	var g0: Dictionary = prof[0]
+	var g1: Dictionary = prof[1]
+	var g2: Dictionary = prof[2]
+	var s0 := float(g0["s"])
+	var y0 := float(g0["y"])
+	# Fundo plano entre prof[1] e prof[2]; rampa entre prof[0] e prof[1].
+	if s >= float(g1["s"]):
+		return float(g1["y"])
+	if s <= s0:
+		return y0
+	var t := (s - s0) / (float(g1["s"]) - s0)
+	return lerpf(y0, float(g1["y"]), clampf(t, 0.0, 1.0))
 
 # ------------------------------------------------ Escoamento da chuva -----
 

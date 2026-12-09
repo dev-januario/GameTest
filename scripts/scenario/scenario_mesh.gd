@@ -98,6 +98,44 @@ func quad_down(x0: float, z0: float, x1: float, z1: float, y: float) -> void:
 	quad(p01, p11, p10, p00)
 
 
+## Polígono horizontal CONVEXO voltado para CIMA, triangulado em leque.
+##
+## `poly` são os vértices no plano XZ em ordem de contorno. A orientação da
+## face é escolhida em RUNTIME pela área assinada (shoelace), então a face
+## nunca fica invertida — mesma garantia de `quad_facing`. Usado para a laje
+## de esquina arredondada e para o fillet de asfalto.
+func polygon_up(poly: PackedVector2Array, y: float) -> void:
+	_polygon_horizontal(poly, y, true)
+
+
+## Idem, voltado para BAIXO.
+func polygon_down(poly: PackedVector2Array, y: float) -> void:
+	_polygon_horizontal(poly, y, false)
+
+
+func _polygon_horizontal(poly: PackedVector2Array, y: float, up: bool) -> void:
+	var n := poly.size()
+	if n < 3:
+		return
+	# Área assinada no plano (x,z); positiva = contorno CCW visto de cima.
+	var area := 0.0
+	for i in n:
+		var p := poly[i]
+		var q := poly[(i + 1) % n]
+		area += p.x * q.y - q.x * p.y
+	var ccw := area > 0.0
+	# CCW + para cima, ou CW + para baixo → leque (v0,vi,vi+1).
+	var keep := ccw == up
+	var v0 := Vector3(poly[0].x, y, poly[0].y)
+	for i in range(1, n - 1):
+		var va := Vector3(poly[i].x, y, poly[i].y)
+		var vb := Vector3(poly[i + 1].x, y, poly[i + 1].y)
+		if keep:
+			tri(v0, va, vb)
+		else:
+			tri(v0, vb, va)
+
+
 ## Caixa alinhada aos eixos (6 faces), centrada em `center` com `size` total.
 func box(center: Vector3, size: Vector3) -> void:
 	var h := size * 0.5
