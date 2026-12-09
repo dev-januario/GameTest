@@ -106,22 +106,27 @@ static func presets() -> Dictionary:
 static func _presets_raw() -> Dictionary:
 	return {
 		# ---------------------------------------------------- Diurnos ------
-		# Cobertura baixa: o céu de GTA é predominantemente ABERTO; nuvens são
-		# poucas, grandes e suaves — nunca um amontoado de bolinhas.
-		CLEAR: _p("Céu limpo", 0.0, 0.10, 0.0, 0.0, 0.0, 0.0, 0.12, 0.0, 1.0, false),
-		PARTLY_CLOUDY: _p("Parcialmente nublado", 0.20, 0.34, 0.0, 0.0, 0.0, 0.0, 0.22, 0.0, 1.1, false),
-		OVERCAST: _p("Nublado", 0.78, 0.72, 0.0, 0.05, 0.12, 0.0, 0.3, 0.0, 1.0, false),
-		RAIN: _p("Chuva", 0.84, 0.78, 0.62, 0.16, 0.28, 0.05, 0.45, 0.85, 1.2, false),
-		STORM: _p("Tempestade", 0.95, 0.9, 0.95, 0.3, 0.85, 0.8, 0.8, 1.0, 1.5, false),
-		FOG: _p("Neblina", 0.22, 0.4, 0.0, 0.6, 0.0, 0.0, 0.12, 0.2, 0.9, false),
+		# Cobertura conforme o spec do céu v3:
+		#   Céu limpo 0–0.10 | Parcial 0.40–0.55 | Nublado 0.95–1.0 |
+		#   Chuva 1.0 | Neblina fica baixa (a coerência vem da fog, não da
+		#   cobertura).
+		# A versão anterior usava 0.20/0.78/0.84/0.95: com a LUT de limiares
+		# nova (derivada da distribuição real do campo) esses valores davam um
+		# céu praticamente limpo no Parcial e frestas no Nublado.
+		CLEAR: _p("Céu limpo", 0.04, 0.10, 0.0, 0.0, 0.0, 0.0, 0.12, 0.0, 1.0, false),
+		PARTLY_CLOUDY: _p("Parcialmente nublado", 0.48, 0.55, 0.0, 0.0, 0.0, 0.0, 0.22, 0.0, 1.1, false),
+		OVERCAST: _p("Nublado", 0.97, 0.80, 0.0, 0.05, 0.12, 0.0, 0.3, 0.0, 1.0, false),
+		RAIN: _p("Chuva", 1.0, 0.86, 0.62, 0.16, 0.28, 0.05, 0.45, 0.85, 1.2, false),
+		STORM: _p("Tempestade", 1.0, 0.94, 0.95, 0.3, 0.85, 0.8, 0.8, 1.0, 1.5, false),
+		FOG: _p("Neblina", 0.30, 0.45, 0.0, 0.6, 0.0, 0.0, 0.12, 0.2, 0.9, false),
 
 		# --------------------------------------------------- Noturnos ------
-		NIGHT_CLEAR: _p("Noite estrelada", 0.0, 0.10, 0.0, 0.0, 0.0, 0.0, 0.1, 0.0, 0.9, true),
-		NIGHT_PARTLY_CLOUDY: _p("Noite parcialmente nublada", 0.20, 0.34, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0, 1.0, true),
-		NIGHT_OVERCAST: _p("Noite nublada", 0.8, 0.72, 0.0, 0.06, 0.15, 0.0, 0.28, 0.0, 1.0, true),
-		NIGHT_RAIN: _p("Noite chuvosa", 0.86, 0.78, 0.62, 0.18, 0.3, 0.08, 0.45, 0.9, 1.1, true),
-		NIGHT_STORM: _p("Tempestade noturna", 0.96, 0.9, 0.95, 0.3, 0.85, 0.85, 0.8, 1.0, 1.4, true),
-		NIGHT_FOG: _p("Neblina noturna", 0.24, 0.4, 0.0, 0.6, 0.0, 0.0, 0.12, 0.25, 0.8, true),
+		NIGHT_CLEAR: _p("Noite estrelada", 0.04, 0.10, 0.0, 0.0, 0.0, 0.0, 0.1, 0.0, 0.9, true),
+		NIGHT_PARTLY_CLOUDY: _p("Noite parcialmente nublada", 0.48, 0.55, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0, 1.0, true),
+		NIGHT_OVERCAST: _p("Noite nublada", 0.98, 0.80, 0.0, 0.06, 0.15, 0.0, 0.28, 0.0, 1.0, true),
+		NIGHT_RAIN: _p("Noite chuvosa", 1.0, 0.86, 0.62, 0.18, 0.3, 0.08, 0.45, 0.9, 1.1, true),
+		NIGHT_STORM: _p("Tempestade noturna", 1.0, 0.94, 0.95, 0.3, 0.85, 0.85, 0.8, 1.0, 1.4, true),
+		NIGHT_FOG: _p("Neblina noturna", 0.32, 0.45, 0.0, 0.6, 0.0, 0.0, 0.12, 0.25, 0.8, true),
 	}
 
 

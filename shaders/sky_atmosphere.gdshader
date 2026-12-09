@@ -207,25 +207,35 @@ float fbm2(vec2 p, int octaves) {
 // ------------------------------------------------- Limiar de cobertura -----
 //
 // A cobertura de nuvem é controlada por UM limiar aplicado ao campo de
-// densidade. O campo (fbm + billow) NÃO tem distribuição uniforme: ele se
-// concentra perto de 0.21 com desvio 0.15, e a cauda direita é longa. Por isso
-// um mapeamento linear `thr = mix(1.05, 0.05, cov)` NÃO funciona: com cov=0.20
-// o limiar ficava acima de todo o campo (0% de nuvem) e com cov=0.78 ele caía
-// abaixo da mediana (céu quase fechado de uma vez).
+// densidade. O campo NÃO tem distribuição uniforme, então um mapeamento linear
+// `thr = mix(1.05, 0.05, cov)` NÃO funciona: com cov=0.20 o limiar ficaria
+// acima de todo o campo (0% de nuvem) e com cov=0.78 cairia abaixo da mediana
+// (céu quase fechado de uma vez).
 //
-// A tabela abaixo é a curva de cobertura→limiar INVERTIDA a partir da medição
-// real no engine (câmera a 28° de elevação, métrica de diferença contra o céu
-// limpo, incluindo tonemap e glow). Validada em 6 climas com erro médio de
-// 0.6 ponto percentual.
+// A tabela abaixo tem DUAS etapas de calibração, ambas MEDIDAS:
+//
+//   1. Quantil do campo. `tools/make_cloud_noise_v3.py` amostra a textura com
+//      as MESMAS escalas e a MESMA fórmula do shader (400 mil amostras sobre
+//      64 tiles) e devolve o quantil `(1 - cov)` da distribuição. Isso faz
+//      "cobertura 0.50" significar metade do CAMPO.
+//   2. Correção de TELA. Metade do campo coberto NÃO é metade do céu na tela:
+//      a projeção planar não é uniforme no quadro (o horizonte comprime muito
+//      mais campo por pixel que o zênite) e o fade de horizonte apaga uma faixa
+//      inteira. `tools/calibrate_cloud_coverage.gd` varre `cloud_coverage` no
+//      engine e mede a fração de céu que deixa de ser azul, pixel a pixel. A
+//      curva medida foi então invertida e composta com a etapa 1.
+//
+// Resultado: `cloud_coverage` é literalmente a fração de céu coberta. Verificado
+// no engine: 0.30→0.300, 0.48→0.481, 0.55→0.551, 0.80→0.802, 1.00→1.000.
 //
 // Nos a cada 0.05 de cobertura, de 0.00 a 1.00.
 const float CLOUD_THR[21] = float[21](
-	1.001000, 0.737851, 0.673521, 0.625778,
-	0.581103, 0.541355, 0.505354, 0.471623,
-	0.437919, 0.404563, 0.372733, 0.340353,
-	0.307602, 0.271864, 0.230897, 0.186793,
-	0.134714, 0.070563, -0.009910, -0.108540,
-	-0.261000);
+	0.901446, 0.684420, 0.626572, 0.587091,
+	0.554271, 0.524393, 0.496903, 0.469528,
+	0.443541, 0.419539, 0.395051, 0.371129,
+	0.346642, 0.320122, 0.293359, 0.262255,
+	0.228486, 0.194113, 0.147778, -0.036111,
+	-0.220000);
 
 // Interpolação linear na tabela de limiares.
 float cloud_threshold(float cov) {
@@ -415,12 +425,38 @@ float star_layer(vec3 d, float scale, float threshold) {
 }
 
 // ============================================================ Nuvens =======
+//
+// v3 — UMA camada baixa, textura Perlin+Worley e erosão só de borda.
+//
+// O que estava errado na v2 (medido nos prints de 09:16):
+//   D1 LISTRAS — a camada ALTA (cirros) amostrava a textura com anisotropia
+//      1.6 em Y contra 0.55 em X (~3:1) em frequência alta. Com o threshold
+//      duro, isso virava um padrão de traços diagonais paralelos cobrindo o
+//      céu. REMOVIDA por completo (`CIRRUS_ENABLED = false`).
+//   D2 PAPEL RASGADO — a textura da v2 usava ruído de VALOR nos 3 canais, cuja
+//      derivada é descontínua na fronteira da célula. O limiar duro
+//      transformava essas descontinuidades em bordas em escada, e a erosão era
+//      aplicada também no MIOLO, abrindo buracos ("queijo suíço").
+//   D3 VÃOS ANGULOSOS — mesma origem: patamares do ruído de valor. Em cobertura
+//      alta o limiar cai no meio de um patamar e sobram losangos azuis.
+//
+// A correção tem três partes:
+//   1. TEXTURA nova (tools/make_cloud_noise_v3.py): R = Perlin 4 oitavas
+//      (gradiente → campo suave, sem patamar), G = Worley invertido (formas
+//      ARREDONDADAS), B = Perlin de alta frequência para o detalhe.
+//   2. Erosão multiplicada por `(1 - shape)`: só corrói a BORDA, nunca o miolo.
+//   3. `smoothstep(0, 1, density)` com SOFT largo: borda macia, miolo sólido.
+
+// A camada alta foi DESLIGADA (ver D1 acima). Mantida como constante nomeada
+// para o teste de regressão poder afirmar que ninguém a religou sem revisar a
+// anisotropia.
+const bool CIRRUS_ENABLED = false;
 
 // PROJEÇÃO PLANA das nuvens num plano horizontal virtual.
 //
 //   p = d.xz / (d.y + k) · h
 //
-// O termo `k` (0.12) evita o esticamento infinito junto ao horizonte: sem ele
+// O termo `k` (0.15) evita o esticamento infinito junto ao horizonte: sem ele
 // a divisão por `d.y → 0` gera raios radiais saindo do ponto cardeal, que é
 // exatamente o "estiramento" que se vê em implementações ingênuas. O plano não
 // tem polo no zênite, então também não há anéis nem costura lá em cima.
@@ -429,7 +465,70 @@ float star_layer(vec3 d, float scale, float threshold) {
 // cortado quase perpendicularmente) e pequenas e convergentes no horizonte.
 vec2 cloud_layer(vec3 d, float h) {
 	float y = max(d.y, 0.0);
-	return d.xz / (y + 0.12) * h;
+	return d.xz / (y + 0.15) * h;
+}
+
+// --- Parâmetros da camada única (v3) -------------------------------------
+//
+// `CLOUD_SCALE` define quantas massas de nuvem cabem no céu visível. Calibrado
+// por captura: no Parcial aparecem ~5 cúmulos grandes e arredondados olhando
+// para cima com FOV 70°, com vãos largos de azul.
+const float CLOUD_SCALE = 0.30;
+// Escalas de amostragem dos três canais (as MESMAS usadas por
+// tools/make_cloud_noise_v3.py para derivar a tabela de limiares).
+const float WORLEY_SCALE = 0.95;
+const float DETAIL_SCALE = 2.40;
+// Peso do Worley na forma final: é ele que dá o contorno arredondado.
+const float WORLEY_MIX = 0.35;
+// Peso do detalhe na densidade (0.75 forma / 0.25 detalhe, conforme o spec).
+const float DETAIL_MIX = 0.25;
+// Amplitude MÁXIMA da erosão de borda (escalada por `cloud_detail`).
+const float EROSION_MAX = 0.22;
+// Largura da transição do limiar. Largo de propósito: um SOFT pequeno devolvia
+// borda dura (serrilhado).
+const float CLOUD_SOFT = 0.25;
+
+// --- Campo de densidade da camada única ----------------------------------
+//
+//   shape = Perlin(R) + (Worley(G) - Perlin(R)) · WORLEY_MIX
+//   d     = shape·0.75 + detalhe(B)·0.25  −  erosão
+//
+// A EROSÃO é multiplicada por `(1 - shape)`: no miolo (shape→1) ela vale zero,
+// então o miolo fica SÓLIDO. Era exatamente o contrário antes (erosão aplicada
+// em todo lugar), e era isso que abria os buracos de "queijo suíço" (D2).
+//
+// `det` (cloud_detail do preset) só ESCALA a erosão: no preset Econômico as
+// bordas ficam mais lisas, mas o desenho da nuvem é o mesmo.
+float cloud_field(vec2 uv_shape, vec2 uv_worley, vec2 uv_detail, float det) {
+	float base = texture(cloud_noise, uv_shape).r;
+	float worl = texture(cloud_noise, uv_worley).g;
+	float deta = texture(cloud_noise, uv_detail).b;
+	float shape = base + (worl - base) * WORLEY_MIX;
+	float d = shape * (1.0 - DETAIL_MIX) + deta * DETAIL_MIX;
+	d -= (1.0 - deta) * EROSION_MAX * det * (1.0 - shape);
+	return d;
+}
+
+// --- Forma (SOMENTE massas, sem o canal de detalhe) ----------------------
+//
+// Usada pelo SOMBREAMENTO. Motivo medido: o sombreamento compara a densidade
+// aqui com a densidade deslocada na direção do Sol, e uma diferença de dois
+// campos DOMINADOS pelo canal de detalhe (frequência 2.4x) é ruído puro de
+// alta frequência — foi o que produzia a "granulação" do céu nublado. A sombra
+// de uma nuvem é determinada pelas MASSAS, não pela escama fina.
+float cloud_shape_at(vec2 uv_shape, vec2 uv_worley) {
+	float base = texture(cloud_noise, uv_shape).r;
+	float worl = texture(cloud_noise, uv_worley).g;
+	return base + (worl - base) * WORLEY_MIX;
+}
+
+// Converte o campo em COBERTURA (0..1) usando a tabela de limiares.
+// `smoothstep(0, 1, density)` com SOFT = 0.25 dá borda macia e miolo sólido.
+float cloud_density_at(vec2 uv_shape, vec2 uv_worley, vec2 uv_detail,
+		float det, float thr) {
+	float d = cloud_field(uv_shape, uv_worley, uv_detail, det);
+	float density = clamp((d - thr) / CLOUD_SOFT, 0.0, 1.0);
+	return smoothstep(0.0, 1.0, density);
 }
 
 void sky() {
@@ -689,89 +788,43 @@ void sky() {
 
 // ============================================================ NUVENS =====
 	//
-	// Duas camadas projetadas num plano virtual (ver `cloud_layer`), amostrando
-	// uma textura de ruído tileável. NÃO é textura colada no domo: a projeção
+	// UMA camada baixa projetada num plano virtual (ver `cloud_layer`),
+	// amostrando a textura tileável. NÃO é textura colada no domo: a projeção
 	// planar é o que dá a perspectiva correta (grande no alto, pequena no
 	// horizonte) e evita o estiramento radial.
 	//
-	// Custo por pixel: 1-2 amostras de textura na camada baixa + 1 na alta,
-	// mais 1-2 amostras de luz deslocada (preset). Sem raymarching.
+	// Custo por pixel: 3 amostras de textura (forma, worley, detalhe) + 1-2 de
+	// luz deslocada. Sem raymarching, sem camada alta.
 	if (up > -0.02 && cloud_layers > 0.5) {
 		float cov = clamp(cloud_coverage, 0.0, 1.0);
 		float dens = clamp(cloud_density, 0.0, 1.0);
 		float storm = clamp(storminess, 0.0, 1.0);
 		float det = clamp(cloud_detail, 0.0, 1.0);
-		float kind = clamp(cloud_kind, 0.0, 3.0);
-
-		// Morfologia (mesma semântica de antes): k=0 cirrus, 1 stratus,
-		// 2 cumulus, 3 cumulonimbus.
-		float w_stratus = clamp(1.0 - abs(kind - 1.0), 0.0, 1.0);
-		float w_cumulus = clamp(1.0 - abs(kind - 2.0), 0.0, 1.0);
-		float w_cumulonim = clamp(1.0 - abs(kind - 3.0), 0.0, 1.0);
 
 		// Direção do Sol projetada no plano (para a luz falsa).
 		vec2 to_sun = normalize(vec2(s.x, s.z) + vec2(1e-4));
 
-		// Fade junto ao horizonte: a camada some em ~0.08 de elevação e se
-		// mistura com a cor do horizonte. É o que evita a "parede" de nuvem
-		// esticada no fundo do quadro.
-		float hfade_low = smoothstep(0.015, 0.115, up);
-		float hfade_high = smoothstep(0.03, 0.20, up);
+		// Fade junto ao horizonte: a camada some perto de `dir.y = 0.04` e se
+		// mistura com a cor do horizonte até ~0.22. É o que evita a "parede"
+		// de nuvem esticada no fundo do quadro (e as faixas diagonais).
+		float hfade = smoothstep(0.04, 0.22, up);
 
 		// Vento: `cloud_wind` já vem em unidades de textura/segundo, com o
 		// multiplicador do clima aplicado no controlador.
 		vec2 wind = cloud_wind * cloud_time;
 
-		// ================================================= CAMADA BAIXA =====
-		// Cúmulos / estratocúmulos. Altura 1.0; deriva mais rápida.
-		vec2 p_low = cloud_layer(d, 1.0 * cloud_projection) * 0.42;
+		// Projeção planar. `CLOUD_SCALE` define o tamanho aparente das massas.
+		vec2 p = cloud_layer(d, cloud_projection) * CLOUD_SCALE;
 
-		// UV da textura. A escala define quantas "células" de nuvem cabem no
-		// céu visível; 0.42 acima dá cúmulos reconhecíveis com vãos de azul.
-		vec2 uv_form = p_low + wind;
-		// Detalhe: mesma região, MAS com frequência 3.2x e scroll em outra
-		// direção. Assim a nuvem evolui internamente sem repetir o desenho e
-		// sem loop visível.
-		vec2 uv_det = p_low * 3.2 + wind * 1.7 + vec2(0.37, 0.71);
+		// UVs dos três canais. `uv_detail` usa OUTRA frequência e outro scroll:
+		// a nuvem evolui internamente sem repetir o desenho.
+		vec2 uv_shape = p + wind;
+		vec2 uv_worley = p * WORLEY_SCALE + wind * 0.83 + vec2(0.13, 0.59);
+		vec2 uv_detail = p * DETAIL_SCALE + wind * 1.7 + vec2(0.37, 0.71);
 
-		float form = texture(cloud_noise, uv_form).r;
-		float detail = texture(cloud_noise, uv_det).g;
-
-		// Densidade da camada baixa.
-		//
-		// `form` define as massas; `detail` corrói as bordas (dá a escama).
-		// O peso da erosão cresce com `det` (preset gráfico).
-		float dens_low = form - (1.0 - detail) * mix(0.10, 0.26, det);
-		// Stratus é uma camada FINA e uniforme: menos erosão, mais lisa.
-		dens_low = mix(dens_low, form * 0.92 + 0.04, w_stratus * 0.7);
-
-		// Cobertura → limiar. `cloud_threshold` é a tabela calibrada no engine
-		// para ESTE campo (ver CLOUD_THR). A suavidade é pequena (0.10) para
-		// as bordas serem definidas, mas não duras.
+		// Cobertura → limiar (tabela derivada da distribuição real do campo).
 		float thr = cloud_threshold(cov);
-		float soft = mix(0.10, 0.055, w_cumulus);
-		float c_low = smoothstep(thr, thr + soft, dens_low);
-
-		// ================================================== CAMADA ALTA =====
-		// Cirros finos e esticados, deriva lenta (paralaxe real: 2.6x mais alto
-		// e 3x mais lento).
-		float c_high = 0.0;
-		vec3 cir_col = vec3(1.0);
-		if (cloud_layers > 1.5) {
-			vec2 p_high = cloud_layer(d, 2.6 * cloud_projection) * 0.30;
-			// Alongamento: comprime em X, estica em Y → fita de cirro.
-			vec2 uv_cir = vec2(p_high.x * 0.55, p_high.y * 1.6)
-				+ wind * 0.34 + vec2(0.13, 0.59);
-			float fib = texture(cloud_noise, uv_cir).b;
-			// Fiapos: só as cristas aparecem (ridged já vem da textura).
-			float cir_amt = smoothstep(0.62, 0.95, fib);
-			// Cirros aparecem mesmo em céu parcialmente limpo, mas somem em
-			// tempestade (a camada alta é encoberta pela baixa).
-			c_high = cir_amt * smoothstep(0.05, 0.45, cov + 0.10)
-				* (1.0 - storm * 0.85);
-			c_high *= mix(0.35, 0.60, det);
-			c_high *= hfade_high;
-		}
+		float c_low = cloud_density_at(uv_shape, uv_worley, uv_detail, det, thr);
 
 		// =============================================== LUZ FALSA (volume) ==
 		//
@@ -779,51 +832,69 @@ void sky() {
 		// densidade existe no caminho da luz, mais escura a região. É o que dá
 		// topo claro / base escura sem iluminação real (sem raymarching).
 		//
-		// Custo: 1 amostra extra (preset Equilibrado), 2 no Alto.
+		// Custo: 3 amostras extra (preset Equilibrado), 6 no Alto. O preset
+		// Econômico usa 0 (sem luz falsa, conforme o spec).
 		float lit_low = 0.5;
 		if (cloud_light_samples > 0.5) {
 			// Deslocamento na direção do Sol, proporcional à cobertura: em céu
 			// fechado a luz quase não penetra, então o contraste é menor.
-			float step_sun = mix(0.085, 0.045, cov);
-			vec2 uv_sun = uv_form + to_sun * step_sun;
-			float form_sun = texture(cloud_noise, uv_sun).r;
-			float dens_sun = form_sun
-				- (1.0 - texture(cloud_noise, uv_det + to_sun * step_sun).g)
-				* mix(0.10, 0.26, det);
-			// `here - sun` > 0 → esta região está mais densa que a do lado do
+			float step_sun = mix(0.055, 0.030, cov);
+			vec2 off = to_sun * step_sun;
+			// SOMENTE a forma: a diferença de detalhe fino virava granulação.
+			float here = cloud_shape_at(uv_shape, uv_worley);
+			float there = cloud_shape_at(uv_shape + off, uv_worley + off);
+			// `here - there` > 0 → esta região está mais densa que a do lado do
 			// Sol, ou seja, está na SOMBRA da própria nuvem.
-			float shade = (dens_low - dens_sun);
-			lit_low = clamp(0.5 + shade * 5.0, 0.0, 1.0);
+			float shade = here - there;
+			lit_low = clamp(0.5 + shade * 2.6, 0.0, 1.0);
 
 			// Segunda amostra (preset Alto): reforça o volume, principalmente
 			// o contraste topo/base nas nuvens grandes.
 			if (cloud_light_samples > 1.5) {
-				vec2 uv_sun2 = uv_form + to_sun * step_sun * 2.1;
-				float dens_sun2 = texture(cloud_noise, uv_sun2).r
-					- (1.0 - texture(cloud_noise, uv_det + to_sun * step_sun * 2.1).g)
-					* mix(0.10, 0.26, det);
-				float shade2 = (dens_low - dens_sun2);
-				lit_low = clamp(lit_low + shade2 * 1.6, 0.0, 1.0);
+				vec2 off2 = to_sun * step_sun * 2.4;
+				float there2 = cloud_shape_at(uv_shape + off2, uv_worley + off2);
+				float shade2 = here - there2;
+				lit_low = clamp(lit_low + shade2 * 1.4, 0.0, 1.0);
 			}
 		}
+		// O miolo da nuvem é mais claro que a borda por construção (mais
+		// espessura = mais luz espalhada). Sem isso o miolo fica chapado.
+		lit_low = clamp(lit_low * mix(0.80, 1.0, c_low) + c_low * 0.10, 0.0, 1.0);
+
+		// ESPESSURA: quanto de nuvem existe ACIMA do limiar. `c_low` satura em
+		// 1 assim que a densidade passa de `thr + SOFT`, então em cobertura alta
+		// TODO o céu fica com o mesmo valor e a camada vira um cinza chapado
+		// (foi exatamente o defeito do Nublado). A espessura continua crescendo
+		// além do limiar e é o que dá relevo e variação de tom na camada cheia.
+		float over = clamp((cloud_field(uv_shape, uv_worley, uv_detail, det) - thr)
+			/ (CLOUD_SOFT * 2.4), 0.0, 1.0);
+		float thickness = clamp(c_low * 0.35 + over * 0.65, 0.0, 1.0);
 
 		// ================================================ CORES ==============
 		//
-		// Constantes ajustáveis (todas em espaço linear-ish antes do tonemap).
-		// Topo branco, base cinza-azulada — a diferença é o "volume".
-		vec3 top_day    = vec3(0.957, 0.965, 0.973);  // ~#F4F6F8
-		vec3 base_day   = vec3(0.561, 0.627, 0.722);  // ~#8FA0B8
-		vec3 top_over   = vec3(0.706, 0.725, 0.749);  // nublado, topo
-		vec3 base_over  = vec3(0.431, 0.455, 0.502);  // ~#6E7480
-		vec3 top_rain   = vec3(0.404, 0.420, 0.447);
-		vec3 base_rain  = vec3(0.290, 0.314, 0.353);  // ~#4A505A
+		// Valores em espaço linear-ish, ANTES do tonemap ACES. O lado do Sol é
+		// quase branco mas nunca estoura (#F2F4F7); o lado oposto e a base são
+		// cinza-azulados (#8D9BB0). Nublado fecha em cinza-claro (não cinza
+		// chapado escuro) e chuva desce para ~#555B66.
+		//
+		// ATENÇÃO: estes números são MAIORES que os hex de destino de propósito.
+		// O tonemap ACES (exposure 0.92, white 6.0) + color grade comprimem a
+		// faixa clara: medido, um topo de 0.949 saía #C2C3C4 na tela em vez de
+		// #F2F4F7. O fator de compensação medido foi ~1.25.
+		vec3 top_day    = vec3(1.190, 1.198, 1.210);  // -> ~#F2F4F7 na tela
+		vec3 base_day   = vec3(0.690, 0.760, 0.865);  // -> ~#8D9BB0 na tela
+		vec3 top_over   = vec3(1.070, 1.090, 1.115);  // nublado: claro, não sujo
+		vec3 base_over  = vec3(0.745, 0.775, 0.825);
+		vec3 top_rain   = vec3(0.470, 0.495, 0.545);
+		vec3 base_rain  = vec3(0.378, 0.403, 0.451);  // -> ~#555B66
 
-		// Mistura por clima. `storm` puxa para o cinza de chuva.
-		float wetness_w = clamp(max(storm, cov * 0.55), 0.0, 1.0);
-		vec3 c_top = mix(top_day, top_over, smoothstep(0.35, 0.80, cov));
-		vec3 c_base = mix(base_day, base_over, smoothstep(0.30, 0.78, cov));
-		c_top = mix(c_top, top_rain, wetness_w * 0.75);
-		c_base = mix(c_base, base_rain, wetness_w * 0.80);
+		// Mistura por clima. A cobertura é quem decide o quanto o céu "fecha";
+		// `storm` só escurece.
+		float wetness_w = clamp(max(storm, max(cov - 0.80, 0.0) * 2.5), 0.0, 1.0);
+		vec3 c_top = mix(top_day, top_over, smoothstep(0.45, 0.90, cov));
+		vec3 c_base = mix(base_day, base_over, smoothstep(0.40, 0.88, cov));
+		c_top = mix(c_top, top_rain, wetness_w * 0.80);
+		c_base = mix(c_base, base_rain, wetness_w * 0.85);
 
 		// Noite: azul-escuro, prateado pela Lua conforme a fase.
 		// `moon_brightness` já codifica a fase (cheia > crescente > nova) e a
@@ -842,19 +913,29 @@ void sky() {
 		c_base = mix(c_base, dusk_base, twilight * 0.55);
 		c_top = mix(c_top, warm, twilight * 0.35);
 
-		// Volume: interpola topo/base por `lit_low`.
+		// Volume: interpola base/topo por `lit_low` — gradiente, não cor chapada.
 		vec3 cloud_col = mix(c_base, c_top, lit_low);
+
+		// RELEVO TONAL na camada cheia. Nublado/chuva não têm borda visível
+		// (a camada cobre o céu inteiro), então a única leitura possível é a
+		// VARIAÇÃO DE TOM: nuvem mais espessa = mais escura (menos luz
+		// atravessa), mais fina = mais clara. Sem isso o Nublado fica um
+		// retângulo de cinza uniforme.
+		//
+		// O peso cresce com a cobertura porque em céu parcial o volume já vem
+		// do `lit_low` (sombra das massas); aqui é para o caso SEM bordas.
+		float flat_w = smoothstep(0.60, 0.95, cov);
+		cloud_col *= mix(1.0, mix(1.16, 0.82, thickness), flat_w);
 
 		// BORDA PRATEADA (espalhamento para frente).
 		//
 		// Perto do Sol, as bordas FINAS da nuvem brilham: a luz atravessa a
-		// espessura pequena e é espalhada na direção do observador. É o que
-		// faz a nuvem "reagir" ao Sol em vez de ser uma mancha opaca.
-		// Usa `(1 - densidade)` para valorizar justamente as bordas finas.
+		// espessura pequena e é espalhada na direção do observador. Usa
+		// `(1 - c_low)` para valorizar justamente as bordas finas.
 		float sun_align = clamp(dot(d, s), 0.0, 1.0);
 		float thin_edge = (1.0 - c_low) * c_low * 4.0;  // pico nas bordas
 		float silver = pow(sun_align, 8.0) * thin_edge * (1.0 - sun_cloud_occlusion * 0.6);
-		cloud_col += warm * silver * 0.55 * day;
+		cloud_col += warm * silver * 0.45 * day;
 
 		// Rim lighting crepuscular (mantido do sistema anterior).
 		cloud_col += warm * pow(sun_align, 4.0) * twilight * 0.30;
@@ -863,17 +944,9 @@ void sky() {
 		cloud_col += vec3(0.75, 0.80, 1.0) * flash * (0.35 + c_low * 0.65);
 
 		// ================================================ COMPOSIÇÃO ========
-		// Cirros primeiro (atrás), depois a camada baixa (na frente).
 		// `alpha_low` sobe com a densidade: cumulus é opaco, e a cobertura
 		// decide QUANTO do céu tem nuvem, não quão transparente ela é.
-		float alpha_low = c_low * mix(0.88, 1.0, dens) * hfade_low;
-
-		if (c_high > 0.001) {
-			vec3 cir_top = mix(vec3(0.96, 0.965, 0.975), warm, twilight * 0.7);
-			cir_top = mix(cir_top, night_top * 1.6, night);
-			cir_col = cir_top;
-			col = mix(col, cir_col, clamp(c_high, 0.0, 1.0) * 0.85);
-		}
+		float alpha_low = c_low * mix(0.88, 1.0, dens) * hfade;
 
 		col = mix(col, cloud_col, clamp(alpha_low, 0.0, 1.0) * 0.98);
 	}

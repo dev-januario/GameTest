@@ -170,8 +170,10 @@ func _test_weather_catalog() -> void:
 	_check(clear_cov <= 0.10,
 		"14b. Céu limpo realmente aberto (cobertura %.2f)" % clear_cov)
 	var partly_cov := float(WeatherTypes.get_preset(WeatherTypes.PARTLY_CLOUDY)["cloud_coverage"])
-	_check(partly_cov <= 0.35,
-		"14c. Parcialmente nublado com poucas nuvens (%.2f)" % partly_cov)
+	# Spec do céu v3: Parcial tem 0.40–0.55 de céu coberto. A versão anterior
+	# pedia <= 0.35 ("poucas nuvens"), que com a LUT nova dava céu quase limpo.
+	_check(partly_cov >= 0.40 and partly_cov <= 0.55,
+		"14c. Parcialmente nublado na faixa do spec (%.2f)" % partly_cov)
 
 
 # --------------------------------------------------------- Integração -----
@@ -979,13 +981,23 @@ func _test_visual_refinement() -> void:
 		_check(thr_values[0] > 0.5 and thr_values[20] < 0.2,
 			"68f. Limiar cobre a faixa real do campo (%.2f → %.2f)"
 			% [thr_values[0], thr_values[20]])
+		# A LUT tem de ser a INVERSA da curva de cobertura na tela, não um
+		# chute: o nó de cobertura 1.0 precisa estar abaixo de todo o campo
+		# (senão o Nublado deixa vãos azuis — defeito D3) e o de 0.0 acima.
+		_check(thr_values[20] <= -0.05,
+			"68g. Nó de cobertura 1.0 abaixo do campo (Nublado sem vãos azuis)")
+		_check(thr_values[1] > 0.60,
+			"68h. Nó de cobertura 0.05 acima do campo (Céu limpo sem nuvem)")
 
-	# Cobertura efetiva: cada clima precisa produzir nuvem, exceto céu limpo.
-	# Medido antes: partly 0%, overcast 0%, rain 0%, fog 0%, storm 84%.
-	# Agora todos devem passar de um mínimo proporcional à cobertura.
+	# ---- COBERTURA POR CLIMA (spec do céu v3) ---------------------------
+	#
+	# O spec fixa: Céu limpo 0–0.10, Parcial 0.40–0.55, Nublado 0.95–1.0,
+	# Chuva 1.0. A versão anterior usava 0.20/0.78/0.84/0.95, que com a LUT
+	# nova davam um Parcial quase limpo.
 	_dn.set_hour(12.0)
-	for pair in [["partly_cloudy", 0.20], ["overcast", 0.78],
-			["rain", 0.84], ["fog", 0.22], ["storm", 0.95]]:
+	for pair in [["clear", 0.04], ["partly_cloudy", 0.48],
+			["overcast", 0.97], ["rain", 1.0], ["fog", 0.30],
+			["storm", 1.0]]:
 		_atmo.set_weather(String(pair[0]), true)
 		for i in 3:
 			await process_frame
@@ -993,6 +1005,18 @@ func _test_visual_refinement() -> void:
 		_check(absf(cov - float(pair[1])) < 0.02,
 			"69. '%s' envia cloud_coverage=%.2f ao shader (%.2f)"
 			% [String(pair[0]), float(pair[1]), cov])
+
+	# As coberturas têm de respeitar as FAIXAS do spec.
+	var pc := float(WeatherTypes.get_preset(WeatherTypes.PARTLY_CLOUDY)["cloud_coverage"])
+	_check(pc >= 0.40 and pc <= 0.55,
+		"69b. Parcial na faixa do spec (0.40–0.55): %.2f" % pc)
+	var oc := float(WeatherTypes.get_preset(WeatherTypes.OVERCAST)["cloud_coverage"])
+	_check(oc >= 0.95 and oc <= 1.0,
+		"69c. Nublado na faixa do spec (0.95–1.0): %.2f" % oc)
+	var rn := float(WeatherTypes.get_preset(WeatherTypes.RAIN)["cloud_coverage"])
+	_check(rn >= 0.99, "69d. Chuva em cobertura 1.0: %.2f" % rn)
+	var cl := float(WeatherTypes.get_preset(WeatherTypes.CLEAR)["cloud_coverage"])
+	_check(cl <= 0.10, "69e. Céu limpo na faixa do spec (0–0.10): %.2f" % cl)
 
 	# ---- SOL: halo em três escalas e disco com gradiente (v1.9) ----------
 	#
@@ -1022,16 +1046,16 @@ func _test_visual_refinement() -> void:
 		"70f. Cor do Sol baixo é quente (r=%.2f > b=%.2f)"
 		% [sun_col.r, sun_col.b])
 
-	# ---- NUVENS v2: textura tileável, duas camadas e luz falsa ----------
+	# ---- NUVENS v3: textura Perlin+Worley, UMA camada, erosão de borda ------
 	#
-	# A v1.9 usava ruído PROCEDURAL por pixel (fbm2 + billow2). O problema
-	# medido: um fbm de 3-4 oitavas não tem bordas definidas — é ruído suave
-	# por construção, e era isso que produzia as "manchas borradas" do print.
-	# Subir as oitavas até aparecer borda custaria muito caro no Compatibility.
+	# A v1.9 usava ruído PROCEDURAL por pixel (fbm2 + billow2): manchas
+	# borradas, porque um fbm de 3-4 oitavas não tem borda definida.
+	# A v2 trocou por textura, mas manteve ruído de VALOR nos 3 canais e uma
+	# camada alta com anisotropia ~3:1 — que com threshold duro produzia
+	# LISTRAS diagonais e bordas em escada (defeitos D1/D2/D3 do prompt).
 	#
-	# A v2 troca por uma TEXTURA PRÉ-COMPUTADA de 512² com 3 canais (forma,
-	# detalhe, fiapos), mipmaps e filtro trilinear: detalhe de alta frequência
-	# de graça e uma fração do custo por pixel.
+	# A v3 usa textura Perlin (gradiente) + Worley invertido, UMA camada, e
+	# erosão que só age na borda.
 	_check(sky_shader.contains("uniform sampler2D cloud_noise"),
 		"71. Nuvens amostram textura de ruído (não fbm por pixel)")
 	_check(sky_shader.contains("filter_linear_mipmap"),
@@ -1041,22 +1065,29 @@ func _test_visual_refinement() -> void:
 	# Proibido pelo spec: textura de baixa resolução esticada / névoa uniforme.
 	_check(not sky_shader.contains("billow2("),
 		"71d. Ruído procedural pesado removido do caminho por pixel")
-	# Duas camadas com paralaxe: a alta precisa de altura E velocidade próprias.
-	_check(sky_shader.contains("cloud_layer(d, 2.6 * cloud_projection)"),
-		"72. Camada alta em altura própria (paralaxe real)")
-	_check(sky_shader.contains("cloud_layers > 1.5"),
-		"72b. Camada alta é opcional (preset Econômico usa 1 camada)")
-	# Luz falsa = amostra deslocada na direção do Sol.
-	_check(sky_shader.contains("uv_form + to_sun * step_sun"),
-		"72c. Volume por amostra deslocada na direção do Sol")
+	# D1: a camada alta (cirros) é a origem das LISTRAS. Tem de estar desligada
+	# e sem estiramento anisotrópico no código.
+	_check(sky_shader.contains("const bool CIRRUS_ENABLED = false"),
+		"72. Camada alta/cirros DESLIGADA (origem das listras diagonais)")
+	_check(not sky_shader.contains("cloud_layers > 1.5"),
+		"72b. Nenhuma segunda camada desenhada (uma camada só)")
+	_check(not sky_shader.contains("p_high.y * 1.6"),
+		"72c. Sem estiramento anisotrópico >1.5:1 (listras)")
+	# D2: erosão tem de ser multiplicada por (1 - shape), senão abre buracos
+	# no MIOLO da nuvem ("queijo suíço").
+	_check(sky_shader.contains("(1.0 - shape)"),
+		"72d. Erosão só nas BORDAS (multiplicada por 1 - shape)")
+	# Volume por amostra deslocada na direção do Sol.
+	_check(sky_shader.contains("to_sun * step_sun"),
+		"72e. Volume por amostra deslocada na direção do Sol")
 	_check(sky_shader.contains("cloud_light_samples > 1.5"),
-		"72d. Segunda amostra de luz no preset Alto")
+		"72f. Segunda amostra de luz no preset Alto")
 	# Fade de horizonte: evita a parede esticada no fundo do quadro.
-	_check(sky_shader.contains("smoothstep(0.015, 0.115, up)"),
-		"72e. Fade da camada baixa junto ao horizonte")
+	_check(sky_shader.contains("smoothstep(0.04, 0.22, up)"),
+		"72g. Fade da camada junto ao horizonte (0.04 → 0.22)")
 	# Borda prateada perto do Sol (espalhamento para frente).
 	_check(sky_shader.contains("silver"),
-		"72f. Borda prateada nas nuvens próximas ao Sol")
+		"72h. Borda prateada nas nuvens próximas ao Sol")
 
 	# ---- SOL v2: HDR, aura em duas camadas e oclusão ---------------------
 	#
