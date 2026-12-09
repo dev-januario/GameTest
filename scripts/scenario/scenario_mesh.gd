@@ -307,6 +307,38 @@ func is_empty() -> bool:
 	return _pos.is_empty()
 
 
+## Emite SÓ os triângulos cujo centro cai no retângulo XZ dado (SETOR).
+##
+## Usado para dividir a geometria da cidade em 4 setores (quadrantes): cada
+## setor vira uma malha própria e ganha frustum culling + occlusion culling
+## independentes. Diferente de `commit_tiled`, NÃO recorta os triângulos
+## (cada casa inteira cai num setor), preservando a geometria original.
+func commit_in_rect(rect: Rect2) -> ArrayMesh:
+	var am := ArrayMesh.new()
+	var pos := PackedVector3Array()
+	var uv := PackedVector2Array()
+	for i in range(0, _pos.size(), 3):
+		var a := _pos[i]
+		var b := _pos[i + 1]
+		var c := _pos[i + 2]
+		var cx := (a.x + b.x + c.x) / 3.0
+		var cz := (a.z + b.z + c.z) / 3.0
+		if cx < rect.position.x or cx > rect.end.x or cz < rect.position.y or cz > rect.end.y:
+			continue
+		pos.append(a); pos.append(b); pos.append(c)
+		uv.append(_uv[i]); uv.append(_uv[i + 1]); uv.append(_uv[i + 2])
+	if pos.is_empty():
+		return am
+	var normals := _compute_normals(pos)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = pos
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TEX_UV] = uv
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return am
+
+
 ## Finaliza a malha (normais planas por triângulo).
 ##
 ## IMPORTANTE: o Godot considera FRONT FACE o triângulo com enrolamento
@@ -478,8 +510,8 @@ func commit_tiled(tile_size: float) -> Array[Dictionary]:
 ## Sutherland–Hodgman com 4 meias-arestas; mantém a altitude Y por interpolação.
 func _clip_rect(poly: PackedVector3Array, x0: float, z0: float, x1: float,
 		z1: float) -> PackedVector3Array:
-	var result := poly
 	# Cada aresta: (eixo, valor, manter_maior). Eixo 0=X, 1=Z.
+	var result := poly
 	result = _clip_half(result, 0, x0, true)
 	result = _clip_half(result, 0, x1, false)
 	result = _clip_half(result, 1, z0, true)

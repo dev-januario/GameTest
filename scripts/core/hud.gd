@@ -145,10 +145,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		_simulate_moon_scales()
 		get_viewport().set_input_as_handled()
 		return
-	if event.is_action_pressed("graphics_cycle"):
-		_cycle_graphics()
-		get_viewport().set_input_as_handled()
-		return
 	if event is InputEventKey and event.pressed and not event.echo \
 			and (event as InputEventKey).keycode == KEY_F2:
 		# F2 = modo debug de iluminação (toggles + medições no painel F1).
@@ -443,16 +439,6 @@ func _simulate_moon_scales() -> void:
 		print("[LUA-ESCALA] %5.2fx = %4.1f%% (alvo %4.1f%%)" % [s, got, want])
 	print("[LUA-ESCALA] %s" % ("OK" if ok else "FALHOU — distribuição fora da tabela"))
 	_flash_time_notice("Sorteio de escalas: %s" % ("OK" if ok else "FALHOU"),
-		_world.day_night.current_hour() if _world.day_night else 0.0)
-
-
-## Cicla a qualidade gráfica (Econômico → Equilibrado → Alto).
-func _cycle_graphics() -> void:
-	if _world == null or _world.graphics == null:
-		return
-	var gs: GraphicsSettings = _world.graphics
-	gs.cycle_preset()
-	_flash_time_notice("Gráficos: " + gs.current_preset_name(),
 		_world.day_night.current_hour() if _world.day_night else 0.0)
 
 

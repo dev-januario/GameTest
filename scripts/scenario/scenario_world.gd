@@ -131,16 +131,11 @@ func generate() -> void:
 	city_ready.emit(data)
 
 
-## Lê o preset gráfico persistido ANTES de criar o nó `GraphicsSettings`, para
-## decidir o nível de detalhe da vegetação já no build do cenário.
-##
-## Regra do módulo: só o preset ALTO recebe a vegetação refinada. Econômico e
-## Equilibrado preservam a geometria anterior (mais leve).
+## Detalhe da vegetação no build. O jogo roda SEMPRE em ULTRA, então a
+## vegetação refinada é sempre usada. (Mantido como função para não alterar a
+## estrutura e permitir que ferramentas/testes forcem outro nível depois.)
 func _initial_tree_detail() -> int:
-	var cfg := ConfigFile.new()
-	if cfg.load(GraphicsSettings.CFG_PATH) == OK:
-		return 1 if int(cfg.get_value("graphics", "preset", 1)) == GraphicsSettings.Preset.HIGH else 0
-	return 0
+	return 1
 
 
 ## Preenche `CityMapData` com a malha viária e os POIs do cenário.
@@ -155,7 +150,10 @@ func _build_data() -> CityMapData:
 	d.extent_z = ScenarioPlan.SIZE
 	d.chunk_size = ScenarioPlan.SIZE
 	d.spawn_point = ScenarioPlan.SPAWN
-	d.terrain = null   # relevo plano: height_at() = 0 em todo o mapa.
+	# O núcleo urbano é plano (height_at()=0) — ruas/casas/GPS/minimapa não
+	# mudam. O relevo REAL (com colisão) das praças verdes vive no
+	# `ScenarioBuilder.terrain` (malha + trimesh), não no `CityMapData`.
+	d.terrain = null
 
 	# --- Vias ---
 	var ave_w := ScenarioPlan.AVE_CARRIAGE_OUTER * 2.0 + ScenarioPlan.AVE_MEDIAN_W

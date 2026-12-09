@@ -76,6 +76,96 @@ static func metal() -> ImageTexture:
 	return _cached("metal", 256, _gen_metal)
 
 
+# --------------------------------------------------- Normal maps (PBR) ----
+
+## Normal map derivado da MESMA textura de altura (albedo) — sem custo de
+## autoria: a luminância de cada gerador serve de campo de altura e o Sobel
+## produz a normal tangente. `strength` controla a profundidade aparente.
+##
+## Cacheado por `"n:" + key`. `strength` só é aplicado na primeira geração.
+const _NORMAL_STRENGTH := {
+	"asphalt": 0.55, "sidewalk": 0.85, "concrete": 0.70, "roof_tile": 1.0,
+	"wood": 0.9, "metal": 0.35, "foliage": 1.0, "sand": 0.5, "grass": 0.45,
+	"fabric": 0.4, "skin": 0.15,
+}
+
+## Normal map de uma textura existente (mesma chave de `_cached`).
+static func normal_for(key: String, size: int) -> ImageTexture:
+	var nkey := "n:" + key
+	if _cache.has(nkey):
+		return _cache[nkey] as ImageTexture
+	if not _cache.has(key):
+		return null
+	var src := (_cache[key] as ImageTexture).get_image()
+	if src == null:
+		return null
+	var strength := float(_NORMAL_STRENGTH.get(key, 0.6))
+	var nimg := _height_to_normal(src, strength)
+	nimg.generate_mipmaps()
+	var ntex := ImageTexture.create_from_image(nimg)
+	_cache[nkey] = ntex
+	return ntex
+
+
+## Converte uma imagem (RGB = altura aproximada) numa normal map tangente.
+##
+## Otimizado: lê os bytes crus UMA vez (sem get_pixel por pixel), aplica uma
+## suavização 3×3 (evita normal "ruidosa"/aliased no grão do asfalto) e faz o
+## Sobel sobre o campo de altura resultante. Tileável (wrap por posmod).
+static func _height_to_normal(img: Image, strength: float) -> Image:
+	img.convert(Image.FORMAT_RGBA8)
+	var w := img.get_width()
+	var h := img.get_height()
+	var src := img.get_data()
+	var n := w * h
+	# 1) Campo de altura (luminância) em float.
+	var hf := PackedFloat32Array()
+	hf.resize(n)
+	for i in n:
+		var o := i * 4
+		hf[i] = (float(src[o]) * 0.299 + float(src[o + 1]) * 0.587
+			+ float(src[o + 2]) * 0.114) / 255.0
+	# 2) Suavização 3×3 (média) para reduzir ruído de alta frequência.
+	var sm := PackedFloat32Array()
+	sm.resize(n)
+	for y in h:
+		var ym := (y - 1 + h) % h
+		var yp := (y + 1) % h
+		for x in w:
+			var xm := (x - 1 + w) % w
+			var xp := (x + 1) % w
+			var s := hf[ym * w + xm] + hf[ym * w + x] + hf[ym * w + xp] \
+				+ hf[y * w + xm] + hf[y * w + x] + hf[y * w + xp] \
+				+ hf[yp * w + xm] + hf[yp * w + x] + hf[yp * w + xp]
+			sm[y * w + x] = s / 9.0
+	# 3) Sobel sobre o campo suavizado → normal tangente.
+	var out := PackedByteArray()
+	out.resize(n * 4)
+	for y in h:
+		var ym := (y - 1 + h) % h
+		var yp := (y + 1) % h
+		for x in w:
+			var xm := (x - 1 + w) % w
+			var xp := (x + 1) % w
+			var tl := sm[ym * w + xm]
+			var t := sm[ym * w + x]
+			var tr := sm[ym * w + xp]
+			var l := sm[y * w + xm]
+			var r := sm[y * w + xp]
+			var bl := sm[yp * w + xm]
+			var b := sm[yp * w + x]
+			var br := sm[yp * w + xp]
+			var dx := (tr + 2.0 * r + br) - (tl + 2.0 * l + bl)
+			var dy := (bl + 2.0 * b + br) - (tl + 2.0 * t + tr)
+			var nv := Vector3(-dx * strength, dy * strength, 1.0).normalized()
+			var o := (y * w + x) * 4
+			out[o] = clampi(int((nv.x * 0.5 + 0.5) * 255.0), 0, 255)
+			out[o + 1] = clampi(int((nv.y * 0.5 + 0.5) * 255.0), 0, 255)
+			out[o + 2] = clampi(int((nv.z * 0.5 + 0.5) * 255.0), 0, 255)
+			out[o + 3] = 255
+	return Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, out)
+
+
 # ------------------------------------------------------------ Internos ---
 
 static func _cached(key: String, size: int, gen: Callable) -> ImageTexture:
@@ -145,9 +235,12 @@ static func _gen_asphalt(size: int) -> PackedByteArray:
 		for x in size:
 			var u := float(x) / float(size)
 			# Manchas grandes de desgaste (remendos, óleo) + granulação fina.
-			var patch := _fbm(u, v, 6, 4, 17)
+			# Amplitude das manchas REDUZIDA (0.42→0.16) e frequência aumentada
+			# (6→11): antes as manchas de ~1 m repetiam a cada 6,25 m e liam
+			# como "remendos" no asfalto. Agora é variação sutil + grão fino.
+			var patch := _fbm(u, v, 11, 4, 17)
 			var grain := _hash(x, y, 91)
-			var lum := 0.62 + patch * 0.42 + (grain - 0.5) * 0.30
+			var lum := 0.70 + patch * 0.16 + (grain - 0.5) * 0.30
 			# Pedriscos claros esparsos (agregado do asfalto).
 			if _hash(x, y, 311) > 0.986:
 				lum += 0.30

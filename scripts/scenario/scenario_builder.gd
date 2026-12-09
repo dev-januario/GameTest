@@ -24,12 +24,22 @@ var stats: Dictionary = {
 }
 
 var _rng := RandomNumberGenerator.new()
+## Relevo real (null = mapa plano). Cobre os blocos com colinas suaves e
+## mantém as vias planas; as casas ficam sobre plataformas planas.
+var terrain: ScenarioTerrain
+## Raiz dos oclusores (occlusion culling).
+var _occluders_root: Node3D
+## Raiz dos setores (4 quadrantes) — organização + culling por setor.
+var _sectors_root: Node3D
 
 
 func build(parent: Node3D, scenario_kit: ScenarioKit, seed_value: int = 20261202) -> void:
 	kit = scenario_kit
 	kit.ensure_built()
 	_rng.seed = seed_value
+	# Relevo: colinas nos QUADRANTES (blocos); as vias ficam planas (graduadas).
+	# Cada casa recebe uma plataforma plana (pad) na altura local do relevo.
+	terrain = ScenarioTerrain.build(ScenarioPlan.quadrant_rects(), ScenarioPlan.lot_layout())
 
 	root = Node3D.new()
 	root.name = "Scenario"
@@ -43,6 +53,7 @@ func build(parent: Node3D, scenario_kit: ScenarioKit, seed_value: int = 20261202
 
 	_prepare_facade_keys()
 	_build_ground()
+	_build_terrain()
 	_build_asphalt()
 	_build_sidewalks()
 	_build_median()
@@ -75,12 +86,58 @@ func _m(key: String, mat: Material = null) -> ScenarioMesh:
 
 
 ## Chão de grama do cenário inteiro (100 × 100 m) + colisão.
+##
+## O chão visual fica um pouco ABAIXO de y=0 (GROUND_Y) e NÃO colide: onde há
+## relevo, a malha do terreno cobre; onde é plano (vias), o próprio piso graduado
+## (y=0) é a referência. A colisão de piso é a caixa plana (y=0) + o trimesh.
 func _build_ground() -> void:
 	var m := _m("ground", kit.grass)
 	var b := ScenarioPlan.bounds_rect()
-	m.quad_up(b.position.x, b.position.y, b.end.x, b.end.y, ScenarioPlan.GROUND_Y)
+	# -0.10 evita z-fighting com o terreno nos pontos onde ele tende a y=0.
+	m.quad_up(b.position.x, b.position.y, b.end.x, b.end.y, ScenarioPlan.GROUND_Y - 0.10)
 	_add_collision_box(Vector2.ZERO, Vector2(ScenarioPlan.SIZE, ScenarioPlan.SIZE),
 		ScenarioPlan.GROUND_Y, -2.0)
+
+
+## Relevo real das praças verdes: uma malha de grama (com normal/triplanar) e
+## uma colisão trimesh por praça. O núcleo urbano continua plano.
+##
+## A colisão trimesh é criada ANTES da caixa plana do chão? Não: a caixa plana
+## (em `_build_ground`) cobre 100×100 m em y=0; onde o relevo sobe acima de 0,
+## o jogador anda SOBRE a malha do relevo (mais alta). Onde o relevo desce
+## (saia), a caixa plana continua sendo o piso. Assim não há buracos.
+func _build_terrain() -> void:
+	if terrain == null:
+		return
+	var patches := terrain.build_patches()
+	if patches.is_empty():
+		return
+	# Nó dedicado, para a validação/localização.
+	var tnode := Node3D.new()
+	tnode.name = "Terrain"
+	root.add_child(tnode)
+	for i in patches.size():
+		var patch: Dictionary = patches[i]
+		var mi := MeshInstance3D.new()
+		mi.name = "M_terrain_%d" % i
+		mi.mesh = patch["mesh"]
+		mi.material_override = kit.grass
+		# O relevo RECEBE sombra (das casas/árvores) mas NÃO projeta a própria
+		# sombra: as colinas são suaves e o auto-sombreamento é imperceptível,
+		# enquanto projetar custa ~2 ms no mapa inteiro.
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		tnode.add_child(mi)
+		stats["draw_nodes"] += 1
+		# Colisão trimesh (mesma geometria da malha).
+		var shape := CollisionShape3D.new()
+		var tri := ConcavePolygonShape3D.new()
+		tri.set_faces(patch["faces"])
+		# Colisão pelos dois lados: garante que o piso seja sólido mesmo com
+		# qualquer inversão de winding (custo desprezível para poucos tris).
+		tri.backface_collision = true
+		shape.shape = tri
+		collision.add_child(shape)
+		stats["collision_boxes"] += 1
 
 
 ## Lajes de asfalto: rua (eixo Z) e avenida (eixo X), evitando sobreposição.
@@ -437,6 +494,8 @@ func _build_house(frame: Dictionary, idx: int) -> void:
 	var door := _m("door", kit.door)
 	var garage := _m("garage", kit.garage)
 	var glass := _m("glass", kit.glass)
+	# Metais de fachada (guarda-corpo, rufos, calhas) — geometria real.
+	var metal := _m("metal_dark", kit.metal_dark)
 
 	var w := float(frame["width"])
 	var d := float(frame["depth"])
@@ -446,17 +505,22 @@ func _build_house(frame: Dictionary, idx: int) -> void:
 	var base := 0.12
 	var yaw := float(frame["yaw"])
 	var center := frame["center"] as Vector3
+	# Altura do relevo sob a casa (plataforma plana). A casa é erguida nessa
+	# altura; a fundação desce até y=0 para cobrir o desnível.
+	var pad_h := terrain.height_at(Vector2(center.x, center.z)) if terrain != null else 0.0
 
 	# Cada material tem seu próprio acumulador (e sua própria pilha de
 	# transformação). A casa é autorada em espaço local, então TODOS os
 	# acumuladores usados aqui precisam receber a mesma transformação do lote.
-	var parts: Array[ScenarioMesh] = [body, roof, trim, door, garage, glass]
-	var xf := Transform3D(Basis(Vector3.UP, yaw), center)
+	var parts: Array[ScenarioMesh] = [body, roof, trim, door, garage, glass, metal]
+	var xf := Transform3D(Basis(Vector3.UP, yaw), Vector3(center.x, pad_h, center.z))
 	for m in parts:
 		m.push_transform(xf)
 
-	# Fundação (evita "casa flutuando" sobre o gramado).
-	trim.box_on_ground(Vector2.ZERO, Vector3(w + 0.3, 0.12, d + 0.3), 0.0)
+	# Fundação: do solo (y=0) até a base da casa (pad_h + 0.12). Como o terreno
+	# sob a casa é uma plataforma plana em `pad_h`, a fundação fica enterrada
+	# exceto no topo — e cobre qualquer desnível nas bordas.
+	trim.box_on_ground(Vector2.ZERO, Vector3(w + 0.3, pad_h + 0.12, d + 0.3), -pad_h)
 	# Corpo principal (o shader de fachada desenha janelas por matemática).
 	body.box(Vector3(0, base + h * 0.5, 0), Vector3(w, h, d))
 
@@ -471,24 +535,81 @@ func _build_house(frame: Dictionary, idx: int) -> void:
 	# Porta de entrada (frente = -Z local), deslocada para um lado.
 	var door_x := (-w * 0.5 + 1.2) if _rng.randf() < 0.5 else (w * 0.5 - 1.2)
 	door.box(Vector3(door_x, base + 1.05, -d * 0.5 - 0.03), Vector3(0.95, 2.1, 0.1))
+	# Batente/moldura da porta em relevo (duas ombreiras + padieira).
+	var df_z := -d * 0.5 - 0.09
+	trim.box(Vector3(door_x - 0.56, base + 1.05, df_z), Vector3(0.12, 2.24, 0.16))
+	trim.box(Vector3(door_x + 0.56, base + 1.05, df_z), Vector3(0.12, 2.24, 0.16))
+	trim.box(Vector3(door_x, base + 2.22, df_z), Vector3(1.24, 0.14, 0.16))
 	# Soleira / degrau da porta.
 	trim.box(Vector3(door_x, 0.09, -d * 0.5 - 0.35), Vector3(1.4, 0.18, 0.7))
+
+	# --- GEOMETRIA AGRESSIVA DE FACHADA (profundidade real) ------------------
+	# 1) Rodapé/socado na base de toda a fachada (mais escuro e saliente).
+	trim.box(Vector3(0, base + 0.18, -d * 0.5 - 0.05), Vector3(w + 0.06, 0.36, 0.12))
+	# 2) Cornija (beirada saliente no topo da parede, sob o telhado).
+	trim.box(Vector3(0, base + h - 0.10, -d * 0.5 - 0.12), Vector3(w + 0.34, 0.20, 0.30))
+	trim.box(Vector3(0, base + h - 0.10, d * 0.5 + 0.12), Vector3(w + 0.34, 0.20, 0.30))
+	trim.box(Vector3(-w * 0.5 - 0.12, base + h - 0.10, 0), Vector3(0.30, 0.20, d + 0.34))
+	trim.box(Vector3(w * 0.5 + 0.12, base + h - 0.10, 0), Vector3(0.30, 0.20, d + 0.34))
+	# 3) Faixa/laje entre pavimentos (casa de 2 andares).
+	if stories == 2:
+		for sz in [-1.0, 1.0]:
+			trim.box(Vector3(0, base + floor_h, float(sz) * (d * 0.5 + 0.06)),
+				Vector3(w + 0.20, 0.14, 0.12))
+		for sx in [-1.0, 1.0]:
+			trim.box(Vector3(float(sx) * (w * 0.5 + 0.06), base + floor_h, 0),
+				Vector3(0.12, 0.14, d + 0.20))
+	# 4) Pilastras de canto (colunas salientes que emolduram a fachada).
+	for sx in [-1.0, 1.0]:
+		trim.box(Vector3(float(sx) * (w * 0.5 - 0.10), base + h * 0.5,
+			-d * 0.5 - 0.10), Vector3(0.26, h - 0.30, 0.20))
+	# 5) Calha/rufo vertical (cano de águas pluviais) num canto frontal.
+	var pipe_x := (w * 0.5 - 0.22) if door_x < 0.0 else (-w * 0.5 + 0.22)
+	metal.cylinder(Vector3(pipe_x, base + h * 0.5, -d * 0.5 - 0.11), 0.055, h - 0.3, 6)
+	# 6) NOTA: as janelas continuam sendo desenhadas pelo SHADER (grade contínua
+	#    em espaço de mundo). Não adicionamos molduras geométricas por janela
+	#    aqui porque elas desalinhariam da grade do shader (que é world-space e
+	#    contínua nas 4 faces) e gerariam "janelas duplas". A profundidade real
+	#    vem do soco, cornija, faixas de pavimento, pilastras, batentes, calhas
+	#    e guarda-corpo abaixo — todos estruturais e independentes da grade.
+	# 7) Sacada com GUARDA-CORPO de metal (casa de 2 andares).
+	if stories == 2:
+		var bx := (w * 0.5 - 1.35) if door_x < 0.0 else (-w * 0.5 + 1.35)
+		var by := base + floor_h + 0.05
+		trim.box(Vector3(bx, by, -d * 0.5 - 0.55), Vector3(1.8, 0.12, 1.0))
+		# Guarda-corpo: duas travessas + montantes verticais.
+		var rail_z := -d * 0.5 - 1.02
+		metal.box(Vector3(bx, by + 0.95, rail_z), Vector3(1.8, 0.06, 0.06))
+		metal.box(Vector3(bx, by + 0.55, rail_z), Vector3(1.8, 0.04, 0.04))
+		for i in 9:
+			var rx := bx - 0.8 + 0.2 * float(i)
+			metal.box(Vector3(rx, by + 0.5, rail_z), Vector3(0.03, 1.0, 0.03))
+		# Laterais do guarda-corpo.
+		for sx3 in [-1.0, 1.0]:
+			metal.box(Vector3(bx + float(sx3) * 0.9, by + 0.55,
+				-d * 0.5 - 0.55), Vector3(0.04, 1.0, 0.9))
 
 	# Garagem (algumas casas) com porta de garagem.
 	if _rng.randf() < 0.55:
 		var gx := (w * 0.5 - 1.8) if door_x < 0.0 else (-w * 0.5 + 1.8)
 		garage.box(Vector3(gx, base + 1.15, -d * 0.5 - 0.04), Vector3(2.7, 2.3, 0.1))
-		# Caminho de entrada da garagem até a calçada (gramado recortado).
-		_m("path", kit.concrete).push_transform(
-			Transform3D(Basis(Vector3.UP, yaw), center))
-		_m("path").box(Vector3(gx, 0.03, -d * 0.5 - ScenarioPlan.FRONT_YARD * 0.5),
-			Vector3(2.6, 0.05, ScenarioPlan.FRONT_YARD))
-		_m("path").pop_transform()
-
-	# Janela de sacada (casas de 2 andares) — detalhe de fachada.
-	if stories == 2 and _rng.randf() < 0.5:
-		trim.box(Vector3(0, base + floor_h + 1.4, -d * 0.5 - 0.15),
-			Vector3(1.6, 0.12, 0.5))
+		# Moldura da garagem (ombreiras salientes).
+		trim.box(Vector3(gx - 1.42, base + 1.15, -d * 0.5 - 0.10), Vector3(0.12, 2.4, 0.18))
+		trim.box(Vector3(gx + 1.42, base + 1.15, -d * 0.5 - 0.10), Vector3(0.12, 2.4, 0.18))
+		trim.box(Vector3(gx, base + 2.33, -d * 0.5 - 0.10), Vector3(2.96, 0.14, 0.18))
+		# Caminho de entrada da garagem até a calçada: RAMPA que acompanha o
+		# relevo (da altura da casa `pad_h` até o topo da calçada). Construído em
+		# espaço de MUNDO para não depender da pilha de transformação.
+		var b := Basis(Vector3.UP, yaw)
+		var cw := Vector3(center.x, pad_h, center.z)
+		var near_z := -d * 0.5 - 0.02
+		var far_z := -d * 0.5 - ScenarioPlan.FRONT_YARD
+		var path_m := _m("path", kit.concrete)
+		var a0 := cw + b * Vector3(gx - 1.3, 0.02, near_z)
+		var b0 := cw + b * Vector3(gx + 1.3, 0.02, near_z)
+		var c0 := cw + b * Vector3(gx + 1.3, -pad_h + 0.16, far_z)
+		var d0 := cw + b * Vector3(gx - 1.3, -pad_h + 0.16, far_z)
+		path_m.quad(d0, c0, b0, a0)
 
 	body.pop_transform()
 	roof.pop_transform()
@@ -496,9 +617,14 @@ func _build_house(frame: Dictionary, idx: int) -> void:
 	door.pop_transform()
 	garage.pop_transform()
 	glass.pop_transform()
+	metal.pop_transform()
 	# Colisão do corpo da casa (caixa girada). O jogador não atravessa paredes.
+	# Topo em `pad_h + base + h` (altura real da casa sobre a plataforma).
 	_add_collision_rot(Vector2(center.x, center.z), Vector2(w, d), yaw,
-		base + h, 0.0)
+		pad_h + base + h, 0.0)
+	# Oclusor (occlusion culling): a casa bloqueia a visão do que está atrás.
+	_add_box_occluder(Vector2(center.x, center.z), Vector2(w, d), yaw,
+		pad_h + base, pad_h + base + h)
 
 
 ## Pequeno edifício residencial (20% da composição) — 3 pavimentos, mais alto.
@@ -508,6 +634,7 @@ func _build_small_building(frame: Dictionary, idx: int) -> void:
 	var trim := _m("trim", kit.concrete)
 	var glass := _m("glass", kit.glass)
 	var roof := _m("roof_dark", kit.roof_dark)
+	var metal := _m("metal_dark", kit.metal_dark)
 
 	var w := float(frame["width"]) * 0.92
 	var d := float(frame["depth"]) * 0.92
@@ -516,22 +643,49 @@ func _build_small_building(frame: Dictionary, idx: int) -> void:
 	var base := 0.12
 	var yaw := float(frame["yaw"])
 	var center := frame["center"] as Vector3
+	var pad_h := terrain.height_at(Vector2(center.x, center.z)) if terrain != null else 0.0
 
-	var parts: Array[ScenarioMesh] = [body, trim, glass, roof]
-	var xf := Transform3D(Basis(Vector3.UP, yaw), center)
+	var parts: Array[ScenarioMesh] = [body, trim, glass, roof, metal]
+	var xf := Transform3D(Basis(Vector3.UP, yaw), Vector3(center.x, pad_h, center.z))
 	for m in parts:
 		m.push_transform(xf)
-	trim.box_on_ground(Vector2.ZERO, Vector3(w + 0.4, 0.14, d + 0.4), 0.0)
+	trim.box_on_ground(Vector2.ZERO, Vector3(w + 0.4, pad_h + 0.14, d + 0.4), -pad_h)
 	body.box(Vector3(0, base + h * 0.5, 0), Vector3(w, h, d))
 	# Platibanda (borda no topo) em vez de telhado inclinado.
 	roof.box(Vector3(0, base + h + 0.18, 0), Vector3(w + 0.3, 0.36, d + 0.3))
-	# Entrada com dossel.
+	# Cornija saliente sob a platibanda (todas as faces).
+	trim.box(Vector3(0, base + h - 0.06, -d * 0.5 - 0.14), Vector3(w + 0.34, 0.22, 0.34))
+	trim.box(Vector3(0, base + h - 0.06, d * 0.5 + 0.14), Vector3(w + 0.34, 0.22, 0.34))
+	trim.box(Vector3(-w * 0.5 - 0.14, base + h - 0.06, 0), Vector3(0.34, 0.22, d + 0.34))
+	trim.box(Vector3(w * 0.5 + 0.14, base + h - 0.06, 0), Vector3(0.34, 0.22, d + 0.34))
+	# Faixas entre pavimentos (todas as faces) — leitura clara de 3 andares.
+	for fl in range(1, stories):
+		var fy := base + 3.1 * float(fl)
+		for sz in [-1.0, 1.0]:
+			trim.box(Vector3(0, fy, float(sz) * (d * 0.5 + 0.07)), Vector3(w + 0.22, 0.16, 0.14))
+		for sx in [-1.0, 1.0]:
+			trim.box(Vector3(float(sx) * (w * 0.5 + 0.07), fy, 0), Vector3(0.14, 0.16, d + 0.22))
+	# Pilastras de canto (fachada frontal).
+	for sx in [-1.0, 1.0]:
+		trim.box(Vector3(float(sx) * (w * 0.5 - 0.12), base + h * 0.5,
+			-d * 0.5 - 0.12), Vector3(0.30, h - 0.24, 0.24))
+	# Entrada com dossel (marquise) sustentado por dois montantes.
 	trim.box(Vector3(0, base + 2.5, -d * 0.5 - 0.9), Vector3(2.4, 0.16, 1.8))
+	metal.box(Vector3(-1.05, base + 1.25, -d * 0.5 - 1.7), Vector3(0.08, 2.5, 0.08))
+	metal.box(Vector3(1.05, base + 1.25, -d * 0.5 - 1.7), Vector3(0.08, 2.5, 0.08))
 	glass.box(Vector3(0, base + 1.2, -d * 0.5 - 0.04), Vector3(1.6, 2.2, 0.08))
+	# Vitrine/entrada emoldurada.
+	trim.box(Vector3(-0.9, base + 1.2, -d * 0.5 - 0.10), Vector3(0.12, 2.4, 0.16))
+	trim.box(Vector3(0.9, base + 1.2, -d * 0.5 - 0.10), Vector3(0.12, 2.4, 0.16))
+	trim.box(Vector3(0, base + 2.34, -d * 0.5 - 0.10), Vector3(1.92, 0.14, 0.16))
+	# NOTA: janelas pintadas pelo shader (grade world-space); sem molduras
+	# geométricas por janela para não desalinhar da grade.
 	for m in parts:
 		m.pop_transform()
 	_add_collision_rot(Vector2(center.x, center.z), Vector2(w, d), yaw,
-		base + h + 0.36, 0.0)
+		pad_h + base + h + 0.36, 0.0)
+	_add_box_occluder(Vector2(center.x, center.z), Vector2(w, d), yaw,
+		pad_h + base, pad_h + base + h + 0.36)
 
 
 # --------------------------------------------------------- Vegetação ------
@@ -584,14 +738,19 @@ func _build_vegetation() -> void:
 		var facade_offset := ScenarioPlan.HOUSE_DEPTH * 0.5
 		var yard_center := Vector2(center.x, center.z) + front * (facade_offset + yard_depth * 0.68)
 		var offset := side * (_rng.randf_range(2.6, 3.6) * (1.0 if _rng.randf() < 0.5 else -1.0))
-		_add_tree_candidate(yard_center + offset, 0.0, _rng.randf_range(0.70, 0.90), "yard")
+		var yard_pos := yard_center + offset
+		# Quintal está no bloco (com relevo): base da árvore acompanha o terreno.
+		var yard_gy := terrain.height_at(yard_pos) if terrain != null else 0.0
+		_add_tree_candidate(yard_pos, yard_gy, _rng.randf_range(0.70, 0.90), "yard")
 	# --- Praças verdes dos quadrantes (áreas livres, sem casas) ---
 	for pr in ScenarioPlan.park_rects():
 		for i in 6:
 			var p := Vector2(
 				_rng.randf_range(pr.position.x + 3.0, pr.end.x - 3.0),
 				_rng.randf_range(pr.position.y + 3.0, pr.end.y - 3.0))
-			_add_tree_candidate(p, 0.0, _rng.randf_range(0.85, 1.20), "park")
+			# Sobre o relevo da praça: a base da árvore acompanha a colina.
+			var gy := terrain.height_at(p) if terrain != null else 0.0
+			_add_tree_candidate(p, gy, _rng.randf_range(0.85, 1.20), "park")
 
 	_commit_vegetation()
 
@@ -779,6 +938,11 @@ func _tree_params(species: String, scale_f: float) -> Dictionary:
 ## normais suavizadas para silhueta orgânica.
 func _commit_vegetation() -> void:
 	if _vegetation_root != null and is_instance_valid(_vegetation_root):
+		# Remove IMEDIATAMENTE da árvore antes do queue_free: caso contrário o
+		# nó antigo ainda existe neste frame e o novo "Vegetation" colidiria de
+		# nome (viraria "Vegetation2"), quebrando o caminho Scenario/Vegetation.
+		if _vegetation_root.get_parent() != null:
+			_vegetation_root.get_parent().remove_child(_vegetation_root)
 		_vegetation_root.queue_free()
 	_vegetation_root = Node3D.new()
 	_vegetation_root.name = "Vegetation"
@@ -1182,6 +1346,25 @@ func _add_collision_rot(center_xz: Vector2, size_xz: Vector2, yaw: float,
 	stats["collision_boxes"] += 1
 
 
+## Oclusor de OCCLUSION CULLING (caixa) — permite que o renderer descarte
+## objetos escondidos atrás da casa. Um único `BoxOccluder3D` por prédio é
+## barato e funciona sem bake no editor.
+func _add_box_occluder(center_xz: Vector2, size_xz: Vector2, yaw: float,
+		bottom: float, top: float) -> void:
+	if _occluders_root == null:
+		_occluders_root = Node3D.new()
+		_occluders_root.name = "Occluders"
+		root.add_child(_occluders_root)
+	var occ := OccluderInstance3D.new()
+	var box := BoxOccluder3D.new()
+	box.size = Vector3(maxf(0.1, size_xz.x), maxf(0.1, top - bottom), maxf(0.1, size_xz.y))
+	occ.occluder = box
+	occ.transform = Transform3D(Basis(Vector3.UP, yaw),
+		Vector3(center_xz.x, (top + bottom) * 0.5, center_xz.y))
+	_occluders_root.add_child(occ)
+	stats["occluders"] = int(stats.get("occluders", 0)) + 1
+
+
 ## Converte cada acumulador em MeshInstance3D pendurada na raiz.
 ##
 ## As SUPERFÍCIES HORIZONTAIS grandes (chão, asfalto, calçada, canteiro,
@@ -1192,6 +1375,13 @@ func _add_collision_rot(center_xz: Vector2, size_xz: Vector2, yaw: float,
 ## precisa (pista, calçada, canteiro, ciclovia) usam tiles pequenos; o gramado
 ## do chão e os meios-fios usam tiles maiores (iluminação menos crítica e
 ## menos draw calls).
+##
+## IMPORTANTE (Forward+): o Forward+ usa iluminação CLUSTERED — cada mesh
+## recebe TODAS as luzes que o afetam, sem o limite de 8 luzes por objeto do
+## Compatibility. Por isso, a divisão em tiles (que existia só para driblar
+## aquele limite) deixou de ser necessária e apenas multiplicava draw calls.
+## `MERGE_GROUND_TILES = true` funde cada superfície numa única malha.
+const MERGE_GROUND_TILES := true
 const SURFACE_TILE_SIZE := {
 	"ground": 25.0,
 	"asphalt": 10.0,
@@ -1251,8 +1441,10 @@ func _commit_meshes() -> void:
 		var mat: Material = _mats.get(key, null)
 		var no_cast := SURFACE_NO_CAST_SHADOW.has(String(key)) \
 			or LAMP_NO_CAST_SHADOW.has(String(key))
-		if SURFACE_TILE_SIZE.has(key):
+		if SURFACE_TILE_SIZE.has(key) and not MERGE_GROUND_TILES:
 			_commit_tiled(String(key), sm, mat, float(SURFACE_TILE_SIZE[key]), no_cast)
+		elif SECTOR_KEYS.has(String(key)):
+			_commit_sectored(String(key), sm, mat, no_cast)
 		else:
 			# Folhagem (copas) usa normais suavizadas para forma orgânica; o
 			# restante mantém normais planas (estruturas com arestas vivas).
@@ -1263,9 +1455,62 @@ func _commit_meshes() -> void:
 			mi.material_override = mat
 			if no_cast:
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			# LOD por DISTÂNCIA (Visibility Range) nos objetos pequenos: some da
+			# renderização a partir de ~150 m (o mapa tem 100 m, então quase
+			# nunca some — é a margem de segurança para expansão futura).
+			if VISIBILITY_RANGE_KEYS.has(String(key)):
+				mi.visibility_range_end = 150.0
+				mi.visibility_range_end_margin = 8.0
+				mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 			root.add_child(mi)
 			stats["draw_nodes"] += 1
 			stats["triangles"] += mesh.get_faces().size() / 3
+
+
+## Chaves de malha divididas em SETORES (4 quadrantes). Dá frustum + occlusion
+## culling independentes por setor e organiza o cenário para expansão futura.
+## Só as malhas PESADAS entram aqui (fachadas, telhados, molduras); as pequenas
+## (porta, garagem, vidro, caminho) ficam mescladas para não inflar draw calls.
+const SECTOR_KEYS := [
+	"trim", "roof_tile", "roof_dark",
+] + ["facade_0", "facade_1", "facade_2", "facade_3", "facade_4",
+	"facade_5", "facade_6", "facade_7", "facade_8"]
+
+
+## Chaves de malha que recebem LOD por distância (Visibility Range). Objetos
+## pequenos que somem a partir de ~150 m — margem para expansão da cidade.
+const VISIBILITY_RANGE_KEYS := ["sign_pole", "sign_red", "sign_white",
+	"sign_blue", "sign_green", "sign_yellow", "mark_white", "mark_yellow"]
+
+
+## Emite uma malha dividida nos 4 SETORES (quadrantes). Cada setor vira um
+## MeshInstance3D sob `Scenario/Sectors/<q>`, permitindo que o renderer descarte
+## setores fora do frustum/céu (culling por setor).
+func _commit_sectored(key: String, sm: ScenarioMesh, mat: Material,
+		no_cast: bool) -> void:
+	if _sectors_root == null:
+		_sectors_root = Node3D.new()
+		_sectors_root.name = "Sectors"
+		root.add_child(_sectors_root)
+	var rects := ScenarioPlan.quadrant_rects()
+	for qi in rects.size():
+		var mesh := sm.commit_in_rect(rects[qi])
+		if mesh.get_surface_count() == 0:
+			continue
+		var qnode := _sectors_root.get_node_or_null("Q%d" % qi) as Node3D
+		if qnode == null:
+			qnode = Node3D.new()
+			qnode.name = "Q%d" % qi
+			_sectors_root.add_child(qnode)
+		var mi := MeshInstance3D.new()
+		mi.name = "M_%s" % String(key)
+		mi.mesh = mesh
+		mi.material_override = mat
+		if no_cast:
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		qnode.add_child(mi)
+		stats["draw_nodes"] += 1
+		stats["triangles"] += mesh.get_faces().size() / 3
 
 
 ## Emite uma malha em tiles (grade XZ) — cada tile é um MeshInstance3D.

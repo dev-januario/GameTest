@@ -177,6 +177,20 @@ void fragment() {
 	METALLIC = mix(mix(0.0, 0.6, glass_mask), 0.0, is_roof);
 	SPECULAR = mix(mix(0.22, 0.65, glass_mask), 0.2, is_roof);
 
+	// Micro-relevo (PBR): perturba a normal com ruído de estuco/concreto e com
+	// a profundidade das juntas de janela/peitoril. Dá "grão" à fachada em vez
+	// de superfície lisa de plástico. Custo: poucos hashes por pixel.
+	float micro = value_noise(world_pos.xz * 3.7 + world_pos.y * 2.9) - 0.5;
+	float micro2 = value_noise(world_pos.xy * 8.3 + world_pos.z * 5.1) - 0.5;
+	vec3 nrm = world_normal;
+	// Inclinação horizontal/vertical proporcional ao ruído e à moldura/sill.
+	vec3 tX = normalize(vec3(nrm.z, 0.0, -nrm.x) + vec3(0.0001));
+	vec3 tY = normalize(cross(nrm, tX));
+	float bump = (micro * 0.55 + micro2 * 0.25)
+		+ frame * 0.35 + sill * 0.25 + band * 0.30;
+	nrm = normalize(nrm + tX * bump * 0.22 + tY * (micro2 * 0.10));
+	NORMAL = nrm;
+
 	// Janelas acesas emitem luz: substitui OmniLights (limite de 8 por mesh no
 	// Compatibility) e mantém a cidade viva à noite sem custo de luz real.
 	EMISSION = lit_color * (lit * glass_mask * 0.85 * (1.0 - is_roof));

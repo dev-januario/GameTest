@@ -10,24 +10,29 @@ class_name GraphicsSettings
 ## Presets:
 ##  • ECONÔMICO  — foco em máquinas fracas: sombras menores, sem bloom, sem
 ##    god rays, nuvens mais baratas, FPS livre (sem limite) ou 60.
-##  • EQUILIBRADO — padrão: bloom leve, god rays discretos, sombras médias.
+##  • EQUILIBRADO — bloom leve, god rays discretos, sombras médias.
 ##  • ALTO       — bloom e god rays completos, sombras grandes, FPS até 120.
+##  • ULTRA      — qualidade máxima (Forward+): PBR completo, SSAO, SSR,
+##    reflexos, geometria detalhada. É o preset FIXO do jogo.
 ##
-## A meta de 120 FPS depende do hardware; o limitador apenas impede que o jogo
-## rode ACIMA do alvo (economiza energia/GPU) — ele não "cria" FPS.
+## IMPORTANTE: o jogo roda SEMPRE no preset ULTRA — não há menu nem atalho de
+## troca de qualidade. Os presets inferiores permanecem apenas para ferramentas
+## de captura/medição e para os testes automatizados (que comparam níveis).
 
 signal preset_changed(preset: String)
 
-enum Preset { ECONOMY, BALANCED, HIGH }
+enum Preset { ECONOMY, BALANCED, HIGH, ULTRA }
 
 const PRESET_NAMES := {
 	Preset.ECONOMY: "Econômico",
 	Preset.BALANCED: "Equilibrado",
 	Preset.HIGH: "Alto",
+	Preset.ULTRA: "Ultra",
 }
 
-## Preset ativo (persistido em `user://graphics.cfg`).
-var preset: int = Preset.BALANCED
+## Preset ativo. O jogo FORÇA `ULTRA` (ver `_load`). Só as ferramentas/testes
+## alteram este valor via `set_preset`. Persistido em `user://graphics.cfg`.
+var preset: int = Preset.ULTRA
 ## Limite de FPS (0 = sem limite).
 var fps_cap: int = 0
 
@@ -84,6 +89,24 @@ const PRESETS := {
 		"tree_detail": 1,
 		"shadow_size": 4096, "shadow_distance": 320.0,
 		"msaa": 2, "fps_cap": 120,
+		"pbr_detail": 1, "facade_geometry": 1,
+		"ssao": 1, "ssao_radius": 1.4, "ssao_intensity": 2.0, "ssao_power": 1.5,
+		"ssr": 0, "ssr_max_steps": 48, "ssr_fade": 0.15,
+		"volumetric_fog": 0, "reflections": 0,
+	},
+	Preset.ULTRA: {
+		"bloom_intensity": 0.42, "bloom_threshold": 1.15,
+		"godray_strength": 0.90, "cloud_detail": 1.0, "celestial_detail": 1.0,
+		"cloud_layers": 2.0, "cloud_light_samples": 2.0,
+		"glow_hdr_scale": 0.88,
+		"lamp_shadow_budget": 8, "shadow_atlas": 8192,
+		"tree_detail": 1,
+		"shadow_size": 4096, "shadow_distance": 400.0,
+		"msaa": 2, "fps_cap": 0,
+		"pbr_detail": 1, "facade_geometry": 1,
+		"ssao": 1, "ssao_radius": 1.5, "ssao_intensity": 2.2, "ssao_power": 1.6,
+		"ssr": 1, "ssr_max_steps": 64, "ssr_fade": 0.12,
+		"volumetric_fog": 1, "reflections": 1,
 	},
 }
 
@@ -109,18 +132,24 @@ func current_preset_name() -> String:
 	return String(PRESET_NAMES.get(preset, "?"))
 
 
-## Cicla entre os presets (Econômico → Equilibrado → Alto → Econômico).
+## O jogo NÃO oferece troca de qualidade: sempre ULTRA. Mantido como no-op
+## para não quebrar chamadas antigas.
 func cycle_preset() -> void:
-	preset = (preset + 1) % 3
+	preset = Preset.ULTRA
 	apply()
 	_save()
+
+
+## Verdadeiro quando o preset ativo é o ULTRA (o único usado pelo jogo).
+func is_ultra() -> bool:
+	return preset == Preset.ULTRA
 
 
 ## Define o preset. `persist=false` aplica sem gravar em `user://graphics.cfg`
 ## (usado por ferramentas de captura/medição, que não devem alterar a
 ## preferência do jogador).
 func set_preset(p: int, persist: bool = true) -> void:
-	preset = clampi(p, 0, 2)
+	preset = clampi(p, 0, Preset.ULTRA)
 	apply()
 	if persist:
 		_save()
@@ -175,6 +204,28 @@ func apply() -> void:
 		# `glow_bloom` soma um borrão da cena inteira; com ele o disco do Sol
 		# virava um "leque branco". Mantido em 0 em todos os presets.
 		_env.glow_bloom = 0.0
+		# 4b) Oclusão de ambiente (SSAO) — só Forward+; no Compatibility é no-op.
+		var ssao_on := int(def.get("ssao", 0)) == 1
+		_env.ssao_enabled = ssao_on
+		if ssao_on:
+			_env.ssao_radius = float(def.get("ssao_radius", 1.5))
+			_env.ssao_intensity = float(def.get("ssao_intensity", 2.0))
+			_env.ssao_power = float(def.get("ssao_power", 1.5))
+		# 4c) Reflexos de tela (SSR) — asfalto molhado e vidros refletem.
+		var ssr_on := int(def.get("ssr", 0)) == 1
+		_env.ssr_enabled = ssr_on
+		if ssr_on:
+			_env.ssr_max_steps = int(def.get("ssr_max_steps", 64))
+			_env.ssr_fade_in = 0.15
+			_env.ssr_fade_out = float(def.get("ssr_fade", 0.12))
+			_env.ssr_depth_tolerance = 0.5
+		# 4d) Névoa volumétrica leve — profundidade atmosférica nas ruas.
+		var vol_on := int(def.get("volumetric_fog", 0)) == 1
+		_env.volumetric_fog_enabled = vol_on
+		if vol_on:
+			_env.volumetric_fog_density = 0.008
+			_env.volumetric_fog_albedo = Color(0.90, 0.93, 0.98)
+			_env.volumetric_fog_length = 64.0
 	if _atmo != null and _atmo.config != null:
 		_atmo.config.bloom_intensity = float(def["bloom_intensity"])
 		_atmo.config.bloom_threshold = float(def["bloom_threshold"])
@@ -229,7 +280,9 @@ func _save() -> void:
 	cfg.save(CFG_PATH)
 
 
+## O jogo roda SEMPRE em ULTRA: o valor salvo é ignorado e regravado como
+## ULTRA. (As ferramentas/testes usam `set_preset` diretamente, depois deste
+## ponto, e continuam podendo escolher níveis para comparar.)
 func _load() -> void:
-	var cfg := ConfigFile.new()
-	if cfg.load(CFG_PATH) == OK:
-		preset = clampi(int(cfg.get_value("graphics", "preset", Preset.BALANCED)), 0, 2)
+	preset = Preset.ULTRA
+	_save()

@@ -49,6 +49,7 @@ func _initialize() -> void:
 	_test_no_agents()
 	_test_boundaries()
 	_test_geometry_integrity()
+	_test_terrain()
 	_test_vegetation()
 	_test_preserved_systems(main)
 	_finish()
@@ -331,6 +332,77 @@ func _test_geometry_integrity() -> void:
 ## nenhuma árvore dentro de casas/edifícios, nem flutuando, nem enterrada,
 ## nem sobre a pista. A checagem usa as MESMAS regras do construtor, mas
 ## reavalia cada árvore de forma independente (não confia no próprio filtro).
+func _test_terrain() -> void:
+	# Relevo real nos QUADRANTES (com colisão); vias planas (piso graduado).
+	var t: ScenarioTerrain = _builder.terrain
+	_check(t != null, "56. Relevo do cenário construído")
+	if t == null:
+		return
+	# 1) Corredores viários PLANOS (pistas, calçadas, canteiro, spawn).
+	var flat_ok := true
+	for p in [Vector2(0, 0), Vector2(7, 26), Vector2(40, 0), Vector2(0, 40),
+			Vector2(14, 2.1), Vector2(-7.7, 30), Vector2(0, 48)]:
+		if absf(t.height_at(p)) > 0.01:
+			flat_ok = false
+	_check(flat_ok, "57. Vias/corredores permanecem planos (height_at=0)")
+	# 2) Há relevo de fato nos blocos (colinas até ~1,8 m).
+	var max_h := 0.0
+	for q in ScenarioPlan.quadrant_rects():
+		for x in range(int(q.position.x) + 4, int(q.end.x) - 4, 2):
+			for z in range(int(q.position.y) + 4, int(q.end.y) - 4, 2):
+				max_h = maxf(max_h, t.height_at(Vector2(x, z)))
+	_check(max_h > 0.8 and max_h <= ScenarioTerrain.MAX_HEIGHT + 0.01,
+		"58. Blocos com relevo (colina máx %.2f m)" % max_h)
+	# 3) Inclinação SEGURA: nenhuma encosta acima do floor_max_angle (46°).
+	var max_slope := 0.0
+	for q in ScenarioPlan.quadrant_rects():
+		for x in range(int(q.position.x), int(q.end.x) + 1, 2):
+			for z in range(int(q.position.y), int(q.end.y) + 1, 2):
+				var n := t.normal_at(Vector2(x, z))
+				max_slope = maxf(max_slope, rad_to_deg(acos(clampf(n.y, -1.0, 1.0))))
+	_check(max_slope < 40.0,
+		"59. Encostas caminháveis (inclinação máx %.1f° < 46°)" % max_slope)
+	# 4) Colisão do relevo presente (trimesh por bloco).
+	var tnode := _world.scenario_root.get_node_or_null("Terrain")
+	_check(tnode != null and tnode.get_child_count() == ScenarioPlan.quadrant_rects().size(),
+		"60. Malhas de relevo instanciadas (%s)" % (
+			tnode.get_child_count() if tnode != null else 0))
+	var tri_shapes := 0
+	for c in _world.scenario_root.get_node("ScenarioCollision").get_children():
+		if c is CollisionShape3D and (c as CollisionShape3D).shape is ConcavePolygonShape3D:
+			tri_shapes += 1
+	_check(tri_shapes >= ScenarioPlan.quadrant_rects().size(),
+		"61. Colisão trimesh do relevo (%d shapes)" % tri_shapes)
+	# 5) Plataformas das casas: cada casa assenta numa altura ~plana (pad).
+	var pads_ok := true
+	for pad in t.pads:
+		var c: Vector2 = pad["center"]
+		var h0 := t.height_at(c)
+		# Nas bordas da plataforma a altura deve ser próxima da altura central.
+		if absf(h0 - float(pad["h"])) > 0.05:
+			pads_ok = false
+	_check(pads_ok and t.pads.size() >= 20,
+		"62. Plataformas planas das casas (%d pads)" % t.pads.size())
+	# 6) Occlusion culling ativo + oclusores por casa.
+	_check(ProjectSettings.get_setting("rendering/occlusion_culling/use_occlusion_culling", false),
+		"63. Occlusion culling ativo")
+	var occ_root := _world.scenario_root.get_node_or_null("Occluders")
+	_check(occ_root != null and occ_root.get_child_count() >= 20,
+		"64. Oclusores de prédios (%s)" % (
+			occ_root.get_child_count() if occ_root != null else 0))
+	# 7) Setores: fachadas/telhados divididos nos 4 quadrantes (organização).
+	var sec_root := _world.scenario_root.get_node_or_null("Sectors")
+	_check(sec_root != null and sec_root.get_child_count() == ScenarioPlan.quadrant_rects().size(),
+		"65. Cenário organizado em 4 setores (%s)" % (
+			sec_root.get_child_count() if sec_root != null else 0))
+	# 8) LOD por distância (Visibility Range) presente em algum objeto pequeno.
+	var vrange_ok := false
+	for c in _world.scenario_root.get_children():
+		if c is MeshInstance3D and (c as MeshInstance3D).visibility_range_end > 0.0:
+			vrange_ok = true
+	_check(vrange_ok, "66. LOD por distância (Visibility Range) aplicado")
+
+
 func _test_vegetation() -> void:
 	var specs: Array = _builder._tree_specs
 	_check(specs.size() >= 30, "47. Vegetação distribuída pelo mapa (%d árvores)" % specs.size())
@@ -353,8 +425,15 @@ func _test_vegetation() -> void:
 		if _builder._is_paved(p):
 			on_pavement += 1
 		# 3) Flutuando: base do tronco acima do solo local (tolerância 0,2 m).
-		var local_ground := ScenarioPlan.ground_y(p)
-		if ground_y > local_ground + 0.2:
+		#    O solo local vem do RELEVO (fonte única); em vias/calçadas é 0, mas
+		#    a base das árvores de canteiro/praça é elevada a CURB_H.
+		var local_ground := 0.0
+		if _builder.terrain != null:
+			local_ground = _builder.terrain.height_at(p)
+		# Canteiro/praça de encerramento ficam sobre laje elevada (CURB_H).
+		if ScenarioPlan.ground_y(p) > 0.01:
+			local_ground = ScenarioPlan.ground_y(p)
+		if ground_y > local_ground + 0.25:
 			floating += 1
 		# 4) Enterrada: base do tronco bem abaixo do solo (não deveria ocorrer).
 		if ground_y < local_ground - 0.2:

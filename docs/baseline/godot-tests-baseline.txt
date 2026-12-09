@@ -1,0 +1,608 @@
+
+### Validação da fundação (tools/validate_project.gd)
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+== Validação do projeto ==
+  [OK]   Main.tscn existe
+  [OK]   Main.tscn é a cena principal
+  [OK]   renderer = forward_plus
+  [OK]   Player.tscn existe
+  [OK]   Main contém Player
+  [OK]   Player é CharacterBody3D
+  [OK]   Player tem colisão
+  [OK]   Câmera do jogador está ativa
+  [OK]   Main contém World
+  [OK]   World tem ambiente
+  [OK]   World tem luz direcional
+  [OK]   World contém ScenarioWorld
+  [OK]   Cenário foi gerado
+  [OK]   Cenário tem grafo viário (5 nós)
+  [OK]   Cenário tem pontos de interesse (2)
+  [OK]   Mapa de 100 × 100 m
+  [OK]   Geometria do cenário construída (35 nós)
+  [OK]   Cenário tem corpo de colisão
+  [OK]   Colisão tem formas
+  [OK]   Main contém HUD
+  [OK]   HUD exibe o nome do projeto
+  [OK]   HUD contém minimapa
+  [OK]   Minimapa ancorado na parte inferior
+  [OK]   Minimapa à esquerda
+  [OK]   Minimapa tem SubViewport próprio
+  [OK]   Jogador repousa no chão (y=0.150)
+  [OK]   Jogador detecta o chão (is_on_floor)
+  [OK]   Jogador se desloca com W (1.61 m)
+  [OK]   Casa bloqueia o jogador (x=9.5 < 16.0)
+RESULTADO: TODOS OS TESTES PASSARAM
+
+### Validação da movimentação (tools/validate_movement.gd)
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+== Validação do módulo de movimentação (revisão) ==
+  [OK]   Arena contém Player
+  [OK]   Player tem MovementConfig
+  [OK]   Player tem HumanoidRig
+  [OK]   Player tem CameraProfileSet
+  [OK]   1. Personagem mede 1.815 m (alvo 1,80)
+  [OK]   1b. Cápsula em pé = 1.80 m
+  [OK]   2. Tornozelo baixo (y=0.07)
+  [OK]   2b. Joelho entre tornozelo e quadril (y=0.46)
+  [OK]   2c. Quadril na altura humana (y=0.90)
+  [OK]   2d. Ombros acima do quadril (y=1.41)
+  [OK]   2e. Cabeça acima dos ombros (y=1.67)
+  [OK]   3. Ombro articula ao caminhar (max=0.51 rad)
+  [OK]   3b. Cotovelo articula (max=0.81 rad)
+  [OK]   3c. Pulso articula (max=0.10 rad)
+  [OK]   4. Quadril articula (max=0.61 rad)
+  [OK]   4b. Joelho articula (max=0.76 rad)
+  [OK]   4c. Tornozelo articula (max=0.17 rad)
+  [OK]   5. Caminhada normal ≈ 2.50 m/s (obtido 2.50)
+  [OK]   6. Caminhada lenta/furtiva ≈ 1.00 m/s (obtido 1.00)
+  [OK]   7. Corrida ≈ 5.50 m/s (obtido 5.52)
+  [OK]   7b. Estado = Run (Run)
+  [OK]   8. Duração teórica da corrida ≈ 30.9 s (alvo ~30 s)
+  [OK]   8b. Resistência esgota após corrida contínua
+  [OK]   8c. Corrida durou 30.9 s (entre 25 e 35)
+  [OK]   9. Agacha segurando Ctrl (blend=1.00)
+  [OK]   9b. Cápsula reduzida (1.15 m)
+  [OK]   9c. Joelho da frente dobra (-1.35 rad)
+  [OK]   9c2. Joelho de apoio abre para fora (z=0.42 rad)
+  [OK]   9d. Pelve desce (y=0.60)
+  [OK]   10. Volta a ficar em pé ao soltar Ctrl (1.80 m)
+  [OK]   11. Furtivo ativo em pé
+  [OK]   11b. Furtivo não agacha (1.80 m)
+  [OK]   11c. Furtivo reduz velocidade (1.00 m/s)
+  [OK]   12. Furtivo agachado ≈ 0.70 m/s (obtido 0.70)
+  [OK]   13. Agachado (1.80) mais rápido que furtivo agachado (0.70)
+  [OK]   13b. Caminhada agachada ≈ 1.80 m/s
+  [OK]   14. Pulo tira o personagem do chão
+  [OK]   14b. Altura do pulo (1.09 m)
+  [OK]   14c. Aterrissa após o pulo
+  [OK]   15. Parkour médio iniciado
+  [OK]   15b. Passou para o outro lado (1.78 m)
+  [OK]   15c. Braço DIREITO é o de apoio (max=1.50 rad)
+  [OK]   15d. Braço de apoio mais ativo que o outro (R=1.50 > L=0.30)
+  [OK]   15e. Pernas varrem para a ESQUERDA (x=-0.41)
+  [OK]   15f. Aterrissou após o parkour
+  [OK]   16. Personagem fica PENDURADO na cerca
+  [OK]   16b. Fase = hang (hang)
+  [OK]   16c. Dois braços acima ao pendurar (L=2.58 R=2.58 rad)
+  [OK]   16d. Pernas abaixo da cerca (y=0.65)
+  [OK]   16e. Continua pendurado sem input
+  [OK]   16f. Pendurado não se move sozinho
+  [OK]   16g. Segundo Espaço inicia o parkour (fase vault)
+  [OK]   16h. Apoio transfere para o braço direito (2.75 rad)
+  [OK]   16i. Pernas passam para a ESQUERDA (x=-0.42)
+  [OK]   16j. Atravessou para o outro lado (z=-4.97)
+  [OK]   16k. Aterrissou do outro lado
+  [OK]   16l. Pendurado para testar soltura
+  [OK]   16m. Soltou a cerca
+  [OK]   16n. Não subiu ao soltar (caiu)
+  [OK]   17. Não atravessa geometria durante transposição
+  [OK]   17b. Termina apoiado no chão
+  [OK]   18. Obstáculo baixo ≤ 0.65 m (0.55)
+  [OK]   18b. Obstáculo médio em (0.65, 1.20] (1.00)
+  [OK]   18c. Obstáculo alto em (1.20, 3.00] (2.70)
+  [OK]   19. Câmera desce ao agachar (1.42 → 0.99)
+  [OK]   19b. Câmera volta ao levantar (1.41)
+  [OK]   19c. Parado usa distância próxima (0.95 m)
+  [OK]   19c1. Câmera mantém deslocamento discreto sobre o ombro
+  [OK]   19c1b. Enquadramento próximo não depende de ampliar o FOV
+  [OK]   19c1c. Personagem fica 15% à esquerda (proporção 0.35)
+  [OK]   19c1e. Pernas ficam fora da área principal durante caminhada
+  [OK]   19c1d. Câmera completa uma rotação de 360 graus
+  [OK]   19c2. Caminhada normal mantém distância próxima
+  [OK]   19c3. Caminhada furtiva mantém distância próxima
+  [OK]   19c4. Caminhada agachada mantém distância próxima
+  [OK]   19d. Corrida inicia afastamento gradual
+  [OK]   19e. Corrida não salta instantaneamente para o enquadramento distante
+  [OK]   19f. Corrida estabiliza na distância de corpo inteiro (2.20 m)
+  [OK]   19f2. Corrida mantém leve deslocamento à esquerda (proporção 0.45)
+  [OK]   19f3. Cabeça e pés permanecem no enquadramento durante corrida
+  [OK]   19g. Ao parar a corrida, a câmera começa a aproximar gradualmente
+  [OK]   19h. Câmera retorna ao enquadramento próximo (0.95 m)
+  [OK]   19i. Salto amplia temporariamente o enquadramento
+  [OK]   19i1. Salto inicia deslocamento suave (0.37)
+  [OK]   19i2. Salto mantém o perfil de corrida (5% à esquerda)
+  [OK]   19i2b. Salto não afasta mais que a corrida
+  [OK]   19i3. Após aterrissar, restaura o perfil deslocado
+  [OK]   19j. Parkour amplia temporariamente o enquadramento
+  [OK]   19k. Parede limita a distância da câmera
+  [OK]   19l. Câmera recupera a distância quando o obstáculo libera
+  [OK]   19m. Estado parado na água é reconhecido
+  [OK]   19m1. Parado na água mantém o perfil deslocado
+  [OK]   19m2. Natação lenta em movimento usa 5% à esquerda
+  [OK]   19m3. Natação rápida é identificada
+  [OK]   19m4. Natação rápida na superfície usa 5% à esquerda (ratio=0.45)
+  [OK]   19m5. Natação submersa em movimento usa 5% à esquerda
+  [OK]   19m6. Ao reduzir a natação, retorna suavemente ao perfil deslocado
+  [OK]   19m7. Entrada em veículo inicia transição gradual para o centro
+  [OK]   19m8. Veículo parado usa o perfil centralizado
+  [OK]   19m9. Trocar perfil horizontal não altera a distância
+  [OK]   19m9b. Trocar perfil horizontal não altera a altura
+  [OK]   19m10. Saída do veículo inicia retorno gradual
+  [OK]   19m11. Saída do veículo restaura o perfil deslocado
+  [OK]   19n. Perfil deslocado parado em N (0.35)
+  [OK]   19n. Perfil deslocado caminhando em N (0.35)
+  [OK]   19n. Perfil deslocado parado em NE (0.35)
+  [OK]   19n. Perfil deslocado caminhando em NE (0.35)
+  [OK]   19n. Perfil deslocado parado em E (0.35)
+  [OK]   19n. Perfil deslocado caminhando em E (0.35)
+  [OK]   19n. Perfil deslocado parado em SE (0.35)
+  [OK]   19n. Perfil deslocado caminhando em SE (0.35)
+  [OK]   19n. Perfil deslocado parado em S (0.35)
+  [OK]   19n. Perfil deslocado caminhando em S (0.35)
+  [OK]   19n. Perfil deslocado parado em SW (0.35)
+  [OK]   19n. Perfil deslocado caminhando em SW (0.35)
+  [OK]   19n. Perfil deslocado parado em W (0.35)
+  [OK]   19n. Perfil deslocado caminhando em W (0.35)
+  [OK]   19n. Perfil deslocado parado em NW (0.35)
+  [OK]   19n. Perfil deslocado caminhando em NW (0.35)
+  [OK]   19o. Perfil centralizado parado em N (0.50)
+  [OK]   19o. Perfil centralizado caminhando em N (0.50)
+  [OK]   19o. Perfil centralizado parado em NE (0.50)
+  [OK]   19o. Perfil centralizado caminhando em NE (0.50)
+  [OK]   19o. Perfil centralizado parado em E (0.50)
+  [OK]   19o. Perfil centralizado caminhando em E (0.50)
+  [OK]   19o. Perfil centralizado parado em SE (0.50)
+  [OK]   19o. Perfil centralizado caminhando em SE (0.50)
+  [OK]   19o. Perfil centralizado parado em S (0.50)
+  [OK]   19o. Perfil centralizado caminhando em S (0.50)
+  [OK]   19o. Perfil centralizado parado em SW (0.50)
+  [OK]   19o. Perfil centralizado caminhando em SW (0.50)
+  [OK]   19o. Perfil centralizado parado em W (0.50)
+  [OK]   19o. Perfil centralizado caminhando em W (0.50)
+  [OK]   19o. Perfil centralizado parado em NW (0.50)
+  [OK]   19o. Perfil centralizado caminhando em NW (0.50)
+  [OK]   21a. Andar em 8 direções mantém 15% à esquerda
+  [OK]   21b. Correr em 8 direções mantém 5% à esquerda
+  [OK]   21c. Alternar walk↔run mantém a distância entre os dois perfis (sem saltos)
+  [OK]   21d. Pulo no chão usa 5% à esquerda
+  [OK]   21d2. Pulo no chão não afasta mais que a corrida
+  [OK]   21d3. Pular sobre obstáculo não afasta mais que a corrida
+  [OK]   21e. Veículo centraliza o personagem (0.50)
+  [OK]   21e2. Veículo preserva a distância
+  [OK]   21e3. Veículo preserva a altura
+  [OK]   21e4. Sair do veículo restaura 15% à esquerda
+  [OK]   21f. Água parado mantém 15% à esquerda
+  [OK]   21f2. Nadando usa 5% à esquerda
+  [OK]   21g. Girar com a corrida ativa mantém 5% à esquerda
+  [OK]   22. Subiu a calçada andando (0.15 m) sem pular
+  [OK]   22b. Ficou SOBRE a calçada de 0.15 m (y=0.15)
+  [OK]   22c. Permanece apoiado após a subida
+  [OK]   22d. Não flutua acima do degrau (pico=0.13)
+  [OK]   22. Subiu a calçada andando (0.28 m) sem pular
+  [OK]   22b. Ficou SOBRE a calçada de 0.28 m (y=0.28)
+  [OK]   22c. Permanece apoiado após a subida
+  [OK]   22d. Não flutua acima do degrau (pico=0.27)
+  [OK]   23. Subiu a calçada correndo (sem pulo)
+  [OK]   23b. Terminou sobre a calçada correndo
+  [OK]   24. Calçada não é obstáculo de parkour (motivo=sem_obstaculo)
+  [OK]   24b. Subida de calçada não inicia parkour
+  [OK]   24c. Subida de calçada não usa estado de pulo/vault/climb
+  [OK]   25. Desceu da calçada ao chão (y=0.00)
+  [OK]   25b. Aterrissou no chão após descer
+  [OK]   26. Subiu a escada degrau por degrau (degraus=5)
+  [OK]   26b. Alcançou o topo da escada (y=1.44 alvo~1.54)
+  [OK]   26c. Termina apoiado no patamar
+  [OK]   27. Desceu a escada até o chão (y=0.00)
+  [OK]   27b. Aterrissou após descer a escada
+  [OK]   28. Subiu a escada correndo (degraus=5)
+  [OK]   28b. Alcançou o topo correndo
+  [OK]   33. Desceu a escada correndo degrau a degrau (degraus=5)
+  [OK]   33b. Chegou ao chão correndo (y=0.00)
+  [OK]   33c. Termina apoiado após descer correndo
+  [OK]   34. Desceu a escada em sprint (degraus=5)
+  [OK]   34b. Sprint não vira caminhada na descida (mín=5.52 m/s)
+  [OK]   35. Pernas alternam a cada degrau na DESCIDA ([1, 0, 1, 0])
+  [OK]   36. Descida é um degrau por vez (maior queda/frame=0.049 m)
+  [OK]   36b. Contou degraus descidos individualmente (5)
+  [OK]   37. Subida correndo mantém estado Run
+  [OK]   37b. Não troca para Walk ao subir correndo
+  [OK]   38. Corrida mantém ≥88% da velocidade na escada (96%)
+  [OK]   38b. Não ultrapassa a velocidade de corrida (96%)
+  [OK]   39. Subiu a calçada correndo
+  [OK]   39b. Ficou sobre a calçada correndo
+  [OK]   39c. Corrida não desacelera na subida da calçada (mín=5.33)
+  [OK]   39d. Desceu a calçada correndo (assistido)
+  [OK]   39e. Chegou ao chão da calçada
+  [OK]   39f. Corrida não desacelera na descida da calçada (mín=5.53)
+  [OK]   40. Direção preservada na descida (desvio lateral=0.000 m)
+  [OK]   41. Sem travamento entre degraus (frames parados=1, mín=0.27)
+  [OK]   42. Velocidade normal restaurada no plano (5.83 m/s)
+  [OK]   29. Pernas alternam a cada degrau ([1, 0, 1, 0, 1])
+  [OK]   30. Subiu degraus mesmo mudando de direção (degraus=4)
+  [OK]   31. Transpõe a quina da calçada sem ficar preso
+  [OK]   32. Obstáculo de 0,50 m NÃO sobe andando (exige parkour)
+  [OK]   32b. Obstáculo de 0,50 m é reconhecido pelo parkour (kind=low)
+  [OK]   20. HUD tem todos os campos (faltando: [])
+  [OK]   20b. Velocidade da HUD = real (2.50 vs 2.50)
+Verificações: 198 · Falhas: 0
+RESULTADO: TODOS OS TESTES PASSARAM
+WARNING: 32 ObjectDB instances were leaked at exit (run with `--verbose` for details).
+   at: cleanup (core/object/object.cpp:2536)
+ERROR: 14 resources still in use at exit (run with --verbose for details).
+   at: clear (core/io/resource.cpp:822)
+ERROR: 2 RID allocations of type 'PN13RendererDummy14TextureStorage12DummyTextureE' were leaked at exit.
+
+### Validação do cenário (dados + geometria) (tools/validate_scenario.gd)
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+== Validação do cenário experimental (v0.7.0) ==
+  [OK]   ScenarioWorld instanciado e gerado
+  [OK]   1. Cenário 100 × 100 m (área 10000 m²)
+  [OK]   2. Limites em [-50,50] nos dois eixos
+  [OK]   3. Avenida com 100 m de extensão
+  [OK]   4. Rua com 100 m de extensão total (pista 92 m + 2 praças)
+  [OK]   5. Rua com pista de 12 m (4 faixas × 3 m)
+  [OK]   6. Quatro faixas de ~3 m
+  [OK]   7. Calçadas de ~2 m nos dois lados da rua
+  [OK]   8. 2 faixas centrais de circulação + 2 laterais de estacionamento
+  [OK]   9. Avenida com 3 faixas de ~3 m por sentido
+  [OK]   10. Canteiro central de 6 m
+  [OK]   11. Calçada central dentro do canteiro
+  [OK]   12. Ciclovias de ~1,6 m (entre 1,5 e 2 m) nos dois lados do canteiro
+  [OK]   13. Calçadas externas da avenida
+  [OK]   14. Largura total da avenida = 29.0 m
+  [OK]   15. Cruzamento perpendicular (90°)
+  [OK]   16. Cruzamento centralizado na origem
+  [OK]   17. Linha dupla amarela contínua na rua (mesh presente)
+  [OK]   18. Sinalização horizontal branca (faixas, retenção, vagas)
+  [OK]   19. Faixas de pedestres nas quatro aproximações
+  [OK]   20. Semáforos posicionados (4)
+  [OK]   21. Placas de trânsito (8)
+  [OK]   22. Placas PARE nas aproximações apropriadas (2)
+  [OK]   23. Semáforos com indicadores (vermelho/verde)
+  [OK]   24. Residências construídas (16 casas)
+  [OK]   25. Pequenos edifícios residenciais (4)
+  [OK]   26. Proporção ~80% casas (80%)
+  [OK]   27. Casas com recuo/gramado frontal (4.0 m)
+  [OK]   28. Sem muros frontais entre casas (fachadas abertas)
+  [OK]   28b. Peças de casa dentro dos lotes (nenhuma sobre a pista)
+  [OK]   29. Sem sistema de veículos
+  [OK]   30. Sem pedestres/NPCs
+  [OK]   31. Nenhuma geometria de veículo/pedestre no cenário
+  [OK]   32. Contadores de agentes = 0
+  [OK]   33. Paredão de contenção presente
+  [OK]   34. Paredão envolve todo o perímetro de 100 × 100 m
+  [OK]   35. Paredão alto o suficiente (4.0 m)
+  [OK]   36. Corpo de colisão do cenário (89 formas)
+  [OK]   37. Chão do cenário presente (1 tiles)
+  [OK]   38. Chão cobre os 100 × 100 m
+  [OK]   39. Nenhuma malha enterrada abaixo do chão
+  [OK]   40. Postes com altura coerente (7.4 m)
+  [OK]   40b. Postes com braço voltado para a via (32)
+  [OK]   40c. Postes no canteiro central (8)
+  [OK]   41. Geometria organizada em nós controlados (71 draw nodes)
+  [OK]   42. Pisos não projetam sombra própria (acne: 0)
+  [OK]   43. Luminária não bloqueia a própria luz (0)
+  [OK]   56. Relevo do cenário construído
+  [OK]   57. Vias/corredores permanecem planos (height_at=0)
+  [OK]   58. Blocos com relevo (colina máx 1.43 m)
+  [OK]   59. Encostas caminháveis (inclinação máx 32.2° < 46°)
+  [OK]   60. Malhas de relevo instanciadas (4)
+  [OK]   61. Colisão trimesh do relevo (4 shapes)
+  [OK]   62. Plataformas planas das casas (20 pads)
+  [OK]   63. Occlusion culling ativo
+  [OK]   64. Oclusores de prédios (20)
+  [OK]   65. Cenário organizado em 4 setores (4)
+  [OK]   66. LOD por distância (Visibility Range) aplicado
+  [OK]   47. Vegetação distribuída pelo mapa (50 árvores)
+  [OK]   48. Nenhuma árvore dentro de casas/edifícios (0)
+  [OK]   49. Nenhuma árvore sobre pista/calçada (0)
+  [OK]   50. Nenhuma árvore flutuando (0)
+  [OK]   51. Nenhuma árvore enterrada/degenerada (0)
+  [OK]   52. Vegetação com variedade de espécies (4)
+  [OK]   53. Vegetação com variação de tamanho (6 faixas)
+  [OK]   54. Vegetação agrupada em nó dedicado
+  [OK]   55. Copas agrupadas por variante de cor (4 malhas)
+  [OK]   42. Player original preservado
+  [OK]   43. Câmera original preservada
+  [OK]   44. HUD/minimapa preservados
+  [OK]   45. Ciclo dia/noite preservado
+Verificações: 71 · Falhas: 0
+RESULTADO: TODOS OS TESTES PASSARAM
+
+### Validação de runtime do cenário (tools/validate_scenario_runtime.gd)
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+== Validação de runtime do cenário experimental (v0.7.0) ==
+  [OK]   Cenário gerado
+  [OK]   Jogador instanciado
+  [OK]   1. Jogador detecta o chão ao nascer
+  [OK]   2. Jogador repousa sobre a calçada (y=0.15)
+  [OK]   3. Jogador caminha pela calçada (2.4 m)
+  [OK]   4. Permanece sobre a calçada (y=0.15)
+  [OK]   5. Jogador alcança a calçada (x=6.1)
+  [OK]   6. Sobe o meio-fio (y 0.00→0.15)
+  [OK]   7. Casa bloqueia o jogador (x=7.5 < 22)
+  [OK]   8. Paredão contém o jogador no perímetro (x=49.7)
+  [OK]   9. Jogador não cai para fora do cenário
+  [OK]   10. Atravessa a avenida pela faixa de pedestres (19.9 m)
+  [OK]   11. Canteiro central é caminhável
+  [OK]   12. Jogador sobe no canteiro (y=0.15)
+  [OK]   13. Nenhum ponto tem jogador caindo pelo chão (mín y=0.00)
+  [OK]   14. HUD presente
+  [OK]   15. Minimapa presente
+  [OK]   16. Mapa completo presente
+  [OK]   17. Grafo viário com 5 nós
+  [OK]   18. Grafo viário conectado
+  [OK]   19. POIs no mapa (2)
+  [OK]   20. Relógio dia/noite ativo (09:11 · Dia)
+  [OK]   21. Uma luminária por poste, sem luzes extras (32/32)
+  [OK]   21b. Postes no canteiro central (8)
+  [OK]   22. TODOS os postes acesos à noite, juntos (32/32)
+  [OK]   22b. Postes permanecem acesos ao mover o jogador (32/32)
+  [OK]   22c. Postes permanecem acesos ao girar a câmera
+  [OK]   23. TODOS os postes apagados de dia (0)
+  [OK]   23b. Tecla N leva à noite e acende TODOS os postes (21.0h)
+  [OK]   26. Ambiente noturno com piso de legibilidade (0.36)
+Verificações: 30 · Falhas: 0
+RESULTADO: TODOS OS TESTES PASSARAM
+
+### Validação da escala de tempo e ciclo dia/noite (tools/validate_time.gd)
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+== Validação da escala de tempo ==
+  [OK]   TimeConfig carregado de resources/time_config.tres
+  [OK]   Config: 2 s reais por minuto de jogo
+  [OK]   Config: 0.00833 h de jogo por segundo real
+  [OK]   Config: dia completo = 2.880 s reais (48 min)
+  [OK]   1. Após 2 s reais avançou 1 min (0.01667 h)
+  [OK]   2. Após 12 s reais avançou 6 min (0.1000 h)
+  [OK]   3. Após 2 min reais avançou 1 h (1.0000 h)
+  [OK]   4. Após 48 min reais o dia fechou em 24 h (hora=0.00000)
+  [OK]   5. Passos pequenos e um passo grande chegam ao mesmo horário
+  [OK]   7. FPS não altera o resultado (60 FPS 0.01667 ≈ 15 FPS 0.01667)
+  [OK]   6. Pausa interrompe o relógio e ele retoma depois
+  [OK]   8. Frame longo é limitado (sem salto de horas)
+  [OK]   9. Horário salvo e restaurado (18.50 h)
+  [OK]   Ciclo instanciado no mundo
+  [OK]   10. Mundo usa a mesma TimeConfig central
+  [OK]   11. Sol encontrado
+  [OK]   12. Sol mais forte ao meio-dia (1.03) que à meia-noite (0.06)
+  [OK]   13. Cor da luz muda do dia (quente) para a noite (azulada)
+  [OK]   14. Ambiente acompanha o horário (cor muda dia→noite)
+  [OK]   15. HUD possui relógio de horário
+  [OK]   HUD exibe horário correto (13:15 · Dia  ·  Céu limpo)
+  [OK]   16. Hora avança automaticamente no mundo
+Verificações: 22 · Falhas: 0
+RESULTADO: TODOS OS TESTES PASSARAM
+
+### Validação do sistema atmosférico (tools/validate_atmosphere.gd)
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+== Validação do sistema atmosférico ==
+-- Astronomia (cálculo puro) --
+  [OK]   1. Sol nasce no LESTE (+X) — x=1.00
+  [OK]   2. Sol se põe no OESTE (−X) — x=-1.00
+  [OK]   3. Sol alto ao meio-dia — y=0.91
+  [OK]   4. day_factor≈1 ao meio-dia
+  [OK]   5. day_factor≈0 à meia-noite
+  [OK]   6. Elevação solar sobe continuamente até o meio-dia
+  [OK]   7. Lua nova quase sem iluminação (0.00)
+  [OK]   8. Lua cheia plenamente iluminada (1.00)
+  [OK]   9. Apenas quatro fases lunares principais (4)
+  [OK]   9b. Quatro fases principais distintas (nova/crescente/cheia/minguante)
+  [OK]   9c. Nomes das quatro fases corretos
+  [OK]   9d. Crescente com ~20% do disco iluminado (18%)
+  [OK]   9e. Minguante espelha a crescente (18% / 18%)
+-- Catálogo de climas --
+  [OK]   10. Climas diurnos: catálogo enxuto (6)
+  [OK]   11. Climas noturnos: catálogo enxuto (6)
+  [OK]   12. Total de condições enxuto (12)
+  [OK]   12b. Catálogo não é inflado (12 ≤ 14)
+  [OK]   13. Todos os presets têm os campos obrigatórios
+  [OK]   14. Tempestade chove mais que céu limpo
+  [OK]   14b. Céu limpo realmente aberto (cobertura 0.04)
+  [OK]   14c. Parcialmente nublado na faixa do spec (0.48)
+  [OK]   Mundo gerado
+-- Céu procedural --
+  [OK]   15. WorldEnvironment presente
+  [OK]   16. Céu configurado
+  [OK]   17. Céu usa shader procedural (não textura fixa)
+  [OK]   18. Shader atmosférico carregado
+  [OK]   19. Uniform day_factor controlado por script
+  [OK]   20. Fundo = céu procedural
+-- Trajetória solar no mundo --
+  [OK]   21. Sol (DirectionalLight3D) presente
+  [OK]   22. Sol mais forte ao meio-dia (1.03) que à noite (0.06)
+  [OK]   23. Ao amanhecer a luz viaja para OESTE (vem do leste) — x=-0.97
+  [OK]   24. Ao entardecer a luz viaja para LESTE (vem do oeste) — x=0.97
+-- Ciclo lunar --
+  [OK]   25. Luz lunar (MoonLight) presente
+  [OK]   26. Lua cheia ilumina mais (0.18) que lua nova (0.01)
+  [OK]   26b. Luz da Lua decresce com a fase (cheia 0.183 > crescente 0.042 > nova 0.011)
+  [OK]   26c. Lua nova quase não ilumina (0.011 < 25% da cheia 0.183)
+  [OK]   26d. Crescente e minguante iluminam igual (0.042 ≈ 0.042)
+  [OK]   26e. Tamanho da Lua não influencia a luz (0.183 ≈ 0.183)
+  [OK]   26f. Sombras em tempo real da Lua desligadas por padrão
+  [OK]   27. Fase lunar muda entre noites (4 fases distintas em 12 noites)
+  [OK]   27b. Aparência lunar é estável dentro da mesma noite
+  [OK]   27c. Quatro fases equiprováveis (~25%): [86, 104, 113, 97]
+  [OK]   27d. Escala lunar cobre 0.75..5.35 (0.75..5.35)
+  [OK]   27d2. Faixa normal 0.75-1.35 em ~55% (55.1%)
+  [OK]   27d3. Escalas grandes seguem a tabela de pesos
+  [OK]   27d4. Teto de escala respeitado (máx 5.35x)
+  [OK]   27e. Tamanho independe da fase (cheia varia 0.75..5.35)
+  [OK]   27f. Semente lunar altera a sequência (43/60 noites)
+  [OK]   27g. Texturas da Lua presentes (albedo + heightmap)
+  [OK]   27h. Albedo em alta resolução (1024x1024)
+  [OK]   27i. Saturação da Lua <= 8% (7.7%)
+  [OK]   27j. Albedo máximo <= 85% do branco (207/255)
+  [OK]   27k. Earthshine ~0: lado escuro = céu (0.000)
+  [OK]   27k2. Inclinação padrão em 30-50° (40°)
+  [OK]   27l. Lado iluminado definido por hemisfério (-1)
+  [OK]   27m. Vetor-luz com inclinação (theta) aplicada
+  [OK]   27n. L.y usa sinA>=0 → lado iluminado sempre para BAIXO
+  [OK]   27o. Basis do disco usa a direita da TELA (sem espelhar textura)
+  [OK]   27o2. Composição por alpha pré-multiplicado (lado escuro = céu)
+  [OK]   27o3. Terminador com normal suave (sem pontilhado do heightmap)
+  [OK]   27o4. Halo direcional (só lado iluminado, sem anel circular)
+  [OK]   27p. Lua cheia ilumina o disco inteiro (100%)
+  [OK]   27q. Lua nova não ilumina o disco (0%)
+  [OK]   27r. Crescente ~18% do disco (18%)
+  [OK]   27s. Minguante espelha a crescente (18% vs 18%)
+  [OK]   27t. Crescente iluminada EMBAIXO à ESQUERDA (y=-0.45)
+  [OK]   27t2. Minguante iluminada EMBAIXO à DIREITA (y=-0.45)
+  [OK]   27t3. Fração iluminada independe de theta (0°: 18% · 50°: 18%)
+-- Climas diurnos --
+  [OK]   28. Todos os 6 climas diurnos aplicados
+-- Climas noturnos --
+  [OK]   29. Todos os 6 climas noturnos aplicados
+-- Transições graduais --
+  [OK]   30. Transição não é abrupta (0.04→0.04)
+  [OK]   31. Transição converge para o alvo (0.97)
+-- Relâmpagos e chuva --
+  [OK]   32. Sistema de efeitos presente
+  [OK]   33. Tempestade produz relâmpagos (flash máx 1.16)
+  [OK]   34. Tempestade produz chuva (partículas ativas)
+  [OK]   35. Céu limpo desliga a chuva
+-- Superfícies molhadas --
+  [OK]   36. Asfalto fica mais liso na chuva (0.96→0.41)
+  [OK]   37. Asfalto escurece quando molhado (0.25→0.19)
+-- Noite jogável --
+  [OK]   38. Ambiente noturno mantém piso de legibilidade em tempestade (0.36)
+  [OK]   38b. Ambiente noturno reduzido (0.36 <= 0,45; antes era 0,70)
+  [OK]   38c. Ambiente noturno frio/azulado (B 0.25 > R 0.14)
+  [OK]   38d. Color grade não superexpõe a noite (1.00)
+  [OK]   39. Iluminação pública ligada na tempestade noturna (32)
+  [OK]   40. Sinalização branca mantém retrorrefletividade à noite
+-- Sistemas existentes preservados --
+  [OK]   41. HUD presente
+  [OK]   42. Minimapa presente
+  [OK]   43. Mapa completo presente
+  [OK]   44. Grafo viário/GPS intacto (5 nós)
+  [OK]   45. Jogador presente
+  [OK]   46. Câmera do jogador ativa
+  [OK]   HUD exibe horário e clima (14:30 · Dia  ·  Tempestade noturna)
+  [OK]   47. Movimentação funciona com o novo sistema (1.0 m)
+-- Refinamento visual (color grade, bloom, raios, postes) --
+  [OK]   48. Color grading (pós-processo) presente
+  [OK]   49. Saturação global reduzida (0.81 < 1.0)
+  [OK]   50. Verde dessaturado individualmente (0.88)
+  [OK]   51. Noite com grade azulado (temp -0.04)
+  [OK]   52. Bloom (glow) habilitado
+  [OK]   53. Tonemap filmico (preserva altas-luzes)
+  [OK]   54. Saturação do Environment neutra (grade controla)
+  [OK]   55. God rays ativos no céu (0.12)
+  [OK]   56. De dia a rampa global do relé é 0 (0.000)
+  [OK]   56b. Relé tem FADE (após 1 frame: 0.009, longe de 1)
+  [OK]   57. Rampa global chega a 1 à noite (1.000)
+  [OK]   57b. Luz dinâmica com energia plena à noite (6.1)
+  [OK]   58. Halos luminosos por poste (32)
+  [OK]   58b. Halo sem transparência por alpha (Compatibility ignora alpha em ADD)
+  [OK]   58c. Halo com falloff radial no RGB (borda escura, centro claro)
+  [OK]   58d. Halo não recebe névoa (evita contorno quadrado do billboard)
+  [OK]   58e. Falloff do halo fecha antes da borda do quad (moldura RGB 0)
+  [OK]   59. Vegetação agrupada em nó dedicado
+  [OK]   59b. Malha de copas presente
+  [OK]   60. Copas com normais variadas (smooth, 1428 dirs)
+  [OK]   60b. Copas com variação de tonalidade (4 variantes)
+  [OK]   64. Sombras de poste desligadas por padrão (constante)
+  [OK]   64b. Nenhuma luminária projeta sombra (0)
+  [OK]   65. TODAS as luminárias com luz real, sem pool (32/32)
+  [OK]   65b. Nenhuma luminária fica de fora por distância (32)
+  [OK]   66. Halos dos postes respeitam a profundidade (0 ignoram)
+  [OK]   66b. Cor da luz dos postes é branca/fria ((0.93, 0.96, 1.0, 1.0))
+  [OK]   66c. Poça no chão é branca/fria ((0.12, 0.12, 0.127, 1.0))
+  [OK]   66d. Halo é branco/frio ((0.93, 0.96, 1.0, 1.0))
+  [OK]   66e. Bulbo emissivo é branco/frio ((0.93, 0.96, 1.0, 1.0))
+  [OK]   66f. Bulbo aceso junto com o relé (energia 4.0)
+  [OK]   67. Relé fotoelétrico em estado NOTURNO (ligado)
+  [OK]   67a. TODAS as poças acesas juntas (32/32)
+  [OK]   67e. Poças idênticas em qualquer posição (visual não depende do LOD; apagadas=0)
+  [OK]   67f. Rampa do relé em 1,0 (referência para os -15%)
+  [OK]   67g. Luz real calibrada para o alvo de -15% (6.10)
+  [OK]   67h. Poça é REALCE suave sobre a luz real (0.120)
+  [OK]   67i. Nenhuma luz real apagada em qualquer posição (0)
+  [OK]   67j. Energia idêntica em todas as luzes reais (sem LOD)
+  [OK]   68. Tabela de limiares de nuvem presente (calibrada por quantis)
+  [OK]   68b. Limiar de nuvem vem da tabela, não de mix() linear
+  [OK]   68c. Máscara de agrupamento quebrada removida
+  [OK]   68d. Hack de cumulonimbus (max com cov) removido — campo único
+  [OK]   68e. Tabela de limiares é monotônica decrescente (21 nós)
+  [OK]   68f. Limiar cobre a faixa real do campo (0.90 → -0.22)
+  [OK]   68g. Nó de cobertura 1.0 abaixo do campo (Nublado sem vãos azuis)
+  [OK]   68h. Nó de cobertura 0.05 acima do campo (Céu limpo sem nuvem)
+  [OK]   69. 'clear' envia cloud_coverage=0.04 ao shader (0.04)
+  [OK]   69. 'partly_cloudy' envia cloud_coverage=0.48 ao shader (0.48)
+  [OK]   69. 'overcast' envia cloud_coverage=0.97 ao shader (0.97)
+  [OK]   69. 'rain' envia cloud_coverage=1.00 ao shader (1.00)
+  [OK]   69. 'fog' envia cloud_coverage=0.30 ao shader (0.30)
+  [OK]   69. 'storm' envia cloud_coverage=1.00 ao shader (1.00)
+  [OK]   69b. Parcial na faixa do spec (0.40–0.55): 0.48
+  [OK]   69c. Nublado na faixa do spec (0.95–1.0): 0.97
+  [OK]   69d. Chuva em cobertura 1.0: 1.00
+  [OK]   69e. Céu limpo na faixa do spec (0–0.10): 0.04
+  [OK]   70. Halo solar em três escalas (núcleo, aureola, brilho largo)
+  [OK]   70b. Disco solar com limb darkening (borda mais escura)
+  [OK]   70c. Disco solar com granulação sutil (não é vetor perfeito)
+  [OK]   70d. Cor do Sol esquenta conforme a elevação cai (elev_t)
+  [OK]   70e. Branco do núcleo reduzido (disco não é mais chapado)
+  [OK]   70f. Cor do Sol baixo é quente (r=0.84 > b=0.68)
+  [OK]   71. Nuvens amostram textura de ruído (não fbm por pixel)
+  [OK]   71b. Textura com filtro trilinear (mipmaps, sem serrilhado)
+  [OK]   71c. Textura com repeat (projeção planar cresce sem limite)
+  [OK]   71d. Ruído procedural pesado removido do caminho por pixel
+  [OK]   72. Camada alta/cirros DESLIGADA (origem das listras diagonais)
+  [OK]   72b. Nenhuma segunda camada desenhada (uma camada só)
+  [OK]   72c. Sem estiramento anisotrópico >1.5:1 (listras)
+  [OK]   72d. Erosão só nas BORDAS (multiplicada por 1 - shape)
+  [OK]   72e. Volume por amostra deslocada na direção do Sol
+  [OK]   72f. Segunda amostra de luz no preset Alto
+  [OK]   72g. Fade da camada junto ao horizonte (0.04 → 0.22)
+  [OK]   72h. Borda prateada nas nuvens próximas ao Sol
+  [OK]   74. Céu tem mistura explícita de neblina (disable_fog impede a nativa)
+  [OK]   74b. Cor da fog vem de uniform (mesma fonte que pinta o cenário)
+  [OK]   74c. Nuvens perdem contraste na neblina (ficam quase invisíveis)
+  [OK]   74d. Mistura final aplicada ao céu inteiro (Sol/Lua inclusos)
+  [OK]   74e. Neblina mais densa no horizonte (apaga a emenda com o cenário)
+  [OK]   74f. Preset de Neblina com fog alto (0.80) para o céu fechar
+  [OK]   74g. Peso da neblina no céu na faixa do spec (0.70–0.85): 0.80
+  [OK]   74h. Céu limpo sem neblina no céu (0.00)
+  [OK]   73. Disco solar de 2 graus de diâmetro aparente
+  [OK]   73b. Disco com intensidade HDR (>1 antes do tonemap, sem saturar)
+  [OK]   73c. Aura em duas camadas (interna + externa)
+  [OK]   73d. Céu clareia ao redor do Sol (lobo ESTREITO, não lava o quadro)
+  [OK]   73e. Disco oculto por nuvem espessa (curva dura de oclusão)
+  [OK]   73f. Oclusão do Sol por nuvens aplicada no shader
+  [OK]   75. HDR do disco contido (não satura o limb darkening)
+  [OK]   75b. Limb darkening profundo (disco tem gradiente, não é chapado)
+  [OK]   75c. Aura externa CONTIDA (cai a ~2% em 8°)
+  [OK]   75d. Clareamento do céu com lobo estreito (~20°)
+  [OK]   75e. Pico do disco acima do limiar de bloom (2.60 > 1.25)
+  [OK]   73g. Cor laranja-avermelhada perto do horizonte
+  [OK]   73h. Halo antigo de peso 0.055 removido
+  [OK]   67b. Nenhuma luz de poste sem poste correspondente (0)
+  [OK]   67c. Luz de preenchimento do cruzamento removida
+  [OK]   67d. Uma poça barata por luminária (32/32)
+  [OK]   68. Preset Econômico mantém Sol/Lua simples (0.00)
+  [OK]   69. Preset Alto liga detalhe de Sol/Lua (1.00)
+  [OK]   70. Sombras de poste desligadas em TODOS os presets (eco=0, alto=0)
+  [OK]   71. Preset Alto liga a vegetação refinada (eco=0, alto=1)
+  [OK]   72. Luzes de poste com viés configurado (headless: só config)
+  [OK]   73. Sombras de poste desligadas por padrão (ver comentário do arquivo)
+Verificações: 197 · Falhas: 0
+RESULTADO: TODOS OS TESTES PASSARAM
+
+### Validação gráfica da oclusão dos postes (tools/validate_occlusion.gd)
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+== Validação gráfica da oclusão dos postes ==
+  [SKIP] headless: sem framebuffer para medir pixels
+RESULTADO: PULADO (headless)
+
+>>> SUCESSO: todos os testes passaram.

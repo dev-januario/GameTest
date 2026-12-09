@@ -68,16 +68,20 @@ func _initialize() -> void:
 func _sample(label: String) -> void:
 	for i in 60:
 		await process_frame
-	var fps_total := 0.0
+	var fps_samples: Array[float] = []
 	var draws_total := 0.0
 	var prims_total := 0.0
-	var samples := 60
+	var samples := 90
 	for i in samples:
 		await process_frame
-		fps_total += Performance.get_monitor(Performance.TIME_FPS)
+		fps_samples.append(Performance.get_monitor(Performance.TIME_FPS))
 		draws_total += Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)
 		prims_total += Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)
-	var fps := fps_total / float(samples)
+	# MEDIANA (robusta a picos de carga externa da máquina) + p10 (pior caso).
+	fps_samples.sort()
+	var median := fps_samples[fps_samples.size() / 2]
+	var p10 := fps_samples[int(float(fps_samples.size()) * 0.10)]
 	var draws := draws_total / float(samples)
 	var prims := prims_total / float(samples)
-	print("PERF %-8s fps=%.1f draws=%.0f prims=%.0f" % [label, fps, draws, prims])
+	print("PERF %-8s fps=%.1f (mediana) p10=%.1f draws=%.0f prims=%.0f" % [
+		label, median, p10, draws, prims])

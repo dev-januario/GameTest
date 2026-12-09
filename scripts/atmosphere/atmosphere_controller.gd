@@ -740,10 +740,12 @@ func _apply_wetness(wp: Dictionary, delta: float) -> void:
 		var base_albedo: Color = entry["albedo"]
 		var base_rough: float = entry["roughness"]
 		var base_metal: float = entry["metallic"]
-		# Molhado: escurece e fica mais liso (reflexos), sem virar espelho.
-		mat.albedo_color = base_albedo.darkened(_wetness * 0.28)
-		mat.roughness = lerpf(base_rough, base_rough * 0.45, _wetness)
-		mat.metallic = lerpf(base_metal, 0.25, _wetness)
+		# Molhado: escurece, fica mais liso e um pouco metálico. Com SSR ligado
+		# (Forward+), a rugosidade baixa faz o asfalto REFLETIR os postes e o céu
+		# — o efeito de "rua molhada" real, sem virar espelho.
+		mat.albedo_color = base_albedo.darkened(_wetness * 0.30)
+		mat.roughness = lerpf(base_rough, base_rough * 0.32, _wetness)
+		mat.metallic = lerpf(base_metal, 0.30, _wetness)
 
 
 func _apply_rain(wp: Dictionary) -> void:

@@ -1,23 +1,25 @@
-# MyGameMyLife — v1.0 · Refinamento Atmosférico, Astronômico, Iluminação e Vegetação
+# MyGameMyLife — v2.0 · Evolução Gráfica (Forward+ · Preset ULTRA)
 
 Protótipo de mundo aberto 3D, single-player, câmera em terceira pessoa.
-**Godot 4.x + GDScript + renderer Compatibility** (roda em PCs básicos).
+**Godot 4.x + GDScript + renderer Forward+ (Vulkan)** — fallback mobile em Compatibility.
 
-> **Escopo atual: v1.0 — Refinamento de céu, Sol, Lua, nuvens, iluminação
-> pública e vegetação.** Correção de defeitos da v0.9.0 sem reconstruir nada:
-> os postes usam pool de luzes reais com poças baratas (sem "luz inventada" e
-> sem faixas no chão), a noite fica de fato escura e a luz da Lua acompanha a
-> fase,
-> a Lua tem **quatro fases** com textura/crateras e iluminação coerente, as
-> nuvens ganham formas orgânicas em quatro morfologias, o Sol deixa de ser uma
-> esfera branca e a vegetação é revisada em todo o mapa (sem árvores dentro de
-> casas) com geometria mais orgânica. **Os aprimoramentos ficam restritos ao
-> preset ALTO.** **Preservado integralmente:** movimentação, câmera, HUD,
-> minimapa, mapa, GPS, ciclo dia/noite, clima, color grading, colisões e o
-> cenário.
+> **Escopo atual: v2.0 — Evolução gráfica.** O renderer passou de
+> `gl_compatibility` para **Forward+**, liberando **SSAO, SSR e névoa
+> volumétrica** reais. Os materiais ganharam **normal maps** procedurais
+> (PBR), as superfícies molhadas passam a **refletir** postes e céu, as
+> **fachadas** ganharam profundidade geométrica real (soco, cornija, faixas de
+> pavimento, pilastras, batentes, calhas e sacadas com guarda-corpo) e as
+> praças verdes ganharam **relevo real com colisão** (colinas caminháveis).
+> A qualidade é **fixa no preset ULTRA** — não há menu/atalho de troca.
+> O chão deixou de ser fragmentado em tiles (Forward+ é clustered): **~51 nós
+> de desenho / ~240 draw calls**.
 >
-> Relatório completo: [`docs/RELATORIO-refinamento-v1.md`](docs/RELATORIO-refinamento-v1.md)
-> · Capturas: [`docs/capturas/`](docs/capturas/)
+> **Preservado integralmente:** movimentação, câmera, HUD, minimapa, mapa,
+> GPS, ciclo dia/noite, clima, fases da Lua, céu/Sol/nuvens e a iluminação
+> noturna (32 luzes reais + poças).
+>
+> Relatório completo: [`docs/RELATORIO-evolucao-grafica-v2.md`](docs/RELATORIO-evolucao-grafica-v2.md)
+> · Capturas: [`docs/capturas/v2-ultra/`](docs/capturas/v2-ultra/)
 
 ---
 
@@ -25,7 +27,8 @@ Protótipo de mundo aberto 3D, single-player, câmera em terceira pessoa.
 
 - **Godot 4.x** (testado com **4.7.2 stable**).
   - Neste ambiente: `~/.local/share/godot-bin/Godot_v4.7.2-stable_linux.x86_64`.
-- Linux, Windows ou macOS. GPU integrada é suficiente (Compatibility / OpenGL).
+- Linux, Windows ou macOS. GPU com Vulkan (Forward+). Em GPU sem Vulkan, o
+  fallback mobile roda em Compatibility (sem SSAO/SSR/névoa volumétrica).
 
 ## Como executar
 

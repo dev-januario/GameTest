@@ -19,8 +19,8 @@ func _initialize() -> void:
 	_check(ResourceLoader.exists(MAIN_SCENE), "Main.tscn existe")
 	_check(ProjectSettings.get_setting("application/run/main_scene", "") == MAIN_SCENE,
 		"Main.tscn é a cena principal")
-	_check(ProjectSettings.get_setting("rendering/renderer/rendering_method", "") == "gl_compatibility",
-		"renderer = gl_compatibility")
+	_check(ProjectSettings.get_setting("rendering/renderer/rendering_method", "") == "forward_plus",
+		"renderer = forward_plus")
 	_check(ResourceLoader.exists("res://scenes/player/Player.tscn"), "Player.tscn existe")
 
 	var main: Node = load(MAIN_SCENE).instantiate()
