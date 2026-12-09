@@ -23,6 +23,8 @@ var dirt: StandardMaterial3D
 var bike_lane: StandardMaterial3D
 var concrete: StandardMaterial3D
 var concrete_dark: StandardMaterial3D
+## Interior (fundo/paredes) das bocas de lobo: bem escuro, lê como vazio.
+var drain_void: StandardMaterial3D
 var wall: StandardMaterial3D
 var marking_white: StandardMaterial3D
 var marking_yellow: StandardMaterial3D
@@ -83,6 +85,8 @@ func ensure_built() -> void:
 	bike_lane = _tex(Color(0.470, 0.150, 0.115), 0.94, TextureFactory.concrete(), 0.30, 0.0, "concrete")
 	concrete = _tex(Color(0.620, 0.610, 0.585), 0.94, TextureFactory.concrete(), 0.34, 0.0, "concrete")
 	concrete_dark = _tex(Color(0.480, 0.475, 0.460), 0.94, TextureFactory.concrete(), 0.34, 0.0, "concrete")
+	# Fundo das bocas de lobo: quase preto e áspero (lê como profundidade).
+	drain_void = _mat(Color(0.085, 0.085, 0.090), 0.98)
 	wall = _tex(Color(0.585, 0.575, 0.550), 0.95, TextureFactory.concrete(), 0.28, 0.0, "concrete")
 
 	# Tinta de sinalização horizontal. Continua sendo TINTA sobre asfalto (não

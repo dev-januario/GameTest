@@ -4,12 +4,16 @@ class_name ScenarioTerrain
 ##
 ## Modelo "graded terrain" (como uma cidade de verdade):
 ##  • As VIAS, CALÇADAS, CANTEIRO e PRAÇAS de encerramento são o piso
-##    GRADUADO — permanecem planas em y=0 (é a referência de nível da rua).
-##  • Os QUADRANTES (blocos) recebem relevo suave (colinas ≤ ~1,8 m) com
-##    transição suave a partir da via (0 m). Inclinação sempre < ~25°, bem
-##    abaixo do `floor_max_angle` (46°), então tudo é caminhável.
+##    GRADUADO — permanecem planas em y=0 (referência de nível da rua).
+##  • Os QUADRANTES (blocos) recebem relevo suave (colinas ≤ ~1,8 m). Na BORDA
+##    do bloco o terreno encontra a CALÇADA na cota do topo dela (CURB_H), de
+##    modo que o gramado do quintal fica FLUSH com o cimento (sem degrau nem
+##    fresta de grama sob a calçada); da borda para dentro, sobe as colinas.
 ##  • Cada CASA fica sobre uma PLATAFORMA plana (pad) na altura local do
-##    relevo; a fundação desce até y=0 para cobrir o desnível. Nada flutua.
+##    relevo; a fundação desce até o chão. Nada flutua.
+##
+## Inclinação sempre < ~30°, bem abaixo do `floor_max_angle` (46°), então tudo
+## é caminhável.
 ##
 ## FONTE ÚNICA de altura: a MALHA do terreno, a COLISÃO (`ConcavePolygonShape3D`)
 ## e o posicionamento de árvores/casas consultam `height_at()`.
@@ -24,6 +28,10 @@ const EDGE_RAMP := 3.0
 const PAD_BLEND := 1.6
 ## Folga abaixo do solo no perímetro da malha (evita costura com o gramado).
 const SKIRT := 0.08
+## Rebaixo da borda do bloco em relação ao topo da calçada (m). Evita que a
+## malha do terreno fique EXATAMENTE coplanar com a laje de concreto na borda
+## do quarteirão (z-fighting com aparência de faixa de grama).
+const EDGE_SINK := 0.012
 
 ## Blocos (quadrantes) que recebem relevo. Os corredores viários ficam planos.
 var blocks: Array[Rect2] = []
@@ -83,22 +91,29 @@ func normal_at(p: Vector2) -> Vector3:
 
 
 ## Altura do relevo num bloco, com rampa suave nas bordas (junto à via).
+##
+## IMPORTANTE: na BORDA do bloco (junto à calçada) a altura é `CURB_H` (o topo
+## da calçada), NÃO 0. Assim o quintal/gramado fica FLUSH com o cimento da
+## calçada (mesma cota de calçada), sem degrau nem fresta de grama aparecendo
+## "embaixo" do concreto. Da borda para dentro, sobe as colinas.
 func _block_height(p: Vector2) -> float:
 	var q := _block_of(p)
 	if q.size == Vector2.ZERO:
-		return 0.0
+		return ScenarioPlan.CURB_H
 	var dx := minf(p.x - q.position.x, q.end.x - p.x)
 	var dz := minf(p.y - q.position.y, q.end.y - p.y)
 	var d_edge := minf(dx, dz)
 	var edge := smoothstep(0.0, EDGE_RAMP, d_edge)
-	return _hill(p) * edge
+	return (ScenarioPlan.CURB_H - EDGE_SINK) + _hill(p) * edge
 
 
-## Campo de colinas suave (ruído de valor de baixa frequência).
+## Campo de colinas suave (ruído de valor de baixa frequência). A amplitude é
+## limitada para que `CURB_H + hill ≤ MAX_HEIGHT` (a cota máxima total).
 func _hill(p: Vector2) -> float:
 	var n := _vnoise(p * 0.055)
 	var n2 := _vnoise(p * 0.13 + Vector2(31.0, 17.0))
-	return (0.30 + 0.70 * n) * (0.75 + 0.25 * n2) * MAX_HEIGHT * 0.92
+	var amp := maxf(0.0, MAX_HEIGHT - ScenarioPlan.CURB_H)
+	return (0.30 + 0.70 * n) * (0.75 + 0.25 * n2) * amp * 0.92
 
 
 ## Influência (0..1) de uma plataforma de casa num ponto (1 = platô plano).
@@ -187,10 +202,17 @@ func _build_patch(pr: Rect2) -> Dictionary:
 			var z := minf(pr.position.y + float(iz) * CELL, pr.end.y)
 			var p := Vector2(x, z)
 			var h := height_at(p)
+			# Borda do bloco: o terreno encontra a calçada na MESMA cota do topo
+			# dela (CURB_H). Assim o gramado fica flush com o concreto, sem
+			# degrau e sem fresta de grama sob a calçada.
 			var dx := minf(x - pr.position.x, pr.end.x - x)
 			var dz := minf(z - pr.position.y, pr.end.y - z)
-			if minf(dx, dz) < 0.5:
-				h = -SKIRT
+			# O terreno encontra a calçada na cota do topo dela. Fica alguns
+			# milímetros ABAIXO para não ser coplanar com a laje da calçada
+			# (mesma cota = z-fighting: faixas de grama piscando sob o
+			# concreto na borda do bloco).
+			if minf(dx, dz) < 0.01:
+				h = ScenarioPlan.CURB_H - EDGE_SINK
 			verts.append(Vector3(x, h, z))
 			normals.append(normal_at(p))
 			uvs.append(Vector2(x, z) * 0.25)

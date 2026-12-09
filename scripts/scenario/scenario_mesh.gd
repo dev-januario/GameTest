@@ -50,6 +50,36 @@ func quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
 	tri(a, c, d)
 
 
+## Quadrilátero com a normal FORÇADA a apontar para `outward`.
+##
+## Existe porque `commit()` usa `(c-a).cross(b-a)` (o NEGATIVO do produto
+## vetorial padrão) como normal. Escrever a ordem dos vértices "no olho" é
+## frágil: basta trocar o sinal de um eixo para a face ficar virada para dentro
+## do sólido e desaparecer no backface culling — foi exatamente a causa da
+## "faixa verde" entre asfalto e calçada (as faces verticais do meio-fio e da
+## laje estavam invertidas, deixando ver o gramado atrás).
+##
+## Aqui a ordem é escolhida em TEMPO DE EXECUÇÃO a partir da normal desejada,
+## então a face nunca fica invertida, independentemente de como o perfil foi
+## percorrido.
+func quad_facing(a: Vector3, b: Vector3, c: Vector3, d: Vector3,
+		outward: Vector3) -> void:
+	var n := (c - a).cross(b - a)
+	if n.dot(outward) < 0.0:
+		quad(d, c, b, a)
+	else:
+		quad(a, b, c, d)
+
+
+## "Fita" vertical (parede) entre duas arestas verticais a→b (em XZ), do nível
+## `y0` ao `y1`, com a normal horizontal apontando para `outward` (Vector2 em XZ).
+func wall(a: Vector2, b: Vector2, y0: float, y1: float, outward: Vector2) -> void:
+	quad_facing(
+		Vector3(a.x, y0, a.y), Vector3(b.x, y0, b.y),
+		Vector3(b.x, y1, b.y), Vector3(a.x, y1, a.y),
+		Vector3(outward.x, 0.0, outward.y))
+
+
 ## Quadrilátero horizontal voltado para cima, dado o retângulo XZ e a altura y.
 func quad_up(x0: float, z0: float, x1: float, z1: float, y: float) -> void:
 	var p00 := Vector3(x0, y, z0)

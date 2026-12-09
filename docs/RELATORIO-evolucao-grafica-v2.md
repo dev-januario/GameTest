@@ -91,6 +91,29 @@ Movimentação, corrida/caminhada, animações, câmera 3ª pessoa, escadas/step
 
 ---
 
+## 5b. Correção: grama aparecendo sob o cimento da calçada (v2.2)
+
+**Sintoma (reportado com imagem):** uma faixa verde de grama aparecia "embaixo" do
+concreto da calçada, na junta entre a calçada e o quintal.
+
+**Causa:** o relevo dos blocos descia para `y = 0` na borda do bloco (com uma
+"saia" de −0,08 m) e o chão de grama global fica em −0,10 m, enquanto o topo da
+calçada está em `CURB_H = 0,15 m`. Resultado: um degrau de 15 cm com o gramado
+15 cm **abaixo** do cimento — lido como grama "sob" a calçada.
+
+**Correção (`scenario_terrain.gd`):** a borda do bloco agora encontra a calçada
+na **mesma cota do topo dela** (`CURB_H`), e sobe suavemente para dentro
+(`_block_height = CURB_H + _hill()·edge`). O gramado do quintal fica **flush**
+com o cimento; o vão vertical é fechado pela face lateral da própria laje
+(`_slab`), não por um buraco no terreno. A amplitude das colinas passou a ser
+`MAX_HEIGHT − CURB_H`.
+
+**Verificação:** raycast transversal mostra `x=6..8 → 0,15` (calçada) e
+`x=8 → 0,15` (borda do bloco) subindo para `0,20 → 0,47` adiante; o mesmo na
+avenida. Captura em 3ª pessoa confirma a ausência da faixa verde. 7 suítes verdes.
+
+---
+
 ## 6. Pendências resolvidas (v2.1)
 
 As três pendências da v2.0 foram **implementadas e validadas**:

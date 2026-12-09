@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
-# Roda toda a validação automatizada do projeto (headless, sem abrir janela).
+# Roda toda a validação automatizada do projeto.
 #
 # Uso:
 #   ./run_tests.sh
 #
-# Executa seis conjuntos:
+# Executa sete conjuntos:
 #   1. tools/validate_project.gd           — fundação (cena, física, colisão, HUD)
 #   2. tools/validate_movement.gd          — módulo de movimentação (arena)
 #   3. tools/validate_scenario.gd          — cenário 100x100 (dados + geometria)
 #   4. tools/validate_scenario_runtime.gd  — física do cenário em execução
 #   5. tools/validate_time.gd              — escala de tempo e ciclo dia/noite
 #   6. tools/validate_atmosphere.gd        — céu, sol, lua, clima, chuva
+#   7. tools/validate_occlusion.gd         — oclusão dos postes (GRÁFICO)
+#
+# As suítes 1–6 rodam em --headless. A suíte 7 mede pixels de um shadow map e
+# por isso precisa de framebuffer real: ela roda sem --headless quando existe
+# DISPLAY/WAYLAND_DISPLAY e cai em headless (reportando PULADO) caso contrário.
 #
 # Os testes do gerador antigo de 25 km² ficam em tools/legacy_city/ e NÃO fazem
 # parte da suíte atual (o cenário experimental substituiu aquele mapa).
@@ -52,6 +57,28 @@ run_suite() {
         return $status
 }
 
+# Suíte GRÁFICA: precisa de framebuffer real (mede pixels do shadow map).
+# Roda sem --headless quando há display; em ambiente sem display cai no
+# headless, que apenas reporta PULADO (não conta como falha).
+run_gfx_suite() {
+        local script="$1"
+        local label="$2"
+        local log
+        log="$(mktemp)"
+        echo ""
+        if [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
+                echo "### $label ($script) [framebuffer real]"
+                "$GODOT_BIN" --path . --script "$script" >"$log" 2>&1
+        else
+                echo "### $label ($script) [headless: sem display, será PULADO]"
+                "$GODOT_BIN" --headless --path . --script "$script" >"$log" 2>&1
+        fi
+        local status=$?
+        grep -vE "$FILTER" "$log" | grep -vE "^\s*$"
+        rm -f "$log"
+        return $status
+}
+
 STATUS=0
 run_suite tools/validate_project.gd "Validação da fundação" || STATUS=1
 run_suite tools/validate_movement.gd "Validação da movimentação" || STATUS=1
@@ -59,7 +86,7 @@ run_suite tools/validate_scenario.gd "Validação do cenário (dados + geometria
 run_suite tools/validate_scenario_runtime.gd "Validação de runtime do cenário" || STATUS=1
 run_suite tools/validate_time.gd "Validação da escala de tempo e ciclo dia/noite" || STATUS=1
 run_suite tools/validate_atmosphere.gd "Validação do sistema atmosférico" || STATUS=1
-run_suite tools/validate_occlusion.gd "Validação gráfica da oclusão dos postes" || STATUS=1
+run_gfx_suite tools/validate_occlusion.gd "Validação gráfica da oclusão dos postes" || STATUS=1
 
 echo ""
 if [[ $STATUS -eq 0 ]]; then

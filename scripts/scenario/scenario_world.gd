@@ -84,6 +84,10 @@ func generate() -> void:
 	var atmo_cfg := load("res://resources/atmosphere_config.tres") as AtmosphereConfig
 	atmosphere.setup(sun, we.environment if we != null else null, kit, atmo_cfg)
 	atmosphere.bind_day_night(day_night)
+	# A infraestrutura viária reage à chuva: a água corre pela sarjeta
+	# até as bocas de lobo. Ligado por sinal para não custar nada em tempo
+	# seco.
+	atmosphere.wetness_changed.connect(_on_wetness_changed)
 	day_night.bind_atmosphere(atmosphere)
 
 	# 4b) Iluminação dos postes (relé fotoelétrico global + pool de luz real).
@@ -129,6 +133,13 @@ func generate() -> void:
 
 	_report(1.0, "Pronto")
 	city_ready.emit(data)
+
+
+## Reage à mudança de molhagem: liga/atualiza o escoamento da sarjeta.
+func _on_wetness_changed(value: float) -> void:
+	if builder == null:
+		return
+	builder.update_gutter_flow(value)
 
 
 ## Detalhe da vegetação no build. O jogo roda SEMPRE em ULTRA, então a

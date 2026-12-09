@@ -65,6 +65,61 @@ const CURB_H := 0.15          # altura do meio-fio / calçada / canteiro
 const WALL_H := 4.0           # altura do paredão de contenção
 const WALL_T := 1.0           # espessura do paredão
 
+# ------------------------------------------------ Meio-fio e sarjeta -------
+#
+# O meio-fio é um VOLUME de concreto, não uma faixa pintada. O perfil
+# transversal (ver `curb_profile()`) é, do asfalto para a calçada:
+#
+#   SARJETA (pano de concreto) → FACE do meio-fio → CHANFRO → TOPO
+#
+# A sarjeta ocupa parte da PISTA (o asfalto cede `GUTTER_W` metros na borda),
+# e o topo do meio-fio ocupa parte da CALÇADA (`CURB_W` metros). Assim a
+# largura total de pista + calçada NÃO muda — só a divisão de materiais.
+
+## Largura do pano de sarjeta, medida DENTRO da pista (m).
+const GUTTER_W := 0.35
+## Rebaixo da sarjeta junto ao pé do meio-fio (m). Dá a "calha" que conduz a
+## água ao longo da guia até a boca de lobo.
+const GUTTER_DIP := 0.018
+## Largura do topo do meio-fio, medida DENTRO da calçada (m).
+const CURB_W := 0.20
+## Inclinação da face do meio-fio: quanto o topo recua em relação ao pé (m).
+## Evita a face perfeitamente vertical ("plástica") de meio-fios reais.
+const CURB_BATTER := 0.028
+## Chanfro do canto superior (m): arredonda a aresta viva do concreto.
+const CURB_CHAMFER := 0.022
+## Espaçamento das juntas de dilatação no topo do meio-fio (m).
+const CURB_JOINT_SPACING := 1.8
+## Largura da junta de dilatação (m).
+const CURB_JOINT_W := 0.016
+
+# ------------------------------------------------ Drenagem urbana ---------
+
+## Boca de lobo: comprimento ao longo da guia (m).
+const DRAIN_LEN := 0.80
+## Boca de lobo: largura transversal (da face do meio-fio para dentro da
+## sarjeta, m). Precisa caber DENTRO do pano de sarjeta (`GUTTER_W`), senão
+## o bocal avança sobre o asfalto.
+const DRAIN_SPAN := 0.30
+## Profundidade visual da caixa (m). Precisa deixar o FUNDO da caixa ACIMA
+## do plano visual do gramado (`GROUND_Y - 0.10`); se ficar abaixo, o gramado
+## fica mais próximo da câmera e aparece dentro do bocal.
+const DRAIN_DEPTH := 0.10
+## Moldura de concreto em volta do bocal (m).
+const DRAIN_FRAME := 0.10
+## Altura das barras da grade (m).
+const DRAIN_BAR_H := 0.045
+## Número de barras da grade.
+const DRAIN_BARS := 6
+## Afastamento mínimo de uma boca de lobo em relação a esquinas/cruzamentos
+## (m) — precisa sobrar calçada e faixa de pedestres.
+const DRAIN_EDGE_CLEAR := 2.2
+## Espaçamento máximo entre dispositivos num trecho extenso (m).
+## Cada trecho é medido entre dois pontos de captação OBRIGATÓRIOS
+## (junto à esquina e junto à praça/limite), não através do
+## cruzamento — o cruzamento tem bocas nas quatro esquinas.
+const DRAIN_SPACING := 24.0
+
 # ----------------------------------------------------- Cruzamento / faixas --
 
 const CROSSWALK_STREET_Z := 15.0     # centro das faixas sobre a RUA (±z)
@@ -321,4 +376,111 @@ static func quadrant_rects() -> Array[Rect2]:
 			out.append(Rect2(
 				Vector2(minf(x0, x1), minf(z0, z1)),
 				Vector2(absf(x1 - x0), absf(z1 - z0))))
+	return out
+
+
+# ------------------------------------------------------ Perfil do meio-fio --
+
+## Perfil transversal do meio-fio, em coordenadas LOCAIS ao eixo da guia.
+##
+## Convenção: `s` é a distância medida da BORDA DA PISTA para DENTRO DA
+## CALÇADA (s=0 na borda nominal, s<0 dentro da pista, s>0 dentro da calçada).
+## Devolve uma lista de pontos `{s, y}` do ASFALTO até o TOPO da calçada, já
+## incluindo a sarjeta (dentro da pista) e o chanfro superior.
+##
+## FONTE ÚNICA do perfil: o construtor desenha exatamente esta sequência e os
+## testes conferem que o volume segue a mesma tabela.
+##
+## Sequência (do asfalto para a calçada):
+##   s=-GUTTER_W  y=ROAD_Y             asfalto → início do pano de sarjeta
+##   s=-0.12      y=ROAD_Y-GUTTER_DIP  fundo da calha (mais baixo)
+##   s=-0.02      y=ROAD_Y-GUTTER_DIP  pé do meio-fio (base da face)
+##   s=+BATTER    y=CURB_H-CHAMFER     topo da face, recuado pelo talude
+##   s=+BATTER+CHAMFER y=CURB_H        fim do chanfro (topo plano)
+##   s=+CURB_W    y=CURB_H             borda interna do topo (= calçada)
+static func curb_profile() -> Array[Dictionary]:
+	return [
+		{"s": -GUTTER_W, "y": ROAD_Y},
+		{"s": -0.12, "y": ROAD_Y - GUTTER_DIP},
+		{"s": -0.02, "y": ROAD_Y - GUTTER_DIP},
+		{"s": CURB_BATTER, "y": CURB_H - CURB_CHAMFER},
+		{"s": CURB_BATTER + CURB_CHAMFER, "y": CURB_H},
+		{"s": CURB_W, "y": CURB_H},
+	]
+
+
+## Borda do ASFALTO depois de descontar a sarjeta (m, em |x| para a rua).
+static func street_asphalt_edge() -> float:
+	return STREET_ASPHALT_HALF - GUTTER_W
+
+
+## Borda do ASFALTO da avenida depois de descontar a sarjeta (|z|).
+static func avenue_asphalt_edge() -> float:
+	return AVE_CARRIAGE_OUTER - GUTTER_W
+
+
+## Onde a CALÇADA começa (|x|), depois do topo do meio-fio. A laje da calçada
+## é desenhada a partir daqui para não sobrepor o topo do meio-fio (os dois
+## ficam na mesma cota CURB_H e se sobrepor geraria z-fighting).
+static func street_walk_inner() -> float:
+	return STREET_ASPHALT_HALF + CURB_W
+
+
+## Idem para a calçada externa da avenida (|z|).
+static func avenue_walk_inner() -> float:
+	return AVE_CARRIAGE_OUTER + CURB_W
+
+
+## Posições das BOCAS DE LOBO, seguindo a lógica de escoamento.
+##
+## Critérios aplicados (documentados no relatório):
+##  • sempre no PONTO BAIXO da sarjeta, isto é, junto ao pé do meio-fio;
+##  • concentradas a MONTANTE das esquinas, onde o escoamento de dois trechos
+##    converge (as vias são planas, então o "ponto baixo" é a própria esquina);
+##  • repetidas ao longo de trechos extensos, para não deixar mais de
+##    `DRAIN_SPACING` metros sem captação;
+##  • afastadas de faixas de pedestres e rampas de acessibilidade.
+##
+## Devolve `{pos: Vector2, axis: String, side: float, dir: Vector2}` onde
+## `axis` é "z" (guia ao longo de Z, rua residencial) ou "x" (guia ao longo de
+## X, avenida) e `dir` aponta da guia para DENTRO da pista.
+static func drain_specs() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var sh := STREET_HALF
+	var se := STREET_ASPHALT_END
+	var ave_out := AVE_CARRIAGE_OUTER
+
+	# --- Rua residencial: guias em x = ±6, ao longo de Z ---
+	for sxv in [1.0, -1.0]:
+		var sx := float(sxv)
+		for szv in [1.0, -1.0]:
+			var sz := float(szv)
+			var z_lo := AVE_HALF + DRAIN_EDGE_CLEAR
+			var z_hi := se - DRAIN_EDGE_CLEAR
+			# Distribui de forma regular, sempre incluindo as duas pontas
+			# (junto ao cruzamento e junto à praça), onde a água chega.
+			var span := z_hi - z_lo
+			var n := maxi(int(ceil(span / DRAIN_SPACING)), 1)
+			for i in range(n + 1):
+				var z := z_lo + span * (float(i) / float(n))
+				out.append({
+					"pos": Vector2(sx * (STREET_ASPHALT_HALF - 0.02), sz * z),
+					"axis": "z", "side": sx, "dir": Vector2(-sx, 0.0),
+				})
+
+	# --- Avenida: guias externas em z = ±13.6, ao longo de X ---
+	for szv in [1.0, -1.0]:
+		var sz := float(szv)
+		for sxv in [1.0, -1.0]:
+			var sx := float(sxv)
+			var x_lo := sh + DRAIN_EDGE_CLEAR
+			var x_hi := HALF - DRAIN_EDGE_CLEAR
+			var span := x_hi - x_lo
+			var n := maxi(int(ceil(span / DRAIN_SPACING)), 1)
+			for i in range(n + 1):
+				var x := x_lo + span * (float(i) / float(n))
+				out.append({
+					"pos": Vector2(sx * x, sz * (ave_out - 0.02)),
+					"axis": "x", "side": sz, "dir": Vector2(0.0, -sz),
+				})
 	return out

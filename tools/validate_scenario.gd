@@ -49,6 +49,9 @@ func _initialize() -> void:
 	_test_no_agents()
 	_test_boundaries()
 	_test_geometry_integrity()
+	_test_curb_and_drainage()
+	_test_curb_collision_and_width()
+	await _test_weather_integration()
 	_test_terrain()
 	_test_vegetation()
 	_test_preserved_systems(main)
@@ -487,6 +490,476 @@ func _point_in_any_building(p: Vector2, margin: float) -> bool:
 		if absf(lx) <= w * 0.5 + margin and absf(lz) <= d * 0.5 + margin:
 			return true
 	return false
+
+
+# ------------------------------------------- Meio-fio e drenagem ---------
+
+## Valida a infraestrutura viária construída no refinamento:
+##  • perfil do meio-fio coerente (sarjeta → face → chanfro → topo);
+##  • volume de concreto realmente 3D (tem faces verticais e topo em CURB_H);
+##  • NENHUMA superfície de grama entre o asfalto e a calçada (a faixa verde);
+##  • asfalto e sarjeta NÃO coplanares (sem z-fighting);
+##  • bocas de lobo em quantidade/posição coerentes e dentro da sarjeta.
+func _test_curb_and_drainage() -> void:
+	var prof := ScenarioPlan.curb_profile()
+	# --- Perfil ---
+	_check(prof.size() >= 5, "44a. Perfil do meio-fio definido (%d pontos)" % prof.size())
+	var y_top := ScenarioPlan.CURB_H
+	var last: Dictionary = prof[prof.size() - 1]
+	_check(is_equal_approx(float(last["y"]), y_top),
+		"44b. Topo do perfil na cota da calçada (%.3f)" % float(last["y"]))
+	# A sarjeta fica DENTRO da pista (s<0) e ABAIXO do nível do asfalto.
+	var p_gutter: Dictionary = prof[0]
+	_check(float(p_gutter["s"]) < 0.0,
+		"44c. Sarjeta começa dentro da pista (s=%.2f)" % float(p_gutter["s"]))
+	var min_y := INF
+	for pt in prof:
+		min_y = minf(min_y, float(pt["y"]))
+	_check(min_y < ScenarioPlan.ROAD_Y,
+		"44d. Calha rebaixada abaixo do asfalto (%.3f < %.3f)"
+		% [min_y, ScenarioPlan.ROAD_Y])
+	# O topo do meio-fio ocupa parte da calçada: a soma tem de fechar.
+	_check(is_equal_approx(ScenarioPlan.street_walk_inner(),
+			ScenarioPlan.STREET_ASPHALT_HALF + ScenarioPlan.CURB_W),
+		"44e. Topo do meio-fio dentro da calçada (calçada começa em x=%.2f)"
+		% ScenarioPlan.street_walk_inner())
+	# O asfalto cede a sarjeta, então a largura total NÃO muda.
+	_check(is_equal_approx(ScenarioPlan.street_asphalt_edge()
+			+ ScenarioPlan.GUTTER_W, ScenarioPlan.STREET_ASPHALT_HALF),
+		"44f. Sarjeta descontada do asfalto (borda em x=%.2f)"
+		% ScenarioPlan.street_asphalt_edge())
+
+	# --- Geometria construída ---
+	var curb_mi := _world.scenario_root.get_node_or_null("M_curb") as MeshInstance3D
+	_check(curb_mi != null, "44g. Malha de meio-fio construída")
+	if curb_mi == null:
+		return
+	var aabb := curb_mi.mesh.get_aabb()
+	# O meio-fio tem volume: sua altura vai do asfalto ao topo da calçada.
+	_check(aabb.size.y >= ScenarioPlan.CURB_H - ScenarioPlan.ROAD_Y - 0.01,
+		"44h. Meio-fio com volume vertical (%.3f m)" % aabb.size.y)
+	_check(aabb.position.y <= ScenarioPlan.ROAD_Y + 0.001,
+		"44i. Meio-fio assenta no nível do asfalto (y0=%.3f)" % aabb.position.y)
+	# Volume real, não uma "fita": muitas faces para o comprimento total.
+	var faces := curb_mi.mesh.get_faces()
+	var tri_count := faces.size() / 3
+	_check(tri_count > 500,
+		"44j. Meio-fio é geometria 3D (não faixa pintada): %d triângulos" % tri_count)
+
+	# --- Ausência de grama entre asfalto e calçada ---
+	# Percorre a seção transversal em vários z: em NENHUM ponto da faixa
+	# [asfalto, calçada] pode haver gramado (ground/terrain/median/plaza).
+	var grass_keys := ["ground", "terrain_0", "terrain_1", "terrain_2",
+		"terrain_3", "median", "plaza", "grass"]
+	var offenders := 0
+	var samples := 0
+	for zt in [20.0, 26.0, 33.0, 40.0, -20.0, -33.0]:
+		var x := ScenarioPlan.street_asphalt_edge() - 0.05
+		while x <= ScenarioPlan.STREET_HALF - 0.05:
+			var top := _top_surface_at(Vector2(x, zt))
+			samples += 1
+			if grass_keys.has(String(top.get("key", ""))):
+				offenders += 1
+			x += 0.05
+	_check(samples > 0 and offenders == 0,
+		"44k. Sem grama entre asfalto e calçada (%d/%d pontos)" % [offenders, samples])
+	# E a superfície dominante nessa faixa é concreto (curb ou sidewalk).
+	var concrete := 0
+	var total := 0
+	for zt in [20.0, 26.0, 33.0]:
+		# Começa DEPOIS da borda do asfalto: a faixa de transição é
+		# [borda do asfalto, borda da calçada], sem incluir o asfalto.
+		var x := ScenarioPlan.street_asphalt_edge() + 0.02
+		while x <= ScenarioPlan.STREET_HALF - 0.05:
+			var top := _top_surface_at(Vector2(x, zt))
+			var k := String(top.get("key", ""))
+			total += 1
+			if k == "curb" or k == "sidewalk":
+				concrete += 1
+			x += 0.05
+	_check(total > 0 and concrete == total,
+		"44l. Faixa de transição é 100%% concreto (%d/%d)" % [concrete, total])
+
+	# --- Asfalto e sarjeta não coplanares ---
+	# No ponto exato da borda do asfalto deve haver UMA superfície dominante;
+	# duas na MESMA cota seriam z-fighting.
+	var dup := 0
+	for zt in [20.0, 26.0, 33.0]:
+		var layers := _surfaces_at(Vector2(ScenarioPlan.street_asphalt_edge() + 0.02, zt))
+		var ys := {}
+		for l in layers:
+			var yq := snappedf(float(l["y"]), 0.001)
+			if ys.has(yq) and String(ys[yq]) != String(l["key"]):
+				dup += 1
+			ys[yq] = l["key"]
+	_check(dup == 0, "44m. Sem superfícies coplanares na borda do asfalto (%d)" % dup)
+
+	# --- Bocas de lobo ---
+	var specs := ScenarioPlan.drain_specs()
+	_check(specs.size() >= 16, "44n. Bocas de lobo distribuídas (%d)" % specs.size())
+	_check(int(_builder.stats.get("drains", 0)) == specs.size(),
+		"44o. Todas as bocas foram construídas (%d)" % int(_builder.stats.get("drains", 0)))
+	# Cada boca fica DENTRO da sarjeta (entre a borda do asfalto e o pé da guia).
+	var in_gutter := 0
+	for sp in specs:
+		var p: Vector2 = sp["pos"]
+		var axis := String(sp["axis"])
+		var lateral := absf(p.x) if axis == "z" else absf(p.y)
+		var edge := (ScenarioPlan.STREET_ASPHALT_HALF if axis == "z"
+			else ScenarioPlan.AVE_CARRIAGE_OUTER)
+		if lateral > edge - ScenarioPlan.GUTTER_W - 0.001 and lateral <= edge + 0.001:
+			in_gutter += 1
+	_check(in_gutter == specs.size(),
+		"44p. Bocas junto ao pé do meio-fio (%d/%d)" % [in_gutter, specs.size()])
+	# Não há boca em cima do cruzamento nem da faixa de pedestres.
+	var bad_pos := 0
+	for sp in specs:
+		var p: Vector2 = sp["pos"]
+		if absf(p.x) < ScenarioPlan.STREET_HALF + 1.0 \
+				and absf(p.y) < ScenarioPlan.AVE_HALF + 1.0:
+			bad_pos += 1
+	_check(bad_pos == 0, "44q. Nenhuma boca no cruzamento (%d)" % bad_pos)
+	# Distância máxima entre dispositivos num trecho extenso.
+	var max_gap := 0.0
+	# Agrupa por TRECHO CONTÍNUO: lado lateral + metade longitudinal.
+	# Sem separar as metades, os dois lados do cruzamento seriam unidos e
+	# o vão central (que é a interseção, drenada nas esquinas) seria
+	# contado como "trecho sem drenagem" — um falso positivo.
+	var by_side := {}
+	for sp in specs:
+		var p: Vector2 = sp["pos"]
+		var axis := String(sp["axis"])
+		var lat := p.x if axis == "z" else p.y
+		var lon := p.y if axis == "z" else p.x
+		var side_key := "%s_%s_%s" % [axis, str(signf(lat)), str(signf(lon))]
+		if not by_side.has(side_key):
+			by_side[side_key] = []
+		(by_side[side_key] as Array).append(lon)
+	for k in by_side.keys():
+		var arr: Array = by_side[k]
+		arr.sort()
+		for i in range(1, arr.size()):
+			max_gap = maxf(max_gap, absf(float(arr[i]) - float(arr[i - 1])))
+	_check(max_gap <= ScenarioPlan.DRAIN_SPACING + 0.01,
+		"44r. Nenhum trecho longo sem drenagem (maior vão %.1f m)" % max_gap)
+
+	# --- A boca de lobo tem grade metálica e caixa escura ---
+	var grate := _world.scenario_root.get_node_or_null("M_metal_dark") as MeshInstance3D
+	_check(grate != null, "44s. Grade metálica presente")
+	var void_mi := _world.scenario_root.get_node_or_null("M_drain_void") as MeshInstance3D
+	_check(void_mi != null, "44t. Caixa da boca de lobo presente")
+	if void_mi != null:
+		_check(void_mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
+			"44u. Caixa da boca não projeta sombra (sem acne)")
+
+
+## Superfície de TOPO (maior y) que cobre um ponto XZ.
+func _top_surface_at(p: Vector2) -> Dictionary:
+	var layers := _surfaces_at(p)
+	if layers.is_empty():
+		return {}
+	return layers[0]
+
+
+## Todas as superfícies que cobrem um ponto XZ, ordenadas de cima para baixo.
+## Lê as malhas reais do cenário (não confia nos dados da planta).
+func _surfaces_at(p: Vector2) -> Array:
+	var hits: Array = []
+	for n in _world.scenario_root.get_children():
+		if not (n is MeshInstance3D):
+			continue
+		var mi := n as MeshInstance3D
+		var key := String(mi.name).trim_prefix("M_")
+		if not (key in ["curb", "sidewalk", "asphalt", "asphalt_avenue", "ground",
+				"median", "median_walk", "bike", "plaza", "path", "drain_void",
+				"terrain_0", "terrain_1", "terrain_2", "terrain_3"]):
+			continue
+		var mesh := mi.mesh
+		if mesh == null:
+			continue
+		for s in mesh.get_surface_count():
+			var arr: Array = mesh.surface_get_arrays(s)
+			var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var idx_v: Variant = arr[Mesh.ARRAY_INDEX]
+			var idx := PackedInt32Array()
+			if idx_v == null:
+				idx.resize(verts.size())
+				for k in verts.size():
+					idx[k] = k
+			else:
+				idx = idx_v
+			var i := 0
+			while i + 2 < idx.size():
+				var a := verts[idx[i]]
+				var b := verts[idx[i + 1]]
+				var c := verts[idx[i + 2]]
+				i += 3
+				var y := _tri_y(a, b, c, p)
+				if y > -1e8:
+					hits.append({"y": y, "key": key})
+	hits.sort_custom(func(x, z): return float(x["y"]) > float(z["y"]))
+	return hits
+
+
+## Interseção de um raio vertical com um triângulo (NAN fora).
+func _tri_y(a: Vector3, b: Vector3, c: Vector3, p: Vector2) -> float:
+	var d := (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z)
+	if absf(d) < 1e-12:
+		return -1e9
+	var u := ((b.z - c.z) * (p.x - c.x) + (c.x - b.x) * (p.y - c.z)) / d
+	var v := ((c.z - a.z) * (p.x - c.x) + (a.x - c.x) * (p.y - c.z)) / d
+	var w := 1.0 - u - v
+	if u < -1e-5 or v < -1e-5 or w < -1e-5:
+		return -1e9
+	return u * a.y + v * b.y + w * c.y
+
+
+# --------------------------------- Integração com chuva / clima -----
+
+## Valida que a infraestrutura viária responde ao clima:
+##  • o concreto da guia entra no sistema de molhagem;
+##  • a película de escoamento existe e fica OCULTA no tempo seco;
+##  • ao chover ela aparece, com intensidade proporcional à molhagem;
+##  • o escoamento converge para as bocas de lobo (não é chuva genérica).
+func _test_weather_integration() -> void:
+	var atmo := _world.atmosphere
+	_check(atmo != null, "44v. Controlador atmosférico disponível")
+	if atmo == null:
+		return
+	# A guia (concreto exposto) precisa molhar junto com a rua.
+	var wet_has_curb := false
+	for k in atmo.WET_SURFACES:
+		if String(k) == "curb":
+			wet_has_curb = true
+	_check(wet_has_curb, "44w. Concreto do meio-fio entra na molhagem")
+	# O interior da boca de lobo NÃO deve ficar espelhado.
+	var wet_has_void := false
+	for k in atmo.WET_SURFACES:
+		if String(k) == "drain_void":
+			wet_has_void = true
+	_check(not wet_has_void, "44x. Interior da boca permanece fosco (sem reflexo)")
+
+	# Molhagem controlada: seco -> 0 (película oculta); molhado -> visível.
+	atmo.set_manual(true)
+	var prev_id := atmo.weather.current_id
+	atmo.weather.set_weather("clear", true)
+	for i in 40:
+		await process_frame
+	atmo.apply_now()
+	_check(atmo.wetness() < 0.05, "44y. Tempo seco zera a molhagem (%.2f)" % atmo.wetness())
+
+	atmo.weather.set_weather("rain", true)
+	for i in 90:
+		await process_frame
+	atmo.apply_now()
+	var wet := atmo.wetness()
+	_check(wet > 0.2, "44z. Chuva molha as superfícies (%.2f)" % wet)
+
+	# A película de escoamento é construída sob demanda e tem um nó por trecho.
+	var flow := _builder.gutter_flow_root
+	_check(flow != null, "44aa. Escoamento da sarjeta construído")
+	if flow != null:
+		_check(flow.visible, "44ab. Escoamento visível na chuva")
+		_check(flow.get_child_count() == _builder._gutter_runs.size(),
+			"44ac. Um trecho de escoamento por guia (%d)" % flow.get_child_count())
+		# Cada trecho aponta para uma boca de lobo REAL (convergência).
+		var pointing := 0
+		var total := 0
+		for c in flow.get_children():
+			var mi := c as MeshInstance3D
+			if mi == null:
+				continue
+			var mat := mi.material_override as ShaderMaterial
+			if mat == null:
+				continue
+			total += 1
+			var dp: Vector2 = mat.get_shader_parameter("drain_pos")
+			var best := INF
+			for sp in ScenarioPlan.drain_specs():
+				best = minf(best, (sp["pos"] as Vector2).distance_to(dp))
+			if best < 1.0:
+				pointing += 1
+		_check(total > 0 and pointing == total,
+			"44ad. Escoamento converge para uma boca de lobo (%d/%d)" % [pointing, total])
+
+	# Voltando ao seco, a película some (não fica água permanente).
+	# As superfícies secam a 0,08/s (ver `_apply_wetness`), então
+	# avançamos o relógio de verdade em vez de contar frames.
+	atmo.weather.set_weather("clear", true)
+	for i in 160:
+		atmo._apply_all(0.1)
+		await process_frame
+	atmo.apply_now()
+	if flow != null:
+		_check(not flow.visible or atmo.wetness() < 0.02,
+			"44ae. Escoamento desliga ao secar (wet=%.3f)" % atmo.wetness())
+	# Restaura o clima original para não afetar as suítes seguintes.
+	atmo.weather.set_weather(prev_id, true)
+
+
+## Valida a GEOMETRIA DE COLISÃO do meio-fio e a LARGURA da calçada.
+##
+## Cobre três defeitos reais que passaram despercebidos:
+##  1. a caixa de colisão incluía a sarjeta e barrava o jogador 35 cm antes
+##     da guia;
+##  2. os eixos da caixa estavam invertidos (laje comprida atravessando a
+##     pista em vez de acompanhar a guia);
+##  3. a laje da calçada somava `sw_w` e ia até x=10,0, invadindo o lote.
+##
+## Os testes leem as CAIXAS DE COLISÃO REAIS, não as constantes — assim
+## uma futura mudança de fórmula quebra o teste em vez de passar batido.
+func _test_curb_collision_and_width() -> void:
+	var body := _builder.collision
+	# Coleta TODAS as caixas com topo em CURB_H, guardando o tamanho CRU
+	# em (x, z). A classificação vem depois, pela GEOMETRIA —
+	# não por uma espessura "esperada": se a fórmula mudar, o teste
+	# precisa acusar, não simplesmente deixar de encontrar a caixa.
+	var curb_boxes: Array[Dictionary] = []
+	var sidewalk_boxes: Array[Dictionary] = []
+	for c in body.get_children():
+		if not (c is CollisionShape3D):
+			continue
+		var cs := c as CollisionShape3D
+		var box := cs.shape as BoxShape3D
+		if box == null:
+			continue
+		var top := cs.position.y + box.size.y * 0.5
+		if absf(top - ScenarioPlan.CURB_H) > 0.005:
+			continue
+		var entry := {
+			"pos": Vector2(cs.position.x, cs.position.z),
+			"size": Vector2(box.size.x, box.size.z),
+		}
+		# Guias são muito FINAS (< 1 m) numa direção e compridas
+		# na outra. Lajes de calçada são largas nas duas leituras
+		# relevantes (>= 1 m de espessura).
+		var thin := minf(box.size.x, box.size.z)
+		var long_ := maxf(box.size.x, box.size.z)
+		if long_ < 5.0:
+			continue
+		if thin < 1.0:
+			curb_boxes.append(entry)
+		else:
+			sidewalk_boxes.append(entry)
+
+	_check(curb_boxes.size() >= 4,
+		"44af. Caixas de colisão do meio-fio encontradas (%d)"
+		% curb_boxes.size())
+	if curb_boxes.is_empty():
+		return
+
+	# --- 0) Espessura transversal dentro do projeto (0.22 m) ---
+	# Do pé da face (s=-0.02) até a borda do topo (s=CURB_W).
+	# Incluir a sarjeta daria 0.55 — exatamente o bug original.
+	var expected_thick := ScenarioPlan.CURB_W + 0.02
+	var thick_bad := 0
+	for b in curb_boxes:
+		var sz0: Vector2 = b["size"]
+		if absf(minf(sz0.x, sz0.y) - expected_thick) > 0.03:
+			thick_bad += 1
+	_check(thick_bad == 0,
+		"44af2. Espessura do meio-fio sem a sarjeta (%.2f m, %d erradas)"
+		% [expected_thick, thick_bad])
+
+	# --- 1) A caixa NÃO invade a pista ---
+	var invade := 0
+	var worst := 0.0
+	for b in curb_boxes:
+		var p: Vector2 = b["pos"]
+		var sz: Vector2 = b["size"]
+		var along_z := sz.y > sz.x
+		var lat := (absf(p.x) if along_z else absf(p.y))
+		var half := (sz.x if along_z else sz.y) * 0.5
+		var edge := ScenarioPlan.STREET_ASPHALT_HALF if along_z \
+			else ScenarioPlan.AVE_CARRIAGE_OUTER
+		var pen := edge - (lat - half)
+		if pen > 0.05:
+			invade += 1
+			worst = maxf(worst, pen)
+	_check(invade == 0,
+		"44ag. Colisão do meio-fio não invade a pista (%d, pior %.2f m)"
+		% [invade, worst])
+
+	# --- 2) Eixos corretos ---
+	# A orientação esperada vem da POSIÇÃO, nunca do próprio
+	# tamanho da caixa. Deduzir a orientação do tamanho tornaria o teste
+	# cíclico: uma caixa rotacionada pareceria "consistente" consigo mesma e
+	# o bug dos eixos invertidos passaria despercebido (foi o que aconteceu na
+	# primeira versão deste teste).
+	#   guia da RUA      -> perto de |x| ≈ 6   -> fina em X, comprida em Z
+	#   guia da AVENIDA  -> perto de |z| ≈ 13,6 -> fina em Z, comprida em X
+	var inverted := 0
+	var detail := ""
+	for b in curb_boxes:
+		var p0: Vector2 = b["pos"]
+		var sz: Vector2 = b["size"]
+		var near_street := absf(absf(p0.x) - ScenarioPlan.STREET_ASPHALT_HALF) < 0.6
+		var near_avenue := absf(absf(p0.y) - ScenarioPlan.AVE_CARRIAGE_OUTER) < 0.6
+		var ok := false
+		if near_street:
+			# Corre ao longo de Z: X fino, Z comprido.
+			ok = sz.x < 0.6 and sz.y > 5.0
+		elif near_avenue:
+			# Corre ao longo de X: Z fino, X comprido.
+			ok = sz.y < 0.6 and sz.x > 5.0
+		if not ok:
+			inverted += 1
+			if detail == "":
+				detail = " (ex: pos=(%.2f,%.2f) size=(%.2f,%.2f))" \
+					% [p0.x, p0.y, sz.x, sz.y]
+	_check(inverted == 0,
+		"44ah. Eixos da caixa corretos (%d invertidas)%s" % [inverted, detail])
+
+	# --- 3) Laje da calçada termina na borda do lote (não invade) ---
+	# A largura caminhável do concreto = topo do meio-fio + laje deve fechar
+	# exatamente `STREET_SIDEWALK_W`. E a laje não pode passar de STREET_HALF.
+	var spill := 0
+	var width_bad := 0
+	for b in sidewalk_boxes:
+		var p: Vector2 = b["pos"]
+		var sz: Vector2 = b["size"]
+		var along_z := sz.y > sz.x
+		# Só as lajes da RUA (não as externas da avenida).
+		var lat := absf(p.x) if along_z else absf(p.y)
+		if not along_z:
+			continue
+		var half := sz.x * 0.5
+		var outer := lat + half
+		if outer > ScenarioPlan.STREET_HALF + 0.001:
+			spill += 1
+		# topo do meio-fio (CURB_W) + laje deve dar a calçada nominal.
+		if absf((ScenarioPlan.STREET_HALF - outer) + sz.x
+				+ ScenarioPlan.CURB_W - ScenarioPlan.STREET_SIDEWALK_W) > 0.02:
+			width_bad += 1
+	_check(spill == 0,
+		"44ai. Laje da calçada termina na borda do lote (%d invadem)" % spill)
+	_check(width_bad == 0,
+		"44aj. Calçada mantém %.1f m (guia + laje, %d erradas)"
+		% [ScenarioPlan.STREET_SIDEWALK_W, width_bad])
+
+	# --- 4) Degrau vencível pelo jogador ---
+	var cfg := load("res://resources/movement_config.tres")
+	var step := 0.0
+	if cfg != null and cfg.get("step_height") != null:
+		step = float(cfg.get("step_height"))
+	_check(step <= 0.0 or ScenarioPlan.CURB_H <= step,
+		"44ak. Degrau vencível (%.3f <= step_height %.2f)"
+		% [ScenarioPlan.CURB_H, step])
+
+	# --- 5) A sarjeta continua livre (nada bloqueia no topo) ---
+	var space := (_builder.root as Node3D).get_world_3d().direct_space_state
+	var blocked := 0
+	var probed := 0
+	for zt in [20.0, 26.0, 33.0, -20.0, -33.0]:
+		for lat in [5.70, 5.80, 5.90, 5.95]:
+			var q := PhysicsRayQueryParameters3D.create(
+				Vector3(lat, 1.5, zt), Vector3(lat, -1.0, zt))
+			var hit := space.intersect_ray(q)
+			probed += 1
+			if not hit.is_empty() and float(hit["position"].y) > 0.10:
+				blocked += 1
+	_check(blocked == 0,
+		"44al. Sarjeta livre para caminhar (%d/%d bloqueados)" % [blocked, probed])
 
 
 func _test_preserved_systems(main: Node) -> void:

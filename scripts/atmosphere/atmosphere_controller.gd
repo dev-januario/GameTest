@@ -33,6 +33,11 @@ var color_grade: ColorGrade
 var _celestial: Dictionary = {}
 var _cloud_time: float = 0.0
 var _wetness: float = 0.0
+## Emitido quando a molhagem muda o suficiente para valer uma atualização
+## visual (escoamento da sarjeta). Evita polling por frame.
+signal wetness_changed(value: float)
+## Último valor emitido (para histerese).
+var _wetness_emitted: float = -1.0
 var _manual: bool = false
 
 ## Base values of the materials we darken when wet (key -> {mat, albedo, rough, metal}).
@@ -43,7 +48,15 @@ var _last_moon_energy: float = 0.0
 var _flash: float = 0.0
 
 ## Aplicação dos valores-base das superfícies molháveis.
-const WET_SURFACES := ["asphalt", "asphalt_avenue", "sidewalk", "concrete", "bike_lane"]
+## Superfícies que escurecem e ficam espelhadas com a chuva.
+##
+## `curb` entrou aqui junto com o refinamento da infraestrutura: o pano de
+## sarjeta e o topo do meio-fio são concreto exposto e precisam molhar
+## junto com o asfalto, senão a guia fica com aspecto seco no meio da rua
+## molhada. `drain_void` fica FORA de propósito: é o interior da caixa,
+## que deve permanecer escuro e sem reflexo.
+const WET_SURFACES := ["asphalt", "asphalt_avenue", "sidewalk", "concrete",
+	"bike_lane", "curb"]
 
 
 func setup(sun: DirectionalLight3D, environment: Environment, kit: ScenarioKit,
@@ -746,6 +759,18 @@ func _apply_wetness(wp: Dictionary, delta: float) -> void:
 		mat.albedo_color = base_albedo.darkened(_wetness * 0.30)
 		mat.roughness = lerpf(base_rough, base_rough * 0.32, _wetness)
 		mat.metallic = lerpf(base_metal, 0.30, _wetness)
+	# Avisa o consumidor (escoamento da sarjeta) só quando muda de fato:
+	# 2% de histerese evita reenviar uniform a cada frame em chuva estável.
+	if absf(_wetness - _wetness_emitted) > 0.02:
+		_wetness_emitted = _wetness
+		wetness_changed.emit(_wetness)
+
+
+## Nível de molhagem atual (0..1), após a suavização de
+## `_apply_wetness`. Consumido pela infraestrutura viária para animar o
+## escoamento da sarjeta em direção às bocas de lobo.
+func wetness() -> float:
+	return _wetness
 
 
 func _apply_rain(wp: Dictionary) -> void:
