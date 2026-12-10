@@ -174,16 +174,26 @@ func _build_asphalt() -> void:
 		ave.quad_up(x0, n_in, x1, n_out, y)
 		ave.quad_up(x0, -n_out, x1, -n_in, y)
 
-	# Caixa do cruzamento: preenche o GARGALO do canteiro (x[-8,8] × z[±4.6])
-	# com asfalto. Ela NÃO pode mais cobrir z até ±16.1: isso passava por cima
-	# do pano de SARJETA da concordância (curb em y≈0.002–0.006), enterrando a
-	# metade do arco e fazendo a faixa de sarjeta "parar pela metade". O
-	# retângulo agora só cobre o vão onde o canteiro é interrompido no
-	# cruzamento (median + ciclovia, |z| ≤ AVE_BIKE_OUTER); o resto do canto é
-	# coberto pelo fillet de asfalto, pela laje e pela própria sarjeta do arco.
+	# GARGALO do canteiro no cruzamento: só as DUAS TIRAS que a rua não cobre.
+	#
+	# A laje da RUA já vai até `street_asphalt_edge()` (= 5.65) em |x|, para
+	# todo z. Então, na faixa |z| ≤ AVE_BIKE_OUTER, o único asfalto que falta
+	# é a tira 5.65 < |x| ≤ STREET_ASPHALT_HALF (6.00) — exatamente a largura
+	# da sarjeta. Antes desenhava-se um retângulo cheio x[-6,6] × z[±4.6], que
+	# ficava COPLANAR sobre a laje da rua em y=ROAD_Y (z-fighting medido: 4
+	# camadas de asfalto no ponto central do cruzamento).
+	#
+	# Cada tira é limitada externamente por |x| = STREET_ASPHALT_HALF porque
+	# além disso o canteiro/ciclovia (x ≥ 8) ou a calçada assumem.
 	var cross := _m("asphalt", kit.asphalt)
-	cross.quad_up(-ScenarioPlan.STREET_ASPHALT_HALF, -ScenarioPlan.AVE_BIKE_OUTER,
-		ScenarioPlan.STREET_ASPHALT_HALF, ScenarioPlan.AVE_BIKE_OUTER, y)
+	var x_gut := sh   # street_asphalt_edge() = 5.65
+	var x_half := ScenarioPlan.STREET_ASPHALT_HALF   # 6.00
+	var z_gap := ScenarioPlan.AVE_BIKE_OUTER         # 4.60
+	for sxv in [1.0, -1.0]:
+		var sx := float(sxv)
+		var x0 := minf(sx * x_gut, sx * x_half)
+		var x1 := maxf(sx * x_gut, sx * x_half)
+		cross.quad_up(x0, -z_gap, x1, z_gap, y)
 
 
 ## Calçadas (topo a CURB_H) + MEIO-FIO de concreto com volume real.
@@ -277,10 +287,11 @@ func _build_sidewalks() -> void:
 					sz * (awi + r * 0.5)),
 				Vector2(maxf(0.05, (ScenarioPlan.STREET_HALF - wi) - r), r),
 				top, 0.0)
-			# Rampa de acessibilidade rebaixada no canto (cunha suave).
-			_access_ramp(sw, Vector2(
-				sx * (wi + (ScenarioPlan.STREET_HALF - wi) * 0.5),
-				sz * (awi + (ave_half - awi) * 0.5)), sx, sz)
+			# NÃO se desenha mais a "rampa de acessibilidade" aqui: ela era uma
+			# cunha de y=0 até y=CURB_H sobre a laje (que já está em CURB_H), ou
+			# seja, geometria MORTA enterrada sob a calçada que só aparecia como
+			# uma superfície espúria em y=0 na sonda (item 4.4). A laje de
+			# esquina já cobre a área e a colisão já está em CURB_H.
 
 	# --- MEIO-FIO: volume real ao longo de cada guia, com as bocas de lobo
 	#     recortadas na face (a água entra por ali). ---
@@ -358,14 +369,20 @@ func _skips_for(a: Vector2, b: Vector2, drains: Array[Dictionary]) -> Array:
 ##
 ## `a` e `b` são as extremidades da guia (borda nominal da pista, em XZ) e
 ## `outward` aponta da pista para a CALÇADA. `skips` são os intervalos onde a
-## face é omitida (bocas de lobo).
+## FACE do meio-fio é omitida (bocas de lobo).
 ##
 ## Gera, ao longo do trecho: pano de SARJETA com calha rebaixada, FACE
 ## inclinada, CHANFRO do canto e TOPO plano com juntas de dilatação.
 ##
-## Todos os quads usam `quad_facing`, então nenhuma face sai invertida.
+## Compartilha a MESMA primitiva (`swept_sections`) e a MESMA seção
+## transversal (`_curb_section`) do arco de esquina, para que a emenda
+## reta↔arco herde o mesmo anel e não haja degrau nem cunha na tangência.
+## `with_gutter`: emite o pano de SARJETA (s <= 0). Bordas internas elevadas
+## (canteiro central, praca) nao tem sarjeta: o pavimento adjacente ja vai ate
+## o pe da guia. `register_flow`: registra o trecho para o escoamento da chuva.
 func _curb_run(m: ScenarioMesh, a: Vector2, b: Vector2, outward: Vector2,
-		skips: Array = []) -> void:
+		skips: Array = [], with_gutter: bool = true,
+		register_flow: bool = true, with_collision: bool = true) -> void:
 	var prof := ScenarioPlan.curb_profile()
 	var along := b - a
 	var length := along.length()
@@ -373,13 +390,14 @@ func _curb_run(m: ScenarioMesh, a: Vector2, b: Vector2, outward: Vector2,
 		return
 	along = along / length
 	var out3 := Vector3(outward.x, 0.0, outward.y).normalized()
-	# Guarda o trecho (e as bocas nele) para o escoamento da chuva.
-	var drain_t: Array[float] = []
-	for sk in skips:
-		drain_t.append((float(sk.x) + float(sk.y)) * 0.5)
-	_gutter_runs.append({
-		"a": a, "b": b, "outward": outward, "drains": drain_t,
-	})
+	if register_flow:
+		# Guarda o trecho (e as bocas nele) para o escoamento da chuva.
+		var drain_t: Array[float] = []
+		for sk in skips:
+			drain_t.append((float(sk.x) + float(sk.y)) * 0.5)
+		_gutter_runs.append({
+			"a": a, "b": b, "outward": outward, "drains": drain_t,
+		})
 
 	# Cortes ao longo do trecho: subdivide para que as bocas de lobo caiam em
 	# fronteiras exatas (nada de face atravessando o vão da grade).
@@ -392,6 +410,22 @@ func _curb_run(m: ScenarioMesh, a: Vector2, b: Vector2, outward: Vector2,
 		cuts.append(clampf(float(sk.y), 0.0, length))
 	cuts.sort()
 
+	# Indices de FAIXA do perfil que pertencem ao pano de sarjeta (s <= 0).
+	# A boca de lobo abre vão APENAS nessas faixas: a face, o chanfro e o TOPO
+	# continuam desenhados, então a guia permanece contínua e o que some é só o
+	# piso da sarjeta, exatamente onde a água é captada.
+	var gutter_bands: Array = []
+	if with_gutter:
+		for k in range(prof.size() - 1):
+			if float((prof[k + 1] as Dictionary)["s"]) <= 0.001:
+				gutter_bands.append(k)
+	else:
+		# Sem pano de sarjeta: omite as faixas ABAIXO do pe da guia. A face, o
+		# chanfro e o topo continuam, entao o perfil de acabamento e o mesmo.
+		for k in range(prof.size() - 1):
+			if float((prof[k + 1] as Dictionary)["s"]) <= 0.001:
+				gutter_bands.append(k)
+
 	for ci in range(cuts.size() - 1):
 		var z0 := cuts[ci]
 		var z1 := cuts[ci + 1]
@@ -403,36 +437,16 @@ func _curb_run(m: ScenarioMesh, a: Vector2, b: Vector2, outward: Vector2,
 			if zc > float(sk.x) and zc < float(sk.y):
 				in_skip = true
 				break
-		for k in range(prof.size() - 1):
-			var p0: Dictionary = prof[k]
-			var p1: Dictionary = prof[k + 1]
-			var s0 := float(p0["s"])
-			var s1 := float(p1["s"])
-			var y0 := float(p0["y"])
-			var y1 := float(p1["y"])
-			# Onde há BOCA DE LOBO abre-se um vão APENAS NO PANO DE SARJETA
-			# (s ≤ 0). A face, o chanfro e o TOPO do meio-fio continuam
-			# desenhados: a guia permanece contínua e o que some é só o piso
-			# da sarjeta, exatamente onde a água é captada.
-			if in_skip and s1 <= 0.001:
-				continue
-			var q0 := _curb_pt(a, along, outward, s0, z0, y0)
-			var q1 := _curb_pt(a, along, outward, s1, z0, y1)
-			var q2 := _curb_pt(a, along, outward, s1, z1, y1)
-			var q3 := _curb_pt(a, along, outward, s0, z1, y0)
-			# Normal do perfil: o segmento vai de (s0,y0) a (s1,y1) no plano
-			# (outward, up). A normal para FORA do concreto é (-dy, ds)
-			# normalizada — vale para o pano de sarjeta (quase horizontal), a
-			# face vertical e o chanfro, sem precisar classificar o segmento.
-			var ds := s1 - s0
-			var dy := y1 - y0
-			var n2 := Vector2(-dy, ds)
-			if n2.length_squared() < 1e-12:
-				n2 = Vector2(0.0, 1.0)
-			n2 = n2.normalized()
-			var nrm := (Vector3(outward.x, 0.0, outward.y) * n2.x
-				+ Vector3.UP * n2.y).normalized()
-			m.quad_facing(q0, q1, q2, q3, nrm)
+
+		# Duas seções (nas duas extremidades do corte), calculadas UMA vez.
+		var sec0 := _curb_section(a + along * z0, outward)
+		var sec1 := _curb_section(a + along * z1, outward)
+		# O pano de sarjeta e omitido quando:
+		#  - a borda NAO tem sarjeta (`with_gutter = false`: canteiro, praca), ou
+		#  - este corte cai dentro de uma BOCA DE LOBO (a agua entra ali).
+		var skip_bands: Array = gutter_bands if (not with_gutter or in_skip) \
+			else []
+		m.swept_sections([sec0, sec1], skip_bands)
 
 		# Junta de dilatação: rebaixo estreito no TOPO do meio-fio.
 		var jz := _curb_joint_center(z0, z1)
@@ -456,15 +470,13 @@ func _curb_run(m: ScenarioMesh, a: Vector2, b: Vector2, outward: Vector2,
 	# Fechamentos das duas extremidades do trecho (evita "casca aberta").
 	for zend in [0.0, length]:
 		var cap_n := -along if zend == 0.0 else along
+		var sec_end := _curb_section(a + along * zend, outward)
+		var cap_pts: PackedVector3Array = sec_end["points"]
 		for k in range(prof.size() - 1):
-			var p0: Dictionary = prof[k]
-			var p1: Dictionary = prof[k + 1]
-			var s0 := float(p0["s"])
-			var s1 := float(p1["s"])
-			var y0 := float(p0["y"])
-			var y1 := float(p1["y"])
-			var e0 := _curb_pt(a, along, outward, s0, zend, y0)
-			var e1 := _curb_pt(a, along, outward, s1, zend, y1)
+			var y0 := float((prof[k] as Dictionary)["y"])
+			var y1 := float((prof[k + 1] as Dictionary)["y"])
+			var e0 := cap_pts[k]
+			var e1 := cap_pts[k + 1]
 			m.quad_facing(
 				Vector3(e0.x, y0, e0.z), Vector3(e1.x, y0, e1.z),
 				Vector3(e1.x, y1, e1.z), Vector3(e0.x, y1, e0.z),
@@ -483,9 +495,10 @@ func _curb_run(m: ScenarioMesh, a: Vector2, b: Vector2, outward: Vector2,
 	# Guia ao longo de X: comprida em X (length) e fina em Z (thick).
 	var size := Vector2(thick, half_len * 2.0) if is_along_z \
 		else Vector2(half_len * 2.0, thick)
-	var mid := (a + b) * 0.5
-	var center := mid + outward * ((s_in + s_out) * 0.5)
-	_add_collision_box(center, size, ScenarioPlan.CURB_H, 0.0)
+	if with_collision:
+		var mid := (a + b) * 0.5
+		var center := mid + outward * ((s_in + s_out) * 0.5)
+		_add_collision_box(center, size, ScenarioPlan.CURB_H, 0.0)
 
 
 ## Ponto do perfil em espaço de mundo: `a` + along*z + outward*s, na altura y.
@@ -495,67 +508,108 @@ func _curb_pt(a: Vector2, along: Vector2, outward: Vector2, s: float, z: float,
 	return Vector3(p.x, y, p.y)
 
 
+## Seção transversal do meio-fio numa ESTAÇÃO, pronta para `swept_sections()`.
+##
+## `station` é o ponto da borda nominal da pista (onde fica o pé da guia) e
+## `outward` aponta da pista para a calçada. Devolve os pontos do perfil já em
+## espaço de mundo e a normal de cada ponto.
+##
+## Esta é a FONTE ÚNICA da seção transversal: tanto o trecho reto
+## (`_curb_run`) quanto o arco (`_curb_arc`) a usam, para que a emenda reta↔arco
+## herde o mesmo anel e não haja degrau nem cunha na tangência.
+func _curb_section(station: Vector2, outward: Vector2) -> Dictionary:
+	var prof := ScenarioPlan.curb_profile()
+	var pts := PackedVector3Array()
+	var nrms := PackedVector3Array()
+	for k in prof.size():
+		var p: Dictionary = prof[k]
+		var sv := float(p["s"])
+		var yv := float(p["y"])
+		# Normal do perfil: no plano (outward, up) a normal para FORA do
+		# concreto é a média das normais dos segmentos vizinhos, o que suaviza
+		# o chanfro sem classificar cada trecho do perfil.
+		var n2 := _profile_normal(prof, k)
+		var w := station + outward * sv
+		pts.append(Vector3(w.x, yv, w.y))
+		nrms.append((Vector3(outward.x, 0.0, outward.y) * n2.x
+			+ Vector3.UP * n2.y).normalized())
+	return {"points": pts, "normals": nrms}
+
+
+## Normal 2D (outward, up) do perfil no ponto `k`, média dos segmentos vizinhos.
+func _profile_normal(prof: Array, k: int) -> Vector2:
+	var acc := Vector2.ZERO
+	if k > 0:
+		acc += _profile_seg_normal(prof, k - 1)
+	if k < prof.size() - 1:
+		acc += _profile_seg_normal(prof, k)
+	if acc.length_squared() < 1e-12:
+		return Vector2(0.0, 1.0)
+	return acc.normalized()
+
+
+## Normal 2D do segmento `k` do perfil (de k para k+1), apontando para fora.
+func _profile_seg_normal(prof: Array, k: int) -> Vector2:
+	var p0: Dictionary = prof[k]
+	var p1: Dictionary = prof[k + 1]
+	var ds := float(p1["s"]) - float(p0["s"])
+	var dy := float(p1["y"]) - float(p0["y"])
+	var n2 := Vector2(-dy, ds)
+	if n2.length_squared() < 1e-12:
+		return Vector2(0.0, 1.0)
+	return n2.normalized()
+
+
 ## Constrói o MEIO-FIO ao longo de um ARCO de esquina (concordância).
 ##
 ## `pts` é o arco amostrado (de uma tangente à outra) e `center` é o centro do
-## arco (do lado da calçada). O perfil transversal (`curb_profile()`) é
-## extrudado de forma CONTÍNUA: para cada par de amostras consecutivas gera-se
-## uma faixa do perfil, com a normal radial (para a pista). Não há tampas
-## internas — só nas duas extremidades do arco — então o meio-fio fecha com as
-## guias retas sem emenda. O topo recebe juntas de dilatação como nas retas.
+## arco (do lado da calçada).
+##
+## CORREÇÃO IMPORTANTE: a seção transversal é calculada UMA VEZ POR ESTAÇÃO
+## (radial exato `station - center`) e REUTILIZADA pelos dois segmentos que
+## compartilham aquela estação. Antes o perfil era recalculado por segmento,
+## com o radial do ponto médio, e segmentos vizinhos tinham radiais diferentes
+## — o que abria cunhas em cada junta (26,2 mm na borda interna do topo do
+## meio-fio, 45,8 mm na borda externa do pano de sarjeta, para R=1,2 m e 12
+## segmentos) e deixava o gramado aparecer por baixo. Agora o vão é zero por
+## construção, porque a topologia é compartilhada.
+##
+## Não há tampas internas — só nas duas extremidades do arco — então o
+## meio-fio fecha com as guias retas sem emenda. O topo recebe juntas de
+## dilatação como nas retas.
 func _curb_arc(m: ScenarioMesh, pts: PackedVector2Array, center: Vector2) -> void:
 	var prof := ScenarioPlan.curb_profile()
 	var n := pts.size()
 	if n < 2:
 		return
-	# Comprimento acumulado ao longo do arco (para as juntas de dilatação).
-	var arc_len := 0.0
-	var seg_len := PackedFloat32Array()
-	for i in range(n - 1):
-		var l := pts[i].distance_to(pts[i + 1])
-		seg_len.append(l)
-		arc_len += l
+
+	# --- 1) Uma seção por estação, compartilhada entre segmentos vizinhos. ---
+	var sections: Array = []
+	for i in n:
+		var outward := ScenarioPlan.corner_outward(center, pts[i])
+		sections.append(_curb_section(pts[i], outward))
+
+	# --- 2) Fita contínua: nenhuma face interna, nenhuma cunha. ---
+	m.swept_sections(sections)
+
+	# --- 3) Juntas de dilatação no TOPO, ao longo do comprimento do arco. ---
 	# NÃO registra trecho de escoamento no arco: o escoamento é por guia reta
 	# (8 trechos) e o arco não tem boca de lobo.
-
 	var dist := 0.0
 	for i in range(n - 1):
 		var pa := pts[i]
 		var pb := pts[i + 1]
-		var mid := (pa + pb) * 0.5
-		var outward := ScenarioPlan.corner_outward(center, mid)
-		var along := (pb - pa)
-		var l := along.length()
+		var l := pa.distance_to(pb)
 		if l < 1e-5:
-			dist += l
 			continue
-		along = along / l
-		var out3 := Vector3(outward.x, 0.0, outward.y).normalized()
-		for k in range(prof.size() - 1):
-			var p0: Dictionary = prof[k]
-			var p1: Dictionary = prof[k + 1]
-			var s0 := float(p0["s"])
-			var s1 := float(p1["s"])
-			var y0 := float(p0["y"])
-			var y1 := float(p1["y"])
-			var q0 := _curb_pt(pa, along, outward, s0, 0.0, y0)
-			var q1 := _curb_pt(pa, along, outward, s1, 0.0, y1)
-			var q2 := _curb_pt(pb, along, outward, s1, l, y1)
-			var q3 := _curb_pt(pb, along, outward, s0, l, y0)
-			var ds := s1 - s0
-			var dy := y1 - y0
-			var n2 := Vector2(-dy, ds)
-			if n2.length_squared() < 1e-12:
-				n2 = Vector2(0.0, 1.0)
-			n2 = n2.normalized()
-			var nrm := (Vector3(outward.x, 0.0, outward.y) * n2.x
-				+ Vector3.UP * n2.y).normalized()
-			m.quad_facing(q0, q1, q2, q3, nrm)
-		# Junta de dilatação no TOPO, se cair neste segmento.
+		var along := (pb - pa) / l
 		var jz := _curb_joint_center(dist, dist + l)
 		if jz >= 0.0:
 			var t := (jz - dist) / l
 			var jpt := pa + (pb - pa) * t
+			# Radial exato na posição da junta (o arco é circular).
+			var outward := ScenarioPlan.corner_outward(center, jpt)
+			var out3 := Vector3(outward.x, 0.0, outward.y).normalized()
 			var jw := ScenarioPlan.CURB_JOINT_W * 0.5
 			var s_top0 := ScenarioPlan.CURB_BATTER + ScenarioPlan.CURB_CHAMFER
 			var s_top1 := ScenarioPlan.CURB_W
@@ -577,8 +631,10 @@ func _curb_arc(m: ScenarioMesh, pts: PackedVector2Array, center: Vector2) -> voi
 			m.quad_facing(r0a, r1a, f1a, f0a, -out3)
 		dist += l
 
-	# Tampas só nas duas extremidades do arco (fecham contra as guias retas).
+	# --- 4) Tampas só nas duas extremidades do arco (fecham contra as guias
+	#        retas). Usam a MESMA seção da estação, garantindo continuidade. ---
 	for end_i in [0, n - 1]:
+		var sec: Dictionary = sections[end_i]
 		var p_end := pts[end_i]
 		var out_end := ScenarioPlan.corner_outward(center, p_end)
 		# Direção tangente na ponta (para a normal da tampa).
@@ -588,18 +644,15 @@ func _curb_arc(m: ScenarioMesh, pts: PackedVector2Array, center: Vector2) -> voi
 		else:
 			tang2 = (pts[n - 1] - pts[n - 2]).normalized()
 		var cap_n := -tang2 if end_i == 0 else tang2
+		var cap_pts: PackedVector3Array = sec["points"]
 		for k in range(prof.size() - 1):
-			var p0: Dictionary = prof[k]
-			var p1: Dictionary = prof[k + 1]
-			var s0 := float(p0["s"])
-			var s1 := float(p1["s"])
-			var y0 := float(p0["y"])
-			var y1 := float(p1["y"])
-			var e0 := Vector3(p_end.x + out_end.x * s0, y0, p_end.y + out_end.y * s0)
-			var e1 := Vector3(p_end.x + out_end.x * s1, y1, p_end.y + out_end.y * s1)
+			var y0 := float((prof[k] as Dictionary)["y"])
+			var y1 := float((prof[k + 1] as Dictionary)["y"])
+			var a := cap_pts[k]
+			var b := cap_pts[k + 1]
 			m.quad_facing(
-				Vector3(e0.x, y0, e0.z), Vector3(e1.x, y0, e1.z),
-				Vector3(e1.x, y1, e1.z), Vector3(e0.x, y1, e0.z),
+				Vector3(a.x, y0, a.z), Vector3(b.x, y0, b.z),
+				Vector3(b.x, y1, b.z), Vector3(a.x, y1, a.z),
 				Vector3(cap_n.x, 0.0, cap_n.y))
 
 
@@ -614,22 +667,6 @@ func _curb_joint_center(z0: float, z1: float) -> float:
 	if c > z0 and c < z1:
 		return c
 	return -1.0
-
-
-## Rampa de acessibilidade (rebaixamento de calçada) numa esquina.
-func _access_ramp(m: ScenarioMesh, center: Vector2, sx: float, sz: float) -> void:
-	var top := ScenarioPlan.CURB_H
-	var s := 1.2
-	var x0 := center.x - s * 0.5
-	var x1 := center.x + s * 0.5
-	var z0 := center.y - s * 0.5
-	var z1 := center.y + s * 0.5
-	# Cunha: sobe do nível da pista (0) no lado da esquina ao topo da calçada.
-	var low_x := x0 if sx > 0.0 else x1
-	var low_z := z0 if sz > 0.0 else z1
-	m.quad(
-		Vector3(low_x, 0.0, z0), Vector3(low_x, 0.0, z1),
-		Vector3(center.x, top, z1), Vector3(center.x, top, z0))
 
 
 ## Canteiro central elevado (grama + calçada central), interrompido no cruzamento.
@@ -649,20 +686,33 @@ func _build_median() -> void:
 		var xb := half * sx
 		var x0 := minf(xa, xb)
 		var x1 := maxf(xa, xb)
-		# Corpo de grama do canteiro.
-		_slab(median, Rect2(Vector2(x0, -mh), Vector2(x1 - x0, mh * 2.0)), top)
+		# Corpo de grama do canteiro. A borda interna do meio-fio (CURB_W) "come"
+		# parte da faixa, entao o gramado e recuado para nao ficar sob a guia.
+		var inner := mh - ScenarioPlan.CURB_W
+		# O corpo comeca DEPOIS do nariz (`mh` a partir da ponta); senao o topo do
+		# nariz fica coplanar sobre o corpo (z-fighting medido no item 44ba).
+		var body_x := sh + mh
+		var ba := minf(sx * body_x, xb)
+		var bb := maxf(sx * body_x, xb)
+		_slab(median, Rect2(Vector2(ba, -inner), Vector2(bb - ba, inner * 2.0)), top)
 		# Calçada central (passarela) no meio do canteiro.
 		_slab(walk, Rect2(Vector2(x0, -walk_w * 0.5), Vector2(x1 - x0, walk_w)), top + 0.01)
-		# Meio-fio nas duas bordas do canteiro.
+		# Meio-fio nas duas bordas do canteiro, com o MESMO perfil da rua
+		# (face + chanfro + topo). Sem pano de sarjeta: o pavimento adjacente
+		# (ciclovia) ja vai até o pé da guia. Sem escoamento: o canteiro não
+		# tem boca de lobo.
 		for szv in [1.0, -1.0]:
 			var sz := float(szv)
-			_curb_face_axis(curb, Vector2(x0, sz * mh), Vector2(x1, sz * mh), sz, top)
+			var a_m := Vector2(ba, sz * mh)
+			var b_m := Vector2(bb, sz * mh)
+			# outward = -sz: o topo do meio-fio vai para DENTRO do canteiro.
+			_curb_run(curb, a_m, b_m, Vector2(0.0, -sz), [], false, false, false)
 		# Colisão do canteiro (bloco elevado, caminhável — topo a CURB_H).
 		_add_collision_box(Vector2((x0 + x1) * 0.5, 0.0), Vector2(x1 - x0, mh * 2.0),
 			top, 0.0)
 		# Nariz arredondado (rampa) na ponta do canteiro junto ao cruzamento.
 		var nose_x := sh * sx
-		_median_nose(median, nose_x, sx)
+		_median_nose(nose_x, sx)
 
 	# Ciclovias vermelhas dos dois lados do canteiro.
 	var bike := _m("bike", kit.bike_lane)
@@ -688,20 +738,44 @@ func _bike_strip(m: ScenarioMesh, x0: float, x1: float, z0: float, z1: float) ->
 
 
 ## "Nariz" do canteiro: um bloco triangular/arredondado na ponta.
-func _median_nose(m: ScenarioMesh, nose_x: float, sx: float) -> void:
+## NARIZ do canteiro: concordância ARREDONDADA na ponta, com o mesmo perfil
+## de meio-fio do resto da cidade.
+##
+## Antes era um retângulo (x[nose_x, nose_x+depth] × z[±mh]) mais dois
+## triângulos de face. O retângulo ficava COPLANAR sobre o corpo do canteiro
+## em y=CURB_H (z-fighting medido no item 44ba) e a ponta tinha aresta viva.
+##
+## Agora: o corpo do canteiro começa em `nose_x + mh` (ver `_build_median`) e
+## este semicírculo preenche o trecho entre a PONTA (`nose_x`) e o corpo. O
+## centro do arco fica em `nose_x + mh`, então o arco tangencia o corpo em
+## largura cheia e fecha na ponta — sem sobrepor nada.
+func _median_nose(nose_x: float, sx: float) -> void:
+	var curb := _m("curb", kit.curb)
 	var top := ScenarioPlan.CURB_H
 	var mh := ScenarioPlan.AVE_MEDIAN_HALF
-	var depth := 2.4
-	var x_out := nose_x + depth * sx
-	# Triângulo no plano (topo) aproximando a ponta.
-	m.quad_up(minf(nose_x, x_out), -mh, maxf(nose_x, x_out), mh, top)
-	# Pequenas faces laterais para não "flutuar" (normal forçada para fora).
-	m.quad_facing(
-		Vector3(nose_x, 0.0, -mh), Vector3(x_out, 0.0, 0.0),
-		Vector3(x_out, top, 0.0), Vector3(nose_x, top, -mh), Vector3(0, 0, -1))
-	m.quad_facing(
-		Vector3(x_out, 0.0, 0.0), Vector3(nose_x, 0.0, mh),
-		Vector3(nose_x, top, mh), Vector3(x_out, top, 0.0), Vector3(0, 0, 1))
+	var segs := ScenarioPlan.CORNER_SEGMENTS
+	# Centro do semicírculo: `mh` atrás da ponta (onde o corpo começa).
+	var center := Vector2(nose_x + mh * sx, 0.0)
+	var pts := PackedVector2Array()
+	for i in range(segs + 1):
+		var t := float(i) / float(segs)
+		# Meia-volta no lado da PONTA (-x para sx=+1): de -90° a -270°.
+		var phi := lerpf(-PI * 0.5, -PI * 1.5, t)
+		var d := Vector2(cos(phi) * sx, sin(phi))
+		pts.append(center + d * mh)
+	# Perfil de meio-fio ao longo do arco (seções compartilhadas).
+	var sections: Array = []
+	for i in pts.size():
+		var outward := pts[i] - center
+		if outward.length_squared() < 1e-12:
+			continue
+		sections.append(_curb_section(pts[i], outward.normalized()))
+	curb.swept_sections(sections)
+	# Topo: o semicírculo fechado.
+	var poly := PackedVector2Array()
+	for i in pts.size():
+		poly.append(pts[i])
+	curb.polygon_up(poly, top)
 
 
 # ------------------------------------------------------------- Praças -----
@@ -718,8 +792,19 @@ func _build_plazas() -> void:
 		var sz := float(szv)
 		var za := se * sz
 		var zb := half * sz
-		_slab(plaza, Rect2(Vector2(-sh, minf(za, zb)), Vector2(sh * 2.0, absf(zb - za))), top)
-		_curb_face(curb, Vector2(-sh, za), Vector2(sh, za), -sz, top)
+		# A laje da praca recua CURB_W da borda: o TOPO do meio-fio (agora com
+		# perfil completo) ocupa essa faixa. Sem o recuo, o topo do meio-fio
+		# fica COPLANAR sobre a laje em y=CURB_H (z-fighting medido pela sonda
+		# de area no ponto seam_z46_10).
+		var p_edge := za + sz * ScenarioPlan.CURB_W
+		_slab(plaza, Rect2(Vector2(-sh, minf(p_edge, zb)),
+			Vector2(sh * 2.0, absf(zb - p_edge))), top)
+		# Borda da praça com o MESMO perfil de meio-fio da rua (face + chanfro
+		# + topo), no lugar da parede vertical pura de antes. Sem sarjeta (o
+		# asfalto da rua já termina no pé da guia) e sem escoamento.
+		# outward = +sz: o topo do meio-fio vai para DENTRO da praca.
+		_curb_run(curb, Vector2(-sh, za), Vector2(sh, za), Vector2(0.0, sz),
+			[], false, false, false)
 		_add_collision_box(Vector2(0.0, (za + zb) * 0.5),
 			Vector2(sh * 2.0, absf(zb - za)), top, 0.0)
 
@@ -1127,10 +1212,13 @@ func _build_house(frame: Dictionary, idx: int) -> void:
 		var near_z := -d * 0.5 - 0.02
 		var far_z := -d * 0.5 - ScenarioPlan.FRONT_YARD
 		var path_m := _m("path", kit.concrete)
+		# A borda de RUA da rampa tem de assentar EXATAMENTE no topo da
+		# calçada (CURB_H). Antes usava +0.16, que fica 10 mm ACIMA do topo
+		# (CURB_H = 0.15) — um limiar visível na junta concreto↔rampa.
 		var a0 := cw + b * Vector3(gx - 1.3, 0.02, near_z)
 		var b0 := cw + b * Vector3(gx + 1.3, 0.02, near_z)
-		var c0 := cw + b * Vector3(gx + 1.3, -pad_h + 0.16, far_z)
-		var d0 := cw + b * Vector3(gx - 1.3, -pad_h + 0.16, far_z)
+		var c0 := cw + b * Vector3(gx + 1.3, -pad_h + ScenarioPlan.CURB_H, far_z)
+		var d0 := cw + b * Vector3(gx - 1.3, -pad_h + ScenarioPlan.CURB_H, far_z)
 		path_m.quad(d0, c0, b0, a0)
 
 	body.pop_transform()

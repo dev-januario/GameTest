@@ -1,0 +1,75 @@
+extends SceneTree
+## Mede DESEMPENHO e CONTAGEM DE GEOMETRIA do cenario (tarefa 6.2).
+##
+## Conta TODOS os MeshInstance3D da cena (recursivo), nao so os filhos diretos da
+## raiz do cenario: arvores, postes e casas vivem em subnos.
+##
+## Baseline medido no HEAD anterior a esta mudanca (git stash A/B):
+##   186 malhas / 34153 triangulos / 102600 vertices
+##
+## Gate: o numero de DRAW NODES nao pode aumentar (a mudanca nao cria malhas
+## novas; so reorganiza geometria dentro das existentes). Triangulos podem
+## aumentar ate 10%: trocar parede vertical pura por perfil completo (sarjeta +
+## face + chanfro + topo) em canteiro, praca e nariz custa faces — e esse e o
+## preco explicito da uniformidade de acabamento pedida na spec.
+##
+## Uso:
+##   godot --path . --headless --script tools/measure_scenario_cost.gd
+
+const BASE_MESHES := 186
+const BASE_PRIMS := 34153
+const PRIM_TOLERANCE := 0.10
+
+
+func _initialize() -> void:
+	var main: Node = load("res://scenes/main/Main.tscn").instantiate()
+	root.add_child(main)
+	for i in 120:
+		await process_frame
+
+	var counts := {"meshes": 0, "prims": 0, "verts": 0}
+	_walk(main, counts)
+	var meshes := int(counts["meshes"])
+	var prims := int(counts["prims"])
+	var verts := int(counts["verts"])
+
+	print("=== Custo da cena (recursivo) ===")
+	print("malhas (draw nodes): %d" % meshes)
+	print("triangulos:          %d" % prims)
+	print("vertices:            %d" % verts)
+	print("")
+	print("baseline (HEAD anterior): %d malhas / %d triangulos" % [BASE_MESHES, BASE_PRIMS])
+	var dp := prims - BASE_PRIMS
+	print("delta malhas: %+d (%+.1f%%)" % [meshes - BASE_MESHES,
+		100.0 * float(meshes - BASE_MESHES) / float(BASE_MESHES)])
+	print("delta triangulos: %+d (%+.1f%%)" % [dp,
+		100.0 * float(dp) / float(BASE_PRIMS)])
+	var meshes_ok := meshes <= BASE_MESHES
+	var prims_ok := dp <= int(float(BASE_PRIMS) * PRIM_TOLERANCE)
+	if meshes_ok and prims_ok:
+		print("RESULTADO: OK (draws iguais; triangulos dentro da tolerancia de %.0f%%)"
+			% (PRIM_TOLERANCE * 100.0))
+	else:
+		print("RESULTADO: REGRESSAO (malhas %s, triangulos %s)"
+			% ["OK" if meshes_ok else "AUMENTOU",
+				"OK" if prims_ok else "AUMENTOU"])
+	quit(0 if (meshes_ok and prims_ok) else 1)
+
+
+func _walk(n: Node, counts: Dictionary) -> void:
+	if n is MeshInstance3D:
+		var mi := n as MeshInstance3D
+		if mi.mesh != null:
+			var tris := 0
+			var vsum := 0
+			for s in mi.mesh.get_surface_count():
+				var arr: Array = mi.mesh.surface_get_arrays(s)
+				var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+				vsum += v.size()
+				tris += v.size() / 3
+			if tris > 0:
+				counts["meshes"] = int(counts["meshes"]) + 1
+				counts["prims"] = int(counts["prims"]) + tris
+				counts["verts"] = int(counts["verts"]) + vsum
+	for c in n.get_children():
+		_walk(c, counts)

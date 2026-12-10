@@ -61,10 +61,15 @@ func ensure_built() -> void:
 		return
 	_built = true
 
-	asphalt = _tex(Color(0.235, 0.240, 0.250), 0.96, TextureFactory.asphalt(), 0.16, 0.0, "asphalt")
-	asphalt_avenue = _tex(Color(0.255, 0.260, 0.270), 0.95, TextureFactory.asphalt(), 0.16, 0.0, "asphalt")
-	sidewalk = _tex(Color(0.655, 0.650, 0.625), 0.92, TextureFactory.sidewalk(), 0.34, 0.0, "sidewalk")
-	curb = _tex(Color(0.760, 0.755, 0.730), 0.90, TextureFactory.concrete(), 0.55, 0.0, "concrete")
+	# uv1_scale = repeticoes por metro. AUMENTAR reduz o texel no mundo.
+	# Asfalto 0.16 -> 0.40 (texel 12,2 -> 4,9 mm) e calcada 0.34 -> 0.60
+	# (5,7 -> 3,3 mm): com o grao ja reduzido na fonte (5.1), o texel menor
+	# faz a variacao de desgaste aparecer em escala de PAVIMENTO, nao de grao.
+	# Concreto 0.55 -> 0.72 (7,1 -> 5,4 mm) pelo mesmo motivo.
+	asphalt = _tex(Color(0.235, 0.240, 0.250), 0.96, TextureFactory.asphalt(), 0.40, 0.0, "asphalt")
+	asphalt_avenue = _tex(Color(0.255, 0.260, 0.270), 0.95, TextureFactory.asphalt(), 0.40, 0.0, "asphalt")
+	sidewalk = _tex(Color(0.655, 0.650, 0.625), 0.92, TextureFactory.sidewalk(), 0.60, 0.0, "sidewalk")
+	curb = _tex(Color(0.760, 0.755, 0.730), 0.90, TextureFactory.concrete(), 0.72, 0.0, "concrete")
 	median_grass = _tex(Color(0.320, 0.470, 0.240), 0.97, TextureFactory.grass(), 0.24, 0.0, "grass")
 	grass = _tex(Color(0.335, 0.490, 0.255), 0.98, TextureFactory.grass(), 0.22, 0.0, "grass")
 	dirt = _tex(Color(0.400, 0.330, 0.240), 0.99, TextureFactory.sand(), 0.20, 0.0, "sand")

@@ -80,6 +80,52 @@ func wall(a: Vector2, b: Vector2, y0: float, y1: float, outward: Vector2) -> voi
 		Vector3(outward.x, 0.0, outward.y))
 
 
+## Fita CONTÍNUA varrida ao longo de uma lista de SEÇÕES transversais.
+##
+## Cada seção é `{points: PackedVector3Array, normals: PackedVector3Array}` com
+## o MESMO número de pontos, já em espaço de mundo, e representa o perfil
+## transversal numa ESTAÇÃO do caminho. Entre duas seções consecutivas emite um
+## quad por par de pontos do perfil.
+##
+## Por que existe: `_curb_arc()` extruía o perfil POR SEGMENTO, recalculando o
+## radial no ponto médio de cada um. Segmentos vizinhos tinham direções radiais
+## diferentes, então as seções transversais não coincidiam e abriam cunhas em
+## cada estação compartilhada — 26,2 mm na borda interna do topo do meio-fio e
+## 45,8 mm na borda externa do pano de sarjeta (R=1,2 m, 12 segmentos). Por
+## baixo dessas cunhas aparecia o plano de gramado: era a "grama entre asfalto
+## e calçada" relatada.
+##
+## Aqui a seção de uma estação é calculada UMA vez e REUTILIZADA pelo segmento
+## anterior e pelo seguinte, então o vão é zero por construção (topologia), não
+## por tolerância. A normal de cada quad é a soma das normais dos quatro
+## vértices envolvidos, o que mantém o sombreamento coerente através da junta.
+## `skip_bands` (opcional): lista de indices de FAIXA do perfil a omitir,
+## isto é, os quads entre o ponto k e k+1 cujo k está na lista. Serve para abrir
+## o vão da boca de lobo apenas no pano de sarjeta, mantendo face/chanfro/topo
+## contínuos. Fica como parâmetro (e não como seções diferentes) para preservar
+## a garantia de topologia compartilhada entre estações.
+func swept_sections(sections: Array, skip_bands: Array = []) -> void:
+	if sections.size() < 2:
+		return
+	for i in range(sections.size() - 1):
+		var s0: Dictionary = sections[i]
+		var s1: Dictionary = sections[i + 1]
+		var p0: PackedVector3Array = s0["points"]
+		var p1: PackedVector3Array = s1["points"]
+		var n0: PackedVector3Array = s0["normals"]
+		var n1: PackedVector3Array = s1["normals"]
+		var m := mini(p0.size(), p1.size())
+		if m < 2:
+			continue
+		for k in range(m - 1):
+			if skip_bands.has(k):
+				continue
+			var nrm := n0[k] + n0[k + 1] + n1[k] + n1[k + 1]
+			if nrm.length_squared() < 1e-12:
+				nrm = Vector3.UP
+			quad_facing(p0[k], p0[k + 1], p1[k + 1], p1[k], nrm.normalized())
+
+
 ## Quadrilátero horizontal voltado para cima, dado o retângulo XZ e a altura y.
 func quad_up(x0: float, z0: float, x1: float, z1: float, y: float) -> void:
 	var p00 := Vector3(x0, y, z0)

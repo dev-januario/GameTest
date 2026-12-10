@@ -52,6 +52,11 @@ func _initialize() -> void:
 	_test_curb_and_drainage()
 	_test_curb_collision_and_width()
 	_test_corner_returns()
+	_test_corner_arc_continuity()
+	_test_swept_sections_primitive()
+	_test_paved_surface_integrity()
+	_test_curb_profile_uniform()
+	_test_material_grain()
 	_test_drain_integration()
 	await _test_weather_integration()
 	_test_terrain()
@@ -1188,6 +1193,529 @@ func _road_by_id(id: int) -> Dictionary:
 		if int(r["id"]) == id:
 			return r
 	return {}
+
+
+## Tarefa 1.2 - a primitiva `ScenarioMesh.swept_sections()` produz secoes
+## COMPARTILHADAS: a poligonal de perfil na estacao comum e a mesma vista pelo
+## segmento anterior e pelo seguinte.
+##
+## O que isto prova: a causa raiz das frestas do arco (26,2 mm no topo do
+## meio-fio, 45,8 mm na sarjeta) era cada segmento recalcular o radial no seu
+## ponto medio. Aqui o arco sintetico de 12 segmentos reutiliza a MESMA secao em
+## cada estacao, entao o vao e zero por topologia. Se alguem voltar a calcular o
+## perfil por segmento, este item falha.
+func _test_swept_sections_primitive() -> void:
+	const SEG := 12
+	const R := 1.2
+	var m := ScenarioMesh.new()
+	var sections: Array = []
+	for i in range(SEG + 1):
+		var phi := (PI * 0.5) * float(i) / float(SEG)
+		var st := Vector2(cos(phi), sin(phi)) * R
+		var radial := st.normalized()
+		var offsets := [-0.35, -0.02, 0.028, 0.20]
+		var ys := [0.002, 0.002, 0.128, 0.150]
+		var pts := PackedVector3Array()
+		var nrms := PackedVector3Array()
+		for k in offsets.size():
+			var p := st + radial * float(offsets[k])
+			pts.append(Vector3(p.x, float(ys[k]), p.y))
+			nrms.append(Vector3(radial.x, 0.0, radial.y))
+		sections.append({"points": pts, "normals": nrms})
+	m.swept_sections(sections)
+
+	var mesh := m.commit()
+	var arr: Array = mesh.surface_get_arrays(0)
+	var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var expected := SEG * 3 * 6
+	_check(verts.size() == expected,
+		"44av. Fita varrida emite 3 quads por par de estacoes (%d/%d vertices)"
+		% [verts.size(), expected])
+
+	var worst_gap := 0.0
+	var stations_checked := 0
+	for i in range(1, SEG):
+		var phi := (PI * 0.5) * float(i) / float(SEG)
+		var radial := Vector2(cos(phi), sin(phi))
+		var st := radial * R
+		# Um vertice pertence a estacao se o seu angulo em torno da origem
+		# corresponde a ela (meio passo de segmento para cada lado). O perfil
+		# esta em R + offset ao longo do radial, entao filtrar por |proj - R|
+		# seria errado; o criterio angular e o que identifica a estacao.
+		var half_step := (PI * 0.5) / float(SEG) * 0.5
+		var mine := PackedVector3Array()
+		for v in verts:
+			var ang := atan2(v.z, v.x)
+			var d_ang := absf(wrapf(ang - phi, -PI, PI))
+			if d_ang < half_step:
+				mine.append(v)
+		var uniq := _unique_positions_3d(mine)
+		if uniq.size() < 4:
+			continue
+		var offsets := [-0.35, -0.02, 0.028, 0.20]
+		var ys := [0.002, 0.002, 0.128, 0.150]
+		var max_err := 0.0
+		for k in offsets.size():
+			var p2 := st + radial * float(offsets[k])
+			var expect := Vector3(p2.x, float(ys[k]), p2.y)
+			var best := INF
+			for u in uniq:
+				best = minf(best, u.distance_to(expect))
+			max_err = maxf(max_err, best)
+		worst_gap = maxf(worst_gap, max_err)
+		stations_checked += 1
+
+	_check(stations_checked == SEG - 1 and worst_gap < 1e-6,
+		"44aw. Estacoes do arco tem secao compartilhada (pior erro %.9f m em %d/%d)"
+		% [worst_gap, stations_checked, SEG - 1])
+
+
+## Tarefa 2.3 - continuidade GEOMETRICA do arco da esquina.
+##
+## Mede, na MALHA REAL do cenario, o vao maximo entre secoes transversais
+## consecutivas ao longo de cada arco de esquina, nas 4 esquinas.
+##
+## Como mede: para cada estacao do arco (definida pelo angulo em torno do
+## centro) coleta as posicoes unicas de vertices de `M_curb` e, para cada offset
+## do perfil, verifica se existe um vertice exatamente naquela posicao esperada.
+## Se o perfil fosse recalculado por segmento (bug antigo), os vertices das
+## estacoes internas ficariam DESLOCADOS em relacao ao radial da estacao e a
+## distancia medida seria da ordem das cunhas reais (26 mm a 46 mm).
+func _test_corner_arc_continuity() -> void:
+	var curb_mi := _world.scenario_root.get_node_or_null("M_curb") as MeshInstance3D
+	_check(curb_mi != null, "44ax. Malha do meio-fio presente para medir o arco")
+	if curb_mi == null:
+		return
+
+	var verts := _mesh_all_vertices(curb_mi)
+	# Offsets EXATOS do perfil: a malha so emite vertices nesses `s`. Medir em
+	# offsets intermediarios compararia o ponto esperado com o vertice mais
+	# proximo (ate metade do espacamento do perfil), nao com o vertice da secao.
+	var offsets: Array = []
+	for pr in ScenarioPlan.curb_profile():
+		offsets.append(float(pr["s"]))
+	var worst_gap := 0.0
+	var worst_corner := ""
+	var stations := 0
+	var corners := 0
+
+	for sxv in [1.0, -1.0]:
+		for szv in [1.0, -1.0]:
+			var sx := float(sxv)
+			var sz := float(szv)
+			var arc := ScenarioPlan.corner_return(sx, sz)
+			var center: Vector2 = arc["center"]
+			var pts: PackedVector2Array = arc["points"]
+			var seg_n := pts.size() - 1
+			var half_step := (PI * 0.5) / float(seg_n) * 0.5
+			var corner_worst := 0.0
+			corners += 1
+
+			# Cada estacao do arco, inclusive as internas.
+			# Um vertice pertence ao arco se estiver na COROA em volta do centro
+			# (raio entre R-0.20 e R+0.35, a faixa do perfil) E no setor angular
+			# deste quadrante. O filtro por raio e essencial: so por angulo as
+			# guias RETAS entram na janela (elas estao nos mesmos angulos).
+			var r_min := ScenarioPlan.CORNER_RADIUS - 0.25
+			var r_max := ScenarioPlan.CORNER_RADIUS + 0.40
+			# Setor angular do arco, medido no MESMO espaco de `phi`: o angulo do
+			# radial (centro -> ponto). Para o quadrante NE o arco vai de 0 a PI/2.
+			var a0 := atan2((center - pts[0]).y, (center - pts[0]).x)
+			var a1 := atan2((center - pts[seg_n]).y, (center - pts[seg_n]).x)
+			var sector_lo := minf(a0, a1) - 1e-4
+			var sector_hi := maxf(a0, a1) + 1e-4
+			for i in pts.size():
+				var st := pts[i]
+				var radial := ScenarioPlan.corner_outward(center, st)
+				var phi := atan2(radial.y, radial.x)
+				var uniq := _unique_positions_3d(_arc_vertices(
+					verts, center, r_min, r_max, phi, half_step * 0.5,
+					sector_lo, sector_hi))
+				if uniq.is_empty():
+					continue
+				stations += 1
+				for sv in offsets:
+					var expect := _curb_expect_point(st, radial, float(sv))
+					var best := INF
+					for u in uniq:
+						best = minf(best, u.distance_to(expect))
+					corner_worst = maxf(corner_worst, best)
+			if corner_worst > worst_gap:
+				worst_gap = corner_worst
+				worst_corner = "%d_%d" % [int(sx), int(sz)]
+
+	_check(stations > 0 and worst_gap <= 0.0005,
+		"44ay. Arco sem vao entre secoes (pior %.4f mm, esquina %s)"
+		% [worst_gap * 1000.0, worst_corner if worst_corner != "" else "n/a"])
+
+	# Nenhuma amostra ENTRE estacoes pode expor grama/terreno no arco.
+	var grass_keys := ["ground", "terrain_0", "terrain_1", "terrain_2",
+		"terrain_3", "grass"]
+	var exposed := 0
+	var sampled := 0
+	for sxv in [1.0, -1.0]:
+		for szv in [1.0, -1.0]:
+			var arc := ScenarioPlan.corner_return(float(sxv), float(szv))
+			var center: Vector2 = arc["center"]
+			var pts: PackedVector2Array = arc["points"]
+			for i in range(pts.size() - 1):
+				for si in range(1, 4):
+					var st := pts[i].lerp(pts[i + 1], float(si) / 4.0)
+					var outward := ScenarioPlan.corner_outward(center, st)
+					for sv in [-0.30, -0.18, -0.06, 0.02, 0.10, 0.17]:
+						var top := _top_surface_at(st + outward * float(sv))
+						sampled += 1
+						if grass_keys.has(String(top.get("key", ""))):
+							exposed += 1
+	_check(sampled > 0 and exposed == 0,
+		"44az. Nenhuma grama entre estacoes do arco (%d/%d)"
+		% [exposed, sampled])
+
+
+## Todos os vertices de todas as superficies de uma MeshInstance3D.
+func _mesh_all_vertices(mi: MeshInstance3D) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	if mi.mesh == null:
+		return out
+	for s in mi.mesh.get_surface_count():
+		var arr: Array = mi.mesh.surface_get_arrays(s)
+		var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		out.append_array(v)
+	return out
+
+
+## Vertices do arco: dentro da COROA de raio [r_min, r_max] em volta de
+## `center`, no setor angular do quadrante e na janela angular da estacao.
+##
+## O filtro de raio e o que separa o arco das guias RETAS: as retas estao nos
+## mesmos angulos do quadrante, mas fora da coroa (ficam em |x| ou |z| fixos,
+## muito alem de R).
+func _arc_vertices(verts: PackedVector3Array, center: Vector2, r_min: float,
+		r_max: float, phi: float, half: float, sector_lo: float,
+		sector_hi: float) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	var lo := minf(sector_lo, sector_hi) - 1e-4
+	var hi := maxf(sector_lo, sector_hi) + 1e-4
+	for v in verts:
+		var d := Vector2(v.x, v.z).distance_to(center)
+		if d < r_min or d > r_max:
+			continue
+		# Angulo do RADIAL (centro -> vertice), o mesmo espaco de `phi`.
+		var ang := atan2(center.y - v.z, center.x - v.x)
+		if ang < lo or ang > hi:
+			continue
+		if absf(ang - phi) > half:
+			continue
+		out.append(v)
+	return out
+
+
+## Ponto esperado do perfil numa estacao: `station + radial*s`, com a altura
+## INTERPOLADA no perfil para aquele `s`.
+##
+## A interpolacao e obrigatoria: as amostras usam offsets intermediarios
+## (-0.24, 0.13) que nao sao vertices do perfil. Sem ela o y cairia para 0 e o
+## erro medido seria exatamente CURB_H (150 mm) — um falso positivo.
+func _curb_expect_point(station: Vector2, radial: Vector2, sv: float) -> Vector3:
+	var prof := ScenarioPlan.curb_profile()
+	var y := float((prof[0] as Dictionary)["y"])
+	for k in range(prof.size() - 1):
+		var s0 := float((prof[k] as Dictionary)["s"])
+		var s1 := float((prof[k + 1] as Dictionary)["s"])
+		var lo := minf(s0, s1)
+		var hi := maxf(s0, s1)
+		if sv >= lo - 1e-9 and sv <= hi + 1e-9:
+			var t := 0.0 if is_equal_approx(s0, s1) else (sv - s0) / (s1 - s0)
+			y = lerpf(float((prof[k] as Dictionary)["y"]),
+				float((prof[k + 1] as Dictionary)["y"]), t)
+			break
+	var w := station + radial * sv
+	return Vector3(w.x, y, w.y)
+
+
+## Tarefas 4.5 e 4.6 - integridade das superficies pavimentadas.
+##
+## 4.5: nenhum ponto da area pavimentada pode ter DUAS superficies na mesma
+##      altura (sobreposicao coplanar). Amostra em grade com offsets
+##      IRRACIONAIS: pontos exatamente sobre arestas/diagonais fazem duas
+##      superficies adjacentes aparecerem coplanares sem haver area sobreposta,
+##      o que gera falso positivo. Sobreposicao real persiste em toda a area.
+## 4.6: nenhuma superficie pavimentada pode ficar ACIMA do topo da calcada na
+##      borda do lote (gate do degrau de 10 mm da rampa de garagem).
+func _test_paved_surface_integrity() -> void:
+	var keys := ["curb", "sidewalk", "asphalt", "asphalt_avenue", "median",
+		"median_walk", "bike", "plaza", "path"]
+	var meshes := {}
+	for k in keys:
+		var mi := _world.scenario_root.get_node_or_null("M_" + k) as MeshInstance3D
+		if mi != null and mi.mesh != null:
+			meshes[k] = mi
+
+	# Grade sobre a area pavimentada, com offsets irracionais por amostra.
+	var coplanar := 0
+	var above_curb := 0
+	var samples := 0
+	var worst_above := 0.0
+	var worst_at := Vector2.ZERO
+	var x := -47.0
+	while x <= 47.0:
+		var z := -47.0
+		while z <= 47.0:
+			var p := Vector2(x + 0.0131, z + 0.0073)
+			var layers := _surfaces_at_from(meshes, p)
+			samples += 1
+			for i in layers.size():
+				for j in range(i + 1, layers.size()):
+					if absf(float(layers[i]["y"]) - float(layers[j]["y"])) <= 0.0005:
+						coplanar += 1
+			# Acima do topo da calcada so e legitimo onde NAO ha calcada
+			# (telhado, casa); aqui so interessam superficies de pavimento
+			# na FAIXA DA CALCADA (borda do lote).
+			if absf(absf(p.x) - ScenarioPlan.STREET_HALF) < 0.35 \
+					or absf(absf(p.y) - ScenarioPlan.AVE_HALF) < 0.35:
+				var top: Dictionary = layers[0] if not layers.is_empty() else {}
+				if not top.is_empty():
+					var dy := float(top["y"]) - ScenarioPlan.CURB_H
+					if dy > 0.005:
+						above_curb += 1
+						if dy > worst_above:
+							worst_above = dy
+							worst_at = p
+			z += 2.0
+		x += 2.0
+
+	# Varredura FINA nas EMENDAS entre bordas elevadas e a laje vizinha. A grade
+	# de 2 m nao amostra uma faixa de 0,20 m (largura do topo do meio-fio): sem
+	# isto, uma sobreposicao de topo-de-guia sobre laje passa despercebida.
+	# Emendas cobertas: borda da praca (z = STREET_ASPHALT_END) e bordas do
+	# canteiro (z = +-AVE_MEDIAN_HALF).
+	var seam_coplanar := 0
+	var seam_samples := 0
+	var seam_lines: Array = []
+	# Praca: x ao longo da rua, z varrendo a faixa do topo do meio-fio.
+	for szv in [1.0, -1.0]:
+		var sz := float(szv)
+		var z0 := ScenarioPlan.STREET_ASPHALT_END * sz
+		var sx_p := -7.7
+		while sx_p <= 7.7:
+			for k in range(11):
+				var zz := z0 + sz * (ScenarioPlan.CURB_W * float(k) / 10.0)
+				seam_lines.append(Vector2(sx_p + 0.0131, zz + 0.0073))
+			sx_p += 0.37
+	# Canteiro: x ao longo da avenida, z na faixa do topo do meio-fio.
+	for sxv in [1.0, -1.0]:
+		var sx := float(sxv)
+		var xx := 11.0
+		while xx <= 46.0:
+			for szv2 in [1.0, -1.0]:
+				var sz2 := float(szv2)
+				var zc1 := ScenarioPlan.AVE_MEDIAN_HALF * sz2
+				for k in range(11):
+					var zz2 := zc1 - sz2 * (ScenarioPlan.CURB_W * float(k) / 10.0)
+					seam_lines.append(Vector2(sx * xx + 0.0131, zz2 + 0.0073))
+			xx += 0.37
+	for sp in seam_lines:
+		var layers := _surfaces_at_from(meshes, sp)
+		seam_samples += 1
+		for i in layers.size():
+			for j in range(i + 1, layers.size()):
+				if absf(float(layers[i]["y"]) - float(layers[j]["y"])) <= 0.0005:
+					seam_coplanar += 1
+	_check(seam_samples > 0 and seam_coplanar == 0,
+		"44ba2. Emendas de borda elevada sem sobreposicao (%d em %d amostras)"
+		% [seam_coplanar, seam_samples])
+
+	_check(samples > 0 and coplanar == 0,
+		"44ba. Nenhuma superficie pavimentada coplanar (%d em %d amostras)"
+		% [coplanar, samples])
+	_check(above_curb == 0,
+		"44bb. Nada pavimentado acima do topo da calcada na borda do lote "
+		+ "(%d, pior %+.4f m em %.1f,%.1f)"
+		% [above_curb, worst_above, worst_at.x, worst_at.y])
+
+
+## Tarefa 3.5 - perfil de meio-fio UNIFORME em toda borda elevada.
+##
+## Toda borda elevada (rua, avenida, canteiro, praca) tem de apresentar as
+## MESMAS quatro partes do perfil: pano de sarjeta (quando a borda da para a
+## pista), face inclinada, chanfro e topo plano. Antes o canteiro e as pracas
+## eram PAREDE VERTICAL PURA (`_curb_face`/`_curb_face_axis`), sem sarjeta nem
+## chanfro, o que fazia o acabamento da cidade nao ser uniforme.
+##
+## Como mede: para cada tipo de borda, procura na malha do meio-fio os vertices
+## exatos de cada parte do perfil naquela estacao. Uma parede vertical pura nao
+## tem os vertices do pano de sarjeta nem do chanfro.
+func _test_curb_profile_uniform() -> void:
+	var curb_mi := _world.scenario_root.get_node_or_null("M_curb") as MeshInstance3D
+	_check(curb_mi != null, "44bc. Malha do meio-fio presente para o perfil")
+	if curb_mi == null:
+		return
+	var verts := _mesh_all_vertices(curb_mi)
+
+	# (nome, estacao, outward, exige_sarjeta)
+	var edges: Array = []
+	edges.append(["rua", Vector2(ScenarioPlan.STREET_ASPHALT_HALF, 20.0),
+		Vector2(1.0, 0.0), true])
+	edges.append(["avenida", Vector2(26.0, ScenarioPlan.AVE_CARRIAGE_OUTER),
+		Vector2(0.0, 1.0), true])
+	edges.append(["canteiro", Vector2(26.0, ScenarioPlan.AVE_MEDIAN_HALF),
+		Vector2(0.0, -1.0), false])
+	edges.append(["praca", Vector2(0.0, ScenarioPlan.STREET_ASPHALT_END),
+		Vector2(0.0, 1.0), false])
+
+	# O perfil e emitido nas ESTACOES DE CORTE ao longo da borda, nao num ponto
+	# arbitrario. Por isso procura-se a ASSINATURA do perfil: para cada parte,
+	# existe algum vertice de `M_curb` na altura esperada E no offset esperado
+	# medido a partir da linha da guia (tolerancia de 2 mm). Isso e independente
+	# de onde caiu a estacao de corte.
+	var missing := {"face": 0, "chamfer": 0, "top": 0, "gutter": 0}
+	for e in edges:
+		var st: Vector2 = e[1]
+		var outw: Vector2 = e[2]
+		var wants_gutter := bool(e[3])
+		# Direcao ao longo da borda (perpendicular ao outward).
+		var along_dir := Vector2(-outw.y, outw.x)
+		# Linha da guia: passa por `st`, direcao `along_dir`.
+		var checks := [
+			["face", -0.02, ScenarioPlan.ROAD_Y - ScenarioPlan.GUTTER_DIP],
+			["chamfer", ScenarioPlan.CURB_BATTER,
+				ScenarioPlan.CURB_H - ScenarioPlan.CURB_CHAMFER],
+			["top", ScenarioPlan.CURB_W, ScenarioPlan.CURB_H],
+		]
+		if wants_gutter:
+			checks.append(["gutter", -ScenarioPlan.GUTTER_W, ScenarioPlan.ROAD_Y])
+		for c in checks:
+			var sv := float(c[1])
+			var yv := float(c[2])
+			var found := false
+			for v in verts:
+				if absf(v.y - yv) > 0.002:
+					continue
+				var rel := Vector2(v.x, v.z) - st
+				# Componente perpendicular (offset do perfil) e paralela (posicao).
+				var perp := rel.dot(outw)
+				var par := rel.dot(along_dir)
+				if absf(perp - sv) <= 0.002 and absf(par) <= 12.0:
+					found = true
+					break
+			if not found:
+				missing[String(c[0])] = int(missing[String(c[0])]) + 1
+
+	_check(int(missing["face"]) == 0,
+		"44bd. Face inclinada em toda borda elevada (%d faltando)"
+		% int(missing["face"]))
+	_check(int(missing["chamfer"]) == 0,
+		"44be. Chanfro em toda borda elevada (%d faltando)"
+		% int(missing["chamfer"]))
+	_check(int(missing["top"]) == 0,
+		"44bf. Topo plano em toda borda elevada (%d faltando)"
+		% int(missing["top"]))
+	_check(int(missing["gutter"]) == 0,
+		"44bg. Sarjeta onde a borda da para a pista (%d faltando)"
+		% int(missing["gutter"]))
+
+
+## Tarefa 5.4 - GRANULACAO das texturas petreas abaixo do limite.
+##
+## Metrica: desvio-padrao do GRADIENTE entre texels vizinhos, e o percentil 99
+## desse gradiente. E o salto texel-a-texel que faz uma superficie ler como
+## areia; variacao suave de baixa frequencia (desgaste) pode ter desvio-padrao
+## alto e ainda assim parecer compacta.
+##
+## Limites calibrados a partir do estado anterior (que lia como areia):
+##   asphalt  grad_sd 0.0758 / p99 0.2980
+##   sidewalk grad_sd 0.0385 / p99 0.2549
+##   concrete grad_sd 0.0445 / p99 0.2510
+## Os limites ficam logo acima do valor corrigido, entao voltar ao estado antigo
+## faz o item falhar.
+func _test_material_grain() -> void:
+	var limits := {
+		"asphalt": {"sd": 0.040, "p99": 0.130},
+		"sidewalk": {"sd": 0.025, "p99": 0.120},
+		"concrete": {"sd": 0.030, "p99": 0.180},
+	}
+	var texs := {
+		"asphalt": TextureFactory.asphalt(),
+		"sidewalk": TextureFactory.sidewalk(),
+		"concrete": TextureFactory.concrete(),
+	}
+	var failures: Array = []
+	var report: Array = []
+	for key in limits.keys():
+		var tex: ImageTexture = texs[key]
+		if tex == null:
+			failures.append("%s sem textura" % key)
+			continue
+		var img := tex.get_image()
+		img.convert(Image.FORMAT_RGBA8)
+		var w := img.get_width()
+		var h := img.get_height()
+		var data := img.get_data()
+		var lum := PackedFloat32Array()
+		lum.resize(w * h)
+		for i in w * h:
+			var o := i * 4
+			lum[i] = (float(data[o]) * 0.299 + float(data[o + 1]) * 0.587
+				+ float(data[o + 2]) * 0.114) / 255.0
+		var grads := PackedFloat32Array()
+		for y in h:
+			for x in w - 1:
+				grads.append(absf(lum[y * w + x + 1] - lum[y * w + x]))
+			if y < h - 1:
+				for x in w:
+					grads.append(absf(lum[(y + 1) * w + x] - lum[y * w + x]))
+		var gm := 0.0
+		for g in grads:
+			gm += g
+		gm /= float(grads.size())
+		var gv := 0.0
+		for g in grads:
+			var d := g - gm
+			gv += d * d
+		var sd := sqrt(gv / float(grads.size()))
+		var sorted := Array(grads)
+		sorted.sort()
+		var p99: float = sorted[int(float(sorted.size()) * 0.99)]
+		var lim: Dictionary = limits[key]
+		report.append("%s sd=%.4f p99=%.4f" % [key, sd, p99])
+		if sd > float(lim["sd"]) or p99 > float(lim["p99"]):
+			failures.append("%s (sd %.4f>%.4f ou p99 %.4f>%.4f)" % [
+				key, sd, float(lim["sd"]), p99, float(lim["p99"])])
+	_check(failures.is_empty(),
+		"44bh. Granulacao petrea controlada [%s]" % ", ".join(report))
+
+
+## Superficies (de um conjunto de malhas ja resolvido) que cobrem um ponto.
+func _surfaces_at_from(meshes: Dictionary, p: Vector2) -> Array:
+	var hits: Array = []
+	for key in meshes.keys():
+		var mi: MeshInstance3D = meshes[key]
+		for s in mi.mesh.get_surface_count():
+			var arr: Array = mi.mesh.surface_get_arrays(s)
+			var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var i := 0
+			while i + 2 < verts.size():
+				var y := _tri_y(verts[i], verts[i + 1], verts[i + 2], p)
+				i += 3
+				if y > -1e8:
+					hits.append({"y": y, "key": String(key)})
+	hits.sort_custom(func(a, b): return float(a["y"]) > float(b["y"]))
+	return hits
+
+
+## Posicoes unicas (dedup por quantizacao de 1 um) - malha nao indexada.
+func _unique_positions_3d(pts: PackedVector3Array) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	var seen := {}
+	for p in pts:
+		var key := "%d|%d|%d" % [
+			roundi(p.x * 1000000.0), roundi(p.y * 1000000.0),
+			roundi(p.z * 1000000.0)]
+		if seen.has(key):
+			continue
+		seen[key] = true
+		out.append(p)
+	return out
 
 
 func _check(condition: bool, label: String) -> void:

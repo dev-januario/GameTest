@@ -83,8 +83,13 @@ static func metal() -> ImageTexture:
 ## produz a normal tangente. `strength` controla a profundidade aparente.
 ##
 ## Cacheado por `"n:" + key`. `strength` só é aplicado na primeira geração.
+## Forca do relevo derivado da luminancia. Os tres materiais PETREOS foram
+## reduzidos: o relevo vem da MESMA luminancia do albedo, entao um valor alto
+## conta o grão duas vezes (albedo + normal) e produz a superfície "arenosa".
+## Agora a normal só acrescenta a rugosidade moderada pedida, sem competir com
+## a textura.
 const _NORMAL_STRENGTH := {
-	"asphalt": 0.55, "sidewalk": 0.85, "concrete": 0.70, "roof_tile": 1.0,
+	"asphalt": 0.20, "sidewalk": 0.32, "concrete": 0.28, "roof_tile": 1.0,
 	"wood": 0.9, "metal": 0.35, "foliage": 1.0, "sand": 0.5, "grass": 0.45,
 	"fabric": 0.4, "skin": 0.15,
 }
@@ -234,18 +239,22 @@ static func _gen_asphalt(size: int) -> PackedByteArray:
 		var v := float(y) / float(size)
 		for x in size:
 			var u := float(x) / float(size)
-			# Manchas grandes de desgaste (remendos, óleo) + granulação fina.
-			# Amplitude das manchas REDUZIDA (0.42→0.16) e frequência aumentada
-			# (6→11): antes as manchas de ~1 m repetiam a cada 6,25 m e liam
-			# como "remendos" no asfalto. Agora é variação sutil + grão fino.
+			# Variação de DESGASTE (baixa frequência) + grão fino SUBLIMINAR.
+			#
+			# O grão por texel era o principal culpado da aparência de areia:
+			# a 12,2 mm/texel, ±15% de luminância por texel (amplitude 0.30)
+			# lia como agregado solto, e ainda era contado DUAS vezes porque a
+			# normal map é derivada da mesma luminância. Agora o grão cai
+			# para ±5% (0.10) e os pedriscos ficam mais raros e mais fracos.
+			# A leitura de "asfalto" passa a vir da mancha de desgaste.
 			var patch := _fbm(u, v, 11, 4, 17)
 			var grain := _hash(x, y, 91)
-			var lum := 0.70 + patch * 0.16 + (grain - 0.5) * 0.30
-			# Pedriscos claros esparsos (agregado do asfalto).
-			if _hash(x, y, 311) > 0.986:
-				lum += 0.30
-			if _hash(x, y, 977) > 0.994:
-				lum -= 0.22
+			var lum := 0.70 + (patch - 0.5) * 0.13 + (grain - 0.5) * 0.10
+			# Pedriscos claros: raros e de baixo contraste (agregado do asfalto).
+			if _hash(x, y, 311) > 0.995:
+				lum += 0.10
+			if _hash(x, y, 977) > 0.997:
+				lum -= 0.08
 			var c := _byte(clampf(lum, 0.25, 1.35))
 			data[idx] = c
 			data[idx + 1] = c
@@ -266,18 +275,23 @@ static func _gen_sidewalk(size: int) -> PackedByteArray:
 		for x in size:
 			var u := float(x) / float(size)
 			var col := x / slab
-			var lum := 0.84 + (_fbm(u, v, 8, 3, 53) - 0.5) * 0.22
-			# Junta entre placas (linha escura fina).
+			# Variação de tom por placa (baixa frequência), sem grão dominante.
+			var lum := 0.84 + (_fbm(u, v, 8, 3, 53) - 0.5) * 0.10
+			# Junta entre placas: SULCO fino (1 texel) e raso. Antes eram 2 texels
+			# a 0.66 de luminância, que a 5,7 mm/texel dava ~11 mm de linha escura
+			# e lia como RACHADURA. Agora é uma junta discreta de ~6 mm.
 			var jx := x % slab
 			var jy := y % slab
-			if jx < 2 or jy < 2:
-				lum *= 0.66
+			if jx == 0 or jy == 0:
+				lum *= 0.86
+			elif jx == 1 or jy == 1:
+				lum *= 0.95
 			else:
 				# Cada placa tem um tom ligeiramente diferente.
-				lum *= 0.94 + _hash(col, row, 601) * 0.12
-			# Poros e pequenas trincas.
-			if _hash(x, y, 733) > 0.993:
-				lum *= 0.78
+				lum *= 0.965 + _hash(col, row, 601) * 0.07
+			# Poros: raros e de contraste baixo.
+			if _hash(x, y, 733) > 0.9965:
+				lum *= 0.90
 			var c := _byte(clampf(lum, 0.3, 1.3))
 			data[idx] = c
 			data[idx + 1] = c
@@ -371,14 +385,16 @@ static func _gen_concrete(size: int) -> PackedByteArray:
 		var v := float(y) / float(size)
 		for x in size:
 			var u := float(x) / float(size)
-			var lum := 0.88 + (_fbm(u, v, 7, 4, 313) - 0.5) * 0.30
-			# Poros.
-			if _hash(x, y, 419) > 0.988:
-				lum *= 0.74
-			# Fissura fina ocasional.
+			# Concreto compacto: mancha suave de baixa frequência, grão quase nulo.
+			# O fbm a 0.30 de amplitude + poros a 0.74 liam como areia grossa.
+			var lum := 0.88 + (_fbm(u, v, 7, 4, 313) - 0.5) * 0.14
+			# Poros: raros e discretos.
+			if _hash(x, y, 419) > 0.9945:
+				lum *= 0.88
+			# Fissura capilar ocasional (bem mais rara e mais rasa).
 			var crack := absf(_noise(u * 3.0, v * 3.0, 3, 829) - 0.5)
-			if crack < 0.012:
-				lum *= 0.70
+			if crack < 0.006:
+				lum *= 0.84
 			var c := _byte(clampf(lum, 0.3, 1.3))
 			data[idx] = c
 			data[idx + 1] = c
