@@ -19,8 +19,8 @@ var _facade_keys: Array[String] = []
 
 ## Contadores para validação/teste.
 var stats: Dictionary = {
-	"houses": 0, "buildings": 0, "trees": 0, "lamps": 0, "signals": 0,
-	"signs": 0, "draw_nodes": 0, "collision_boxes": 0, "triangles": 0,
+	"houses": 0, "buildings": 0, "trees": 0, "lamps": 0,
+	"draw_nodes": 0, "collision_boxes": 0, "triangles": 0,
 	"drains": 0,
 }
 
@@ -63,14 +63,11 @@ func build(parent: Node3D, scenario_kit: ScenarioKit, seed_value: int = 20261202
 	_build_asphalt()
 	_build_sidewalks()
 	_build_median()
-	_build_markings()
 	_build_plazas()
 	_build_drains()
 	_build_houses()
 	_build_vegetation()
 	_build_lamps()
-	_build_signals()
-	_build_signs()
 	_build_boundary()
 	_commit_meshes()
 
@@ -177,14 +174,16 @@ func _build_asphalt() -> void:
 		ave.quad_up(x0, n_in, x1, n_out, y)
 		ave.quad_up(x0, -n_out, x1, -n_in, y)
 
-	# Caixa do cruzamento: preenche x[-8,8] × z[-16.1,16.1] com asfalto, para
-	# que as esquinas não fiquem com grama aparecendo entre a rua e a avenida.
-	# As calçadas de esquina (pads) são desenhadas por cima em _build_sidewalks.
-	# O retângulo NÃO é mais duplicata do quad da rua: ele é necessário para
-	# cobrir o miolo do cruzamento e as bordas fora dos quads retos.
+	# Caixa do cruzamento: preenche o GARGALO do canteiro (x[-8,8] × z[±4.6])
+	# com asfalto. Ela NÃO pode mais cobrir z até ±16.1: isso passava por cima
+	# do pano de SARJETA da concordância (curb em y≈0.002–0.006), enterrando a
+	# metade do arco e fazendo a faixa de sarjeta "parar pela metade". O
+	# retângulo agora só cobre o vão onde o canteiro é interrompido no
+	# cruzamento (median + ciclovia, |z| ≤ AVE_BIKE_OUTER); o resto do canto é
+	# coberto pelo fillet de asfalto, pela laje e pela própria sarjeta do arco.
 	var cross := _m("asphalt", kit.asphalt)
-	cross.quad_up(-ScenarioPlan.STREET_ASPHALT_HALF, -ScenarioPlan.AVE_HALF,
-		ScenarioPlan.STREET_ASPHALT_HALF, ScenarioPlan.AVE_HALF, y)
+	cross.quad_up(-ScenarioPlan.STREET_ASPHALT_HALF, -ScenarioPlan.AVE_BIKE_OUTER,
+		ScenarioPlan.STREET_ASPHALT_HALF, ScenarioPlan.AVE_BIKE_OUTER, y)
 
 
 ## Calçadas (topo a CURB_H) + MEIO-FIO de concreto com volume real.
@@ -703,124 +702,6 @@ func _median_nose(m: ScenarioMesh, nose_x: float, sx: float) -> void:
 	m.quad_facing(
 		Vector3(x_out, 0.0, 0.0), Vector3(nose_x, 0.0, mh),
 		Vector3(nose_x, top, mh), Vector3(x_out, top, 0.0), Vector3(0, 0, 1))
-
-
-# ------------------------------------------------------------ Marcações ----
-
-func _build_markings() -> void:
-	var yellow := _m("mark_yellow", kit.marking_yellow)
-	var white := _m("mark_white", kit.marking_white)
-	var y := ScenarioPlan.MARK_Y
-	var sh := ScenarioPlan.STREET_ASPHALT_HALF
-	var se := ScenarioPlan.STREET_ASPHALT_END
-	var ave_half := ScenarioPlan.AVE_HALF
-
-	# --- RUA: linha dupla amarela contínua no centro (fora do cruzamento) ---
-	for zr in [Vector2(ave_half + 0.5, se), Vector2(-se, -ave_half - 0.5)]:
-		_strip_z(yellow, -0.20, -0.06, zr.x, zr.y, y)
-		_strip_z(yellow, 0.06, 0.20, zr.x, zr.y, y)
-
-	# --- RUA: linha branca contínua delimitando a faixa de estacionamento ---
-	for sxv in [1.0, -1.0]:
-		var sx := float(sxv)
-		for zr in [Vector2(ave_half + 0.5, se), Vector2(-se, -ave_half - 0.5)]:
-			_strip_z(white, sx * 2.94, sx * 3.06, zr.x, zr.y, y)
-
-	# --- RUA: divisórias tracejadas (estacionamento/circulação) ---
-	for sxv in [1.0, -1.0]:
-		var sx := float(sxv)
-		_dashes_z(white, sx * 4.5, ave_half + 2.0, se - 1.0, y, 3.0, 4.0)
-
-	# --- RUA: demarcação individual das vagas de estacionamento ---
-	for sxv in [1.0, -1.0]:
-		var sx := float(sxv)
-		var z := ave_half + 2.5
-		while z < se - 2.0:
-			_strip_x(white, sx * 3.2, sx * 5.9, z - 0.06, z + 0.06, y)
-			z += 5.6
-
-	# --- RUA: linhas de retenção antes do cruzamento ---
-	for zr in [ave_half + 1.2, -ave_half - 1.2]:
-		_strip_x(white, -sh, sh, float(zr) - 0.18, float(zr) + 0.18, y)
-
-	# --- RUA: faixas de pedestres (zebras) ---
-	_add_zebra_across_x(white, ScenarioPlan.CROSSWALK_STREET_Z, -sh + 0.3, sh - 0.3, y)
-	_add_zebra_across_x(white, -ScenarioPlan.CROSSWALK_STREET_Z, -sh + 0.3, sh - 0.3, y)
-
-	# --- AVENIDA: divisórias tracejadas das 3 faixas por sentido ---
-	var ci := ScenarioPlan.AVE_CARRIAGE_INNER
-	for szv in [1.0, -1.0]:
-		var sz := float(szv)
-		for lane in [1, 2]:
-			var zc := sz * (ci + ScenarioPlan.AVE_LANE_W * float(lane))
-			for xr in [Vector2(8.5, ScenarioPlan.HALF), Vector2(-ScenarioPlan.HALF, -8.5)]:
-				_dashes_x(white, xr.x, xr.y, zc, y, 3.0, 5.0)
-		# Linha sólida separando a ciclovia da faixa de veículos.
-		_strip_x(white, 8.5, ScenarioPlan.HALF, sz * ci - 0.06, sz * ci + 0.06, y)
-		_strip_x(white, -ScenarioPlan.HALF, -8.5, sz * ci - 0.06, sz * ci + 0.06, y)
-
-	# --- AVENIDA: linhas de retenção ---
-	for sxv in [1.0, -1.0]:
-		var sx := float(sxv)
-		_strip_z(white, sx * 8.0 - 0.18, sx * 8.0 + 0.18,
-			-ci, -ScenarioPlan.AVE_CARRIAGE_OUTER, y)
-		_strip_z(white, sx * 8.0 - 0.18, sx * 8.0 + 0.18,
-			ScenarioPlan.AVE_CARRIAGE_OUTER, ci, y)
-
-	# --- AVENIDA: faixas de pedestres ---
-	for szv in [1.0, -1.0]:
-		var sz := float(szv)
-		_add_zebra_across_z(white, sz * ScenarioPlan.CROSSWALK_AVE_X, -13.4, 13.4, y)
-
-
-## Faixa horizontal (ao longo de Z) com largura em X.
-func _strip_z(m: ScenarioMesh, x0: float, x1: float, z0: float, z1: float, y: float) -> void:
-	m.quad_up(minf(x0, x1), minf(z0, z1), maxf(x0, x1), maxf(z0, z1), y)
-
-
-## Faixa ao longo de X com largura em Z.
-func _strip_x(m: ScenarioMesh, x0: float, x1: float, z0: float, z1: float, y: float) -> void:
-	m.quad_up(minf(x0, x1), minf(z0, z1), maxf(x0, x1), maxf(z0, z1), y)
-
-
-func _dashes_z(m: ScenarioMesh, x: float, z0: float, z1: float, y: float,
-		dash: float, gap: float) -> void:
-	var z := z0
-	while z < z1 - dash:
-		_strip_z(m, x - 0.06, x + 0.06, z, z + dash, y)
-		z += dash + gap
-
-
-func _dashes_x(m: ScenarioMesh, x0: float, x1: float, z: float, y: float,
-		dash: float, gap: float) -> void:
-	var x := x0
-	while x < x1 - dash:
-		_strip_x(m, x, x + dash, z - 0.06, z + 0.06, y)
-		x += dash + gap
-
-
-## Zebra para pedestres atravessando a RUA (barras ao longo de Z).
-func _add_zebra_across_x(m: ScenarioMesh, center_z: float, x0: float, x1: float,
-		y: float) -> void:
-	var depth := ScenarioPlan.CROSSWALK_DEPTH
-	var z0 := center_z - depth * 0.5
-	var z1 := center_z + depth * 0.5
-	var x := x0
-	while x < x1:
-		_strip_x(m, x, minf(x + 0.45, x1), z0, z1, y)
-		x += 0.45 + 0.5
-
-
-## Zebra para pedestres atravessando a AVENIDA (barras ao longo de X).
-func _add_zebra_across_z(m: ScenarioMesh, center_x: float, z0: float, z1: float,
-		y: float) -> void:
-	var depth := ScenarioPlan.CROSSWALK_DEPTH
-	var x0 := center_x - depth * 0.5
-	var x1 := center_x + depth * 0.5
-	var z := z0
-	while z < z1:
-		_strip_z(m, x0, x1, z, minf(z + 0.45, z1), y)
-		z += 0.45 + 0.5
 
 
 # ------------------------------------------------------------- Praças -----
@@ -1493,15 +1374,9 @@ func _overlaps_building(p: Vector2, radius: float) -> bool:
 	return false
 
 
-## Perto de um poste, semáforo ou placa (evita árvore atravessando o mastro).
+## Perto de um poste de iluminação (evita árvore atravessando o mastro).
 func _near_urban_furniture(p: Vector2) -> bool:
 	for spec in ScenarioPlan.lamp_specs():
-		if p.distance_to(spec["pos"] as Vector2) < TREE_CLEARANCE_POST:
-			return true
-	for spec in ScenarioPlan.signal_specs():
-		if p.distance_to(spec["pos"] as Vector2) < TREE_CLEARANCE_POST:
-			return true
-	for spec in ScenarioPlan.sign_specs():
 		if p.distance_to(spec["pos"] as Vector2) < TREE_CLEARANCE_POST:
 			return true
 	return false
@@ -1811,96 +1686,6 @@ func _lamp_head(metal: ScenarioMesh, lens: ScenarioMesh, c: Vector3) -> void:
 		Vector3(lw_f, ly + 0.01, lz0), Vector3(lw_b, ly, lz1))
 
 
-# ----------------------------------------------------------- Semáforos ----
-
-func _build_signals() -> void:
-	var body := _m("signal_body", kit.signal_body)
-	var pole := _m("pole", kit.pole)
-	var red := _m("sig_red", kit.signal_red)
-	var amber := _m("sig_amber", kit.signal_amber)
-	var green := _m("sig_green", kit.signal_green)
-
-	for spec in ScenarioPlan.signal_specs():
-		var p: Vector2 = spec["pos"]
-		var arm: Vector2 = spec["arm"]
-		var face: Vector2 = spec["face"]
-		var arm_len: float = spec["arm_len"]
-		var gy := ScenarioPlan.CURB_H
-		var pole_h := 5.4
-		# Mastro.
-		pole.cylinder(Vector3(p.x, gy + pole_h * 0.5, p.y), 0.15, pole_h, 6, 0.12)
-		# Braço horizontal sobre a pista.
-		var arm_mid := Vector3(p.x + arm.x * arm_len * 0.5, gy + pole_h - 0.1,
-			p.y + arm.y * arm_len * 0.5)
-		pole.box(arm_mid, Vector3(absf(arm.x) * arm_len + 0.14, 0.14,
-			absf(arm.y) * arm_len + 0.14))
-		# Caixa do semáforo pendurada na ponta do braço.
-		var head_pos := Vector3(p.x + arm.x * (arm_len - 0.5), gy + pole_h - 0.9,
-			p.y + arm.y * (arm_len - 0.5))
-		body.box(head_pos, Vector3(0.42, 1.25, 0.42))
-		# Três lentes na face voltada ao condutor.
-		var f3 := Vector3(face.x, 0, face.y).normalized()
-		var lens_center := head_pos + f3 * 0.22
-		red.disc(lens_center + Vector3(0, 0.38, 0), 0.13, face, 12)
-		amber.disc(lens_center + Vector3(0, 0.0, 0), 0.13, face, 12)
-		green.disc(lens_center + Vector3(0, -0.38, 0), 0.13, face, 12)
-		_add_collision_box(p, Vector2(0.32, 0.32), gy + pole_h, gy)
-		stats["signals"] += 1
-
-
-# -------------------------------------------------------------- Placas ----
-
-func _build_signs() -> void:
-	var pole := _m("sign_pole", kit.sign_pole)
-	for spec in ScenarioPlan.sign_specs():
-		var p: Vector2 = spec["pos"]
-		var face: Vector2 = spec["face"]
-		var kind := String(spec["kind"])
-		var gy := _sign_ground_y(p)
-		var pole_h := 2.4
-		pole.cylinder(Vector3(p.x, gy + pole_h * 0.5, p.y), 0.045, pole_h, 5)
-		var plate_y := gy + pole_h - 0.05
-		match kind:
-			"pare":
-				# R-1: octógono vermelho (aproximado por disco) + tarja branca.
-				var red := _m("sign_red", kit.sign_red)
-				var white := _m("sign_white", kit.sign_white)
-				red.disc(Vector3(p.x, plate_y, p.y), 0.42, face, 8)
-				white.plate(Vector3(p.x, plate_y, p.y) + Vector3(face.x, 0, face.y) * 0.03,
-					Vector2(0.62, 0.13), face, 0.02)
-			"orientation":
-				var blue := _m("sign_blue", kit.sign_blue)
-				var white2 := _m("sign_white", kit.sign_white)
-				blue.plate(Vector3(p.x, plate_y, p.y), Vector2(1.7, 0.42), face, 0.05)
-				white2.plate(Vector3(p.x, plate_y, p.y) + Vector3(face.x, 0, face.y) * 0.04,
-					Vector2(1.35, 0.1), face, 0.02)
-			"pedestrian":
-				var yellow := _m("sign_yellow", kit.sign_yellow)
-				yellow.triangle_sign(Vector3(p.x, plate_y, p.y), 0.45, face)
-			"speed30":
-				var red2 := _m("sign_red", kit.sign_red)
-				var white3 := _m("sign_white", kit.sign_white)
-				red2.disc(Vector3(p.x, plate_y, p.y), 0.4, face, 16)
-				white3.disc(Vector3(p.x, plate_y, p.y) + Vector3(face.x, 0, face.y) * 0.02,
-					0.31, face, 16)
-		_add_collision_box(p, Vector2(0.16, 0.16), gy + pole_h, gy)
-		stats["signs"] += 1
-
-
-## Altura do solo onde a placa é plantada: calçada (CURB_H) quando o ponto cai
-## sobre uma laje elevada; gramado (0) caso contrário.
-func _sign_ground_y(p: Vector2) -> float:
-	var ax := absf(p.x)
-	var az := absf(p.y)
-	# Calçada da rua: |x| em [6,8] e fora da faixa da avenida.
-	if ax >= 6.0 and ax <= 8.0 and az >= ScenarioPlan.AVE_HALF:
-		return ScenarioPlan.CURB_H
-	# Calçada externa da avenida: |z| em [13.6,16.1].
-	if az >= ScenarioPlan.AVE_CARRIAGE_OUTER and az <= ScenarioPlan.AVE_HALF:
-		return ScenarioPlan.CURB_H
-	return 0.0
-
-
 # ---------------------------------------------------------- Paredão -------
 
 ## Paredão de contenção ao redor de todo o perímetro (fora da área jogável).
@@ -2046,7 +1831,7 @@ const SURFACE_TILE_SIZE := {
 ## chão). Marcações e meios-fios entram junto: são planos e também acneavam.
 const SURFACE_NO_CAST_SHADOW := [
 	"ground", "asphalt", "asphalt_avenue", "sidewalk", "curb", "median",
-	"median_walk", "bike", "plaza", "mark_white", "mark_yellow", "path",
+	"median_walk", "bike", "plaza", "path",
 	# Bocas de lobo: geometria rasa e coplanar com a sarjeta; projetar
 	# sombra só geraria acne em volta da moldura.
 	"drain_void",
@@ -2101,13 +1886,6 @@ func _commit_meshes() -> void:
 			mi.material_override = mat
 			if no_cast:
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			# LOD por DISTÂNCIA (Visibility Range) nos objetos pequenos: some da
-			# renderização a partir de ~150 m (o mapa tem 100 m, então quase
-			# nunca some — é a margem de segurança para expansão futura).
-			if VISIBILITY_RANGE_KEYS.has(String(key)):
-				mi.visibility_range_end = 150.0
-				mi.visibility_range_end_margin = 8.0
-				mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 			root.add_child(mi)
 			stats["draw_nodes"] += 1
 			stats["triangles"] += mesh.get_faces().size() / 3
@@ -2121,12 +1899,6 @@ const SECTOR_KEYS := [
 	"trim", "roof_tile", "roof_dark",
 ] + ["facade_0", "facade_1", "facade_2", "facade_3", "facade_4",
 	"facade_5", "facade_6", "facade_7", "facade_8"]
-
-
-## Chaves de malha que recebem LOD por distância (Visibility Range). Objetos
-## pequenos que somem a partir de ~150 m — margem para expansão da cidade.
-const VISIBILITY_RANGE_KEYS := ["sign_pole", "sign_red", "sign_white",
-	"sign_blue", "sign_green", "sign_yellow", "mark_white", "mark_yellow"]
 
 
 ## Emite uma malha dividida nos 4 SETORES (quadrantes). Cada setor vira um

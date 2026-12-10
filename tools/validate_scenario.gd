@@ -128,43 +128,64 @@ func _test_intersection() -> void:
 
 
 func _test_markings() -> void:
-	var has_yellow := false
-	var has_white := false
-	var has_zebra := false
+	# A ciclovia é a ÚNICA pintura de pista. Nenhuma marcação branca/amarela
+	# (linha central, divisórias, vagas, retenção, zebras) deve existir.
+	var marking_meshes := 0
+	var has_bike := false
 	for c in _world.scenario_root.get_children():
-		if c is MeshInstance3D:
-			if String(c.name).contains("mark_yellow"):
-				has_yellow = true
-			if String(c.name).contains("mark_white"):
-				has_white = true
-	# A linha dupla amarela é um mesh próprio; as brancas incluem zebras.
-	_check(has_yellow, "17. Linha dupla amarela contínua na rua (mesh presente)")
-	_check(has_white, "18. Sinalização horizontal branca (faixas, retenção, vagas)")
-	# Faixas de pedestres: existem nos 4 lados do cruzamento (2 sobre a rua,
-	# 2 sobre a avenida) — contamos pelas specs do plano.
-	has_zebra = ScenarioPlan.CROSSWALK_STREET_Z > 0.0 and ScenarioPlan.CROSSWALK_AVE_X > 0.0
-	_check(has_zebra, "19. Faixas de pedestres nas quatro aproximações")
+		if not (c is MeshInstance3D):
+			continue
+		var nm := String(c.name)
+		if nm.contains("mark_white") or nm.contains("mark_yellow"):
+			marking_meshes += 1
+		if nm == "M_bike":
+			has_bike = true
+	_check(marking_meshes == 0,
+		"17. Nenhuma marcação branca/amarela presente (%d)" % marking_meshes)
+	_check(has_bike, "18. Ciclovia presente (única pintura de pista)")
+	# A ciclovia cobre a faixa esperada (AVE_BIKE_INNER..AVE_BIKE_OUTER), em
+	# ambos os lados do canteiro, à cota ROAD_Y+0.006.
+	var bike_mi := _world.scenario_root.get_node_or_null("M_bike") as MeshInstance3D
+	var band_ok := false
+	if bike_mi != null and bike_mi.mesh != null:
+		var aabb := bike_mi.mesh.get_aabb()
+		var y_ok := absf(aabb.position.y - (ScenarioPlan.ROAD_Y + 0.006)) < 0.02
+		var outer := ScenarioPlan.AVE_BIKE_OUTER
+		# A malha cobre z de -outer a +outer (ambos os lados do canteiro).
+		var z_ok := aabb.position.z <= -outer + 0.01 and aabb.end.z >= outer - 0.01
+		# Roda o comprimento total da avenida (x de -HALF a +HALF).
+		var x_ok := aabb.position.x <= -ScenarioPlan.HALF + 0.01 \
+			and aabb.end.x >= ScenarioPlan.HALF - 0.01
+		band_ok = y_ok and z_ok and x_ok
+	_check(band_ok, "19. Ciclovia cobre a faixa correta (ROAD_Y+0.006, ±%.1f m)" % ScenarioPlan.AVE_BIKE_OUTER)
 
 
 func _test_signals_and_signs() -> void:
+	# Semáforos e placas foram REMOVIDOS: só restam os postes de iluminação.
 	var s := _builder.stats
-	_check(int(s.get("signals", 0)) >= 4, "20. Semáforos posicionados (%d)" % int(s.get("signals", 0)))
-	_check(int(s.get("signs", 0)) >= 6, "21. Placas de trânsito (%d)" % int(s.get("signs", 0)))
-	# Placas PARE: exatamente nas duas aproximações da rua (não em todas).
-	var pare_count := 0
-	for spec in ScenarioPlan.sign_specs():
-		if String(spec["kind"]) == "pare":
-			pare_count += 1
-	_check(pare_count == 2, "22. Placas PARE nas aproximações apropriadas (%d)" % pare_count)
-	# Semáforo tricolor: as três lentes existem como materiais distintos.
-	var has_red := false
-	var has_green := false
+	_check(not s.has("signals") and not s.has("signs"),
+		"20. Sem contadores de semáforo/placa (removidos)")
+	# Nenhuma malha de semáforo (lentes/body) nem de placa no cenário.
+	var signal_meshes := 0
+	var sign_meshes := 0
 	for c in _world.scenario_root.get_children():
-		if String(c.name).contains("sig_red"):
-			has_red = true
-		if String(c.name).contains("sig_green"):
-			has_green = true
-	_check(has_red and has_green, "23. Semáforos com indicadores (vermelho/verde)")
+		if not (c is MeshInstance3D):
+			continue
+		var nm := String(c.name)
+		if nm.contains("sig_") or nm.contains("signal_"):
+			signal_meshes += 1
+		if nm.begins_with("M_sign_") or nm == "M_sign_pole":
+			sign_meshes += 1
+	_check(signal_meshes == 0, "21. Nenhum semáforo presente (%d)" % signal_meshes)
+	_check(sign_meshes == 0, "22. Nenhuma placa presente (%d)" % sign_meshes)
+	# Os POSTES continuam: malha de mastro e de difusor presentes, e a
+	# contagem de postes bate com a especificação.
+	var pole_mi := _world.scenario_root.get_node_or_null("M_lamp_pole") as MeshInstance3D
+	var lens_mi := _world.scenario_root.get_node_or_null("M_lamp_lens") as MeshInstance3D
+	_check(pole_mi != null and lens_mi != null,
+		"23. Postes de iluminação preservados")
+	_check(int(s.get("lamps", 0)) == ScenarioPlan.lamp_specs().size(),
+		"23b. Contagem de postes bate com a especificação (%d)" % int(s.get("lamps", 0)))
 
 
 func _test_residences() -> void:
@@ -400,12 +421,8 @@ func _test_terrain() -> void:
 	_check(sec_root != null and sec_root.get_child_count() == ScenarioPlan.quadrant_rects().size(),
 		"65. Cenário organizado em 4 setores (%s)" % (
 			sec_root.get_child_count() if sec_root != null else 0))
-	# 8) LOD por distância (Visibility Range) presente em algum objeto pequeno.
-	var vrange_ok := false
-	for c in _world.scenario_root.get_children():
-		if c is MeshInstance3D and (c as MeshInstance3D).visibility_range_end > 0.0:
-			vrange_ok = true
-	_check(vrange_ok, "66. LOD por distância (Visibility Range) aplicado")
+	# (O item 66 — LOD por Visibility Range — foi removido: ele só se aplicava
+	# às placas, que deixaram de existir. Não há mais objeto pequeno com LOD.)
 
 
 func _test_vegetation() -> void:
@@ -1041,6 +1058,30 @@ func _test_corner_returns() -> void:
 					bad += 1
 	_check(probed > 0 and bad == 0,
 		"44ao. Colisão do arco caminhável, sem buraco (%d/%d)" % [bad, probed])
+
+	# (d) A SARJETA do arco está visível no ARCO INTEIRO (não só na metade
+	# perto da guia reta). Amostra a faixa de sarjeta do arco (raio entre
+	# R e R+GUTTER_W) em vários ângulos; o topo tem de ser concreto e nunca
+	# asfalto cobrindo a sarjeta.
+	var buried := 0
+	var arc_samples := 0
+	for sxv in [1.0, -1.0]:
+		for szv in [1.0, -1.0]:
+			var sx := float(sxv)
+			var sz := float(szv)
+			var arc := ScenarioPlan.corner_return(sx, sz)
+			var center: Vector2 = arc["center"]
+			var rr := ScenarioPlan.CORNER_RADIUS + ScenarioPlan.GUTTER_W * 0.5
+			var sweep := (PI * 0.5) * sx * sz
+			for i in 9:
+				var phi := sweep * float(i) / 8.0
+				var p := center + Vector2(-sx * rr * cos(phi), -sx * rr * sin(phi))
+				var top := _top_surface_at(p)
+				arc_samples += 1
+				if String(top.get("key", "")) != "curb":
+					buried += 1
+	_check(arc_samples > 0 and buried == 0,
+		"44au. Sarjeta visível no arco inteiro (%d/%d enterrados)" % [buried, arc_samples])
 
 
 ## Moldura da boca de lobo integrada à sarjeta (não uma chapa sobre a pista).

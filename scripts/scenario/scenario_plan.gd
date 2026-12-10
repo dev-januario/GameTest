@@ -132,12 +132,6 @@ const DRAIN_EDGE_CLEAR := 2.2
 ## cruzamento — o cruzamento tem bocas nas quatro esquinas.
 const DRAIN_SPACING := 24.0
 
-# ----------------------------------------------------- Cruzamento / faixas --
-
-const CROSSWALK_STREET_Z := 15.0     # centro das faixas sobre a RUA (±z)
-const CROSSWALK_AVE_X := 7.0         # centro das faixas sobre a AVENIDA (±x)
-const CROSSWALK_DEPTH := 3.0
-
 # ------------------------------------------------------------ Lotes --------
 
 const HOUSE_DEPTH := 8.0
@@ -337,41 +331,6 @@ static func lamp_specs() -> Array[Dictionary]:
 	out.append({"pos": Vector2(8.4, -15.6), "dir": Vector2(-1.0, 1.0)})
 	out.append({"pos": Vector2(-8.4, -15.6), "dir": Vector2(1.0, 1.0)})
 	return out
-
-
-## Semáforos: mastro na esquina (calçada da avenida), braço sobre a pista,
-## lentes voltadas ao condutor. `face` é a direção para onde as lentes olham.
-static func signal_specs() -> Array[Dictionary]:
-	return [
-		# Avenida sentido +X (leste), do oeste: mastro NE, braço sobre a pista sul.
-		{"pos": Vector2(9.0, 15.0), "arm": Vector2(0.0, -1.0), "face": Vector2(-1.0, 0.0),
-			"arm_len": 7.0},
-		# Avenida sentido -X (oeste), do leste: mastro SW, braço sobre a pista norte.
-		{"pos": Vector2(-9.0, -15.0), "arm": Vector2(0.0, 1.0), "face": Vector2(1.0, 0.0),
-			"arm_len": 7.0},
-		# Rua sentido +Z (norte), do sul: mastro NW, braço sobre a rua.
-		{"pos": Vector2(-9.0, 15.0), "arm": Vector2(1.0, 0.0), "face": Vector2(0.0, -1.0),
-			"arm_len": 6.0},
-		# Rua sentido -Z (sul), do norte: mastro SE, braço sobre a rua.
-		{"pos": Vector2(9.0, -15.0), "arm": Vector2(-1.0, 0.0), "face": Vector2(0.0, 1.0),
-			"arm_len": 6.0},
-	]
-
-
-## Placas verticais (referência brasileira). `kind` escolhe a arte no construtor.
-static func sign_specs() -> Array[Dictionary]:
-	return [
-		{"kind": "pare", "pos": Vector2(-7.3, 18.0), "face": Vector2(0.0, 1.0)},
-		{"kind": "pare", "pos": Vector2(7.3, -18.0), "face": Vector2(0.0, -1.0)},
-		{"kind": "orientation", "pos": Vector2(-18.0, 15.2), "face": Vector2(0.0, 1.0),
-			"text": "AV. PRINCIPAL"},
-		{"kind": "orientation", "pos": Vector2(18.0, -15.2), "face": Vector2(0.0, -1.0),
-			"text": "AV. PRINCIPAL"},
-		{"kind": "pedestrian", "pos": Vector2(-10.6, 14.9), "face": Vector2(0.0, 1.0)},
-		{"kind": "pedestrian", "pos": Vector2(10.6, -14.9), "face": Vector2(0.0, -1.0)},
-		{"kind": "speed30", "pos": Vector2(-7.3, 30.0), "face": Vector2(0.0, 1.0)},
-		{"kind": "speed30", "pos": Vector2(7.3, -30.0), "face": Vector2(0.0, -1.0)},
-	]
 
 
 ## Quadrantes como retângulos (para os "blocos" do mapa e validação).

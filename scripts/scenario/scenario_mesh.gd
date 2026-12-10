@@ -98,12 +98,18 @@ func quad_down(x0: float, z0: float, x1: float, z1: float, y: float) -> void:
 	quad(p01, p11, p10, p00)
 
 
-## Polígono horizontal CONVEXO voltado para CIMA, triangulado em leque.
+## Polígono horizontal voltado para CIMA, triangulado por EAR-CLIPPING.
 ##
 ## `poly` são os vértices no plano XZ em ordem de contorno. A orientação da
 ## face é escolhida em RUNTIME pela área assinada (shoelace), então a face
 ## nunca fica invertida — mesma garantia de `quad_facing`. Usado para a laje
 ## de esquina arredondada e para o fillet de asfalto.
+##
+## IMPORTANTE: usa `Geometry2D.triangulate_polygon` (ear-clipping), que aceita
+## polígonos CÔNCAVOS. O "leque" a partir do vértice 0 NÃO serve: o arco do
+## fillet de esquina é côncavo e o leque desenhava um triângulo cobrindo a
+## SARJETA do arco (asfalto por cima do concreto) — era a causa da faixa de
+## sarjeta "parar pela metade".
 func polygon_up(poly: PackedVector2Array, y: float) -> void:
 	_polygon_horizontal(poly, y, true)
 
@@ -124,16 +130,25 @@ func _polygon_horizontal(poly: PackedVector2Array, y: float, up: bool) -> void:
 		var q := poly[(i + 1) % n]
 		area += p.x * q.y - q.x * p.y
 	var ccw := area > 0.0
-	# CCW + para cima, ou CW + para baixo → leque (v0,vi,vi+1).
+	# CCW + para cima, ou CW + para baixo → mantém a ordem dos índices.
 	var keep := ccw == up
-	var v0 := Vector3(poly[0].x, y, poly[0].y)
-	for i in range(1, n - 1):
-		var va := Vector3(poly[i].x, y, poly[i].y)
-		var vb := Vector3(poly[i + 1].x, y, poly[i + 1].y)
+	var idx := Geometry2D.triangulate_polygon(poly)
+	if idx.is_empty():
+		# Fallback defensivo: leque a partir do vértice 0 (só válido p/ convexo).
+		idx = PackedInt32Array()
+		for i in range(1, n - 1):
+			idx.append_array([0, i, i + 1])
+	for t in range(0, idx.size() - 2, 3):
+		var ia := idx[t]
+		var ib := idx[t + 1]
+		var ic := idx[t + 2]
+		var a := Vector3(poly[ia].x, y, poly[ia].y)
+		var b := Vector3(poly[ib].x, y, poly[ib].y)
+		var c := Vector3(poly[ic].x, y, poly[ic].y)
 		if keep:
-			tri(v0, va, vb)
+			tri(a, b, c)
 		else:
-			tri(v0, vb, va)
+			tri(a, c, b)
 
 
 ## Caixa alinhada aos eixos (6 faces), centrada em `center` com `size` total.
@@ -638,69 +653,6 @@ func _compute_normals(verts: PackedVector3Array) -> PackedVector3Array:
 		normals[i + 1] = n
 		normals[i + 2] = n
 	return normals
-
-
-# --------------------------------------------------------- Placas/sinais ---
-
-## Placa retangular vertical, centrada em `center`, com a FACE normal em
-## `facing` (direção para onde a chapa olha). `size` = (largura, altura).
-## Espessura `thick`; a placa é dupla-face (frente e verso).
-func plate(center: Vector3, size: Vector2, facing: Vector2, thick: float = 0.05) -> void:
-	var f := Vector2(facing.x, facing.y)
-	f = f.normalized() if f.length_squared() > 0.0001 else Vector2(0.0, 1.0)
-	var right := Vector2(-f.y, f.x)
-	var hw := size.x * 0.5
-	var hh := size.y * 0.5
-	var ht := thick * 0.5
-	var n3 := Vector3(f.x, 0.0, f.y)
-	var r3 := Vector3(right.x, 0.0, right.y)
-	var c := center
-	# Vértices da face frontal (deslocados +n3*ht) e traseira (-n3*ht).
-	var fl := c - r3 * hw - Vector3(0, hh, 0) + n3 * ht
-	var fr := c + r3 * hw - Vector3(0, hh, 0) + n3 * ht
-	var frt := c + r3 * hw + Vector3(0, hh, 0) + n3 * ht
-	var flt := c - r3 * hw + Vector3(0, hh, 0) + n3 * ht
-	quad(fl, fr, frt, flt)
-	var bl := c - r3 * hw - Vector3(0, hh, 0) - n3 * ht
-	var br := c + r3 * hw - Vector3(0, hh, 0) - n3 * ht
-	var brt := c + r3 * hw + Vector3(0, hh, 0) - n3 * ht
-	var blt := c - r3 * hw + Vector3(0, hh, 0) - n3 * ht
-	quad(br, bl, blt, brt)
-	# Bordas (fecha a espessura).
-	quad(bl, fl, flt, blt)
-	quad(fr, br, brt, frt)
-	quad(flt, frt, brt, blt)
-	quad(br, bl, fl, fr)
-
-
-## Círculo (disco) vertical virado para `facing`, usado nas placas circulares.
-func disc(center: Vector3, radius: float, facing: Vector2, segments: int = 16) -> void:
-	var f := Vector2(facing.x, facing.y)
-	f = f.normalized() if f.length_squared() > 0.0001 else Vector2(0.0, 1.0)
-	var right := Vector2(-f.y, f.x)
-	var up := Vector3(0, 1, 0)
-	var r3 := Vector3(right.x, 0.0, right.y)
-	for s in segments:
-		var a0 := TAU * float(s) / float(segments)
-		var a1 := TAU * float(s + 1) / float(segments)
-		var p0 := center + r3 * (cos(a0) * radius) + up * (sin(a0) * radius)
-		var p1 := center + r3 * (cos(a1) * radius) + up * (sin(a1) * radius)
-		tri(center, p0, p1)
-
-
-## Triângulo equilátero vertical (placa de advertência), apontando para cima.
-## `center` é o centro geométrico; `facing` = direção da face.
-func triangle_sign(center: Vector3, radius: float, facing: Vector2) -> void:
-	var f := Vector2(facing.x, facing.y)
-	f = f.normalized() if f.length_squared() > 0.0001 else Vector2(0.0, 1.0)
-	var right := Vector2(-f.y, f.x)
-	var r3 := Vector3(right.x, 0.0, right.y)
-	var up := Vector3(0, 1, 0)
-	# Vértices: topo, base-direita, base-esquerda.
-	var top := center + up * radius
-	var br := center + r3 * (radius * 0.866) - up * (radius * 0.5)
-	var bl := center - r3 * (radius * 0.866) - up * (radius * 0.5)
-	tri(top, br, bl)
 
 
 # -------------------------------------------------------------- Internos --

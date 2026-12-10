@@ -609,11 +609,15 @@ func _test_night_playable() -> void:
 	var lights := _world.get_node_or_null("ScenarioLights") as ScenarioLights
 	_check(lights != null and lights.active_light_count() > 0,
 		"39. Iluminação pública ligada na tempestade noturna (%d)" % (lights.active_light_count() if lights else 0))
-	# A superfície branca (faixa) não pode virar preta: o material de marcação
-	# mantém emissão (retrorrefletividade), preservando leitura.
-	var marking := _world.kit.marking_white
-	_check(marking.emission_enabled and marking.emission_energy_multiplier > 0.1,
-		"40. Sinalização branca mantém retrorrefletividade à noite")
+	# As marcações brancas/amarelas foram REMOVIDAS (a ciclovia é a única
+	# pintura de pista). Confirma que não há material de marcação e que a
+	# ciclovia permanece com seu material.
+	var has_marking := _world.kit.get("marking_white") != null \
+		or _world.kit.get("marking_yellow") != null
+	_check(not has_marking,
+		"40. Sem material de marcação branca/amarela (removidas)")
+	_check(_world.kit.bike_lane != null,
+		"40b. Material da ciclovia preservado")
 
 
 func _test_systems_preserved() -> void:

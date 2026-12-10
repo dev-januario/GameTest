@@ -226,7 +226,7 @@ func scenario_summary() -> String:
 	if builder == null:
 		return ""
 	var s := builder.stats
-	return "%d casas · %d edifícios · %d árvores · %d semáforos · %d placas · %d nós" % [
+	return "%d casas · %d edifícios · %d árvores · %d postes · %d nós" % [
 		int(s.get("houses", 0)), int(s.get("buildings", 0)),
-		int(s.get("trees", 0)), int(s.get("signals", 0)),
-		int(s.get("signs", 0)), int(s.get("draw_nodes", 0))]
+		int(s.get("trees", 0)), int(s.get("lamps", 0)),
+		int(s.get("draw_nodes", 0))]

@@ -48,7 +48,7 @@ func _initialize() -> void:
 	player.global_position = city.spawn_point() + Vector3(0, 1.0, 0)
 	await _sample("spawn")
 
-	# 2) Cruzamento (pior caso de detalhe: semáforos, placas, marcações).
+	# 2) Cruzamento (pior caso de detalhe: esquinas, sarjetas, postes).
 	player.global_position = Vector3(4.0, 0.9, 22.0)
 	await _sample("cross")
 
