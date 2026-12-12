@@ -278,8 +278,8 @@ static func ground_y(p: Vector2) -> float:
 	# Praças de encerramento (|z| em [46, 50]).
 	if az >= STREET_ASPHALT_END and ax <= STREET_HALF:
 		return CURB_H
-	# Canteiro central (|z| < 3) fora do cruzamento.
-	if az <= AVE_MEDIAN_HALF and ax >= STREET_HALF:
+	# Canteiro central (|z| < 3) a partir da ponta (linha da guia da rua).
+	if az <= AVE_MEDIAN_HALF and ax >= median_end_x():
 		return CURB_H
 	return 0.0
 
@@ -429,15 +429,33 @@ static func corner_return(sx: float, sz: float) -> Dictionary:
 	# (sinal do ângulo) é dado por sx*sz, garantindo o arco CURTO de 90°.
 	var sweep := (PI * 0.5) * sx * sz
 	var n := CORNER_SEGMENTS
-	var points := PackedVector2Array()
-	for i in range(n + 1):
-		var phi := sweep * float(i) / float(n)
-		var p := center + Vector2(-sx * r * cos(phi), -sx * r * sin(phi))
-		points.append(p)
+	var points := arc_points(center, r, _corner_start_angle(sx), sweep, n)
 	# Fixa as pontas exatas (evita erro de ponto flutuante nos extremos).
 	points[0] = a
 	points[n] = b
 	return {"center": center, "a": a, "b": b, "points": points}
+
+
+## Arco de concordância GENÉRICO: `n + 1` pontos `center + r·(cos α, sin α)`,
+## com α indo de `start_angle` a `start_angle + sweep` (radianos, no plano XZ:
+## x = cos, z = sin).
+##
+## FONTE ÚNICA dos arcos do cenário: esquinas da rua (`corner_return`, laje e
+## recorte de asfalto) e cantos da ponta do canteiro saem daqui, para que todo
+## canto arredondado tenha o mesmo raio, a mesma resolução e a mesma forma.
+static func arc_points(center: Vector2, r: float, start_angle: float,
+		sweep: float, n: int = CORNER_SEGMENTS) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for i in range(n + 1):
+		var a := start_angle + sweep * float(i) / float(n)
+		pts.append(center + Vector2(cos(a), sin(a)) * r)
+	return pts
+
+
+## Ângulo inicial do arco de esquina: o raio inicial é (-sx, 0), apontando do
+## centro para a guia da RUA.
+static func _corner_start_angle(sx: float) -> float:
+	return PI if sx > 0.0 else 0.0
 
 
 ## Normal (no plano XZ) apontando do ARCO para dentro da CALÇADA num ponto.
@@ -469,10 +487,7 @@ static func corner_slab_polygon(sx: float, sz: float) -> PackedVector2Array:
 	var t2 := Vector2(sx * (STREET_ASPHALT_HALF + CORNER_RADIUS), sz * awi)
 	var sweep := (PI * 0.5) * sx * sz
 	var n := CORNER_SEGMENTS
-	var poly := PackedVector2Array()
-	for i in range(n + 1):
-		var phi := sweep * float(i) / float(n)
-		poly.append(center + Vector2(-sx * r * cos(phi), -sx * r * sin(phi)))
+	var poly := arc_points(center, r, _corner_start_angle(sx), sweep, n)
 	poly[0] = t1
 	poly[n] = t2
 	# Cantos externos do retângulo da esquina (sentido de contorno coerente).
@@ -501,15 +516,122 @@ static func corner_asphalt_polygon(sx: float, sz: float) -> PackedVector2Array:
 	var e2 := Vector2(sx * (STREET_ASPHALT_HALF + CORNER_RADIUS), sz * ae_z)
 	var sweep := (PI * 0.5) * sx * sz
 	var n := CORNER_SEGMENTS
-	var poly := PackedVector2Array()
 	# 1) arco externo e1 → e2 (pano de sarjeta), no sentido do contorno.
-	for i in range(n + 1):
-		var phi := sweep * float(i) / float(n)
-		poly.append(center + Vector2(-sx * rg * cos(phi), -sx * rg * sin(phi)))
+	var poly := arc_points(center, rg, _corner_start_angle(sx), sweep, n)
 	poly[0] = e1
 	poly[n] = e2
 	# 2) canto do asfalto (interseção das duas bordas retas) e volta.
 	poly.append(Vector2(sx * se_x, sz * ae_z))
+	return poly
+
+
+# ------------------------------------------------ Ponta do canteiro -------
+
+## Linha da guia na PONTA do canteiro (|x|): a MESMA linha da guia da rua.
+##
+## Antes o canteiro, o nariz e as ciclovias começavam em `STREET_HALF` (8,0),
+## 2 m atrás da guia da rua; a faixa entre as duas ficava sem pavimento e a
+## ponta não se alinhava com as calçadas da avenida.
+static func median_end_x() -> float:
+	return STREET_ASPHALT_HALF
+
+
+## Centro do arco do canto da ponta do canteiro, no lado `sx` (leste/oeste) e
+## na borda `sz` (norte/sul). Raio `CORNER_RADIUS`, igual às esquinas da rua.
+static func median_corner_center(sx: float, sz: float) -> Vector2:
+	return Vector2(sx * (median_end_x() + CORNER_RADIUS),
+		sz * (AVE_MEDIAN_HALF - CORNER_RADIUS))
+
+
+## Varredura (rad) do canto `sz` do canteiro, do raio na direção (0, sz)
+## (lateral) para o raio na direção (-sx, 0) (ponta).
+static func _median_corner_sweep(sx: float, sz: float) -> float:
+	return (PI * 0.5) * sx * sz
+
+
+## Caminho da GUIA do canteiro no lado `sx`, como uma sequência ÚNICA de
+## estações na borda nominal (s = 0 do perfil): lateral sul → canto → ponta
+## reta → canto → lateral norte. `outward` aponta para DENTRO do canteiro (para
+## onde vai o topo da guia).
+##
+## As laterais são subdivididas a cada <= `max_step` m (mesmo passo dos trechos
+## retos de `_curb_run`). Estações repetidas nas emendas não são duplicadas.
+static func median_curb_path(sx: float, max_step: float = 1.5) -> Dictionary:
+	var pts := PackedVector2Array()
+	var outs := PackedVector2Array()
+	var mh := AVE_MEDIAN_HALF
+	var ex := median_end_x()
+	var cx := ex + CORNER_RADIUS
+	# Lateral sul (z = -mh): do fim da avenida até a tangente do canto.
+	_append_line(pts, outs, Vector2(sx * HALF, -mh), Vector2(sx * cx, -mh),
+		Vector2(0.0, 1.0), max_step)
+	# Canto sul: de (0,-1) para (-sx,0) em torno do centro.
+	var c_s := median_corner_center(sx, -1.0)
+	var arc_s := arc_points(c_s, CORNER_RADIUS, -PI * 0.5,
+		_median_corner_sweep(sx, -1.0))
+	_append_arc(pts, outs, arc_s, c_s)
+	# Ponta reta (x = sx*ex), de z = -(mh - R) a +(mh - R).
+	_append_line(pts, outs, Vector2(sx * ex, -(mh - CORNER_RADIUS)),
+		Vector2(sx * ex, mh - CORNER_RADIUS), Vector2(sx, 0.0), max_step)
+	# Canto norte: de (-sx,0) para (0,+1).
+	var c_n := median_corner_center(sx, 1.0)
+	var arc_n := arc_points(c_n, CORNER_RADIUS, _corner_start_angle(sx),
+		-_median_corner_sweep(sx, 1.0))
+	_append_arc(pts, outs, arc_n, c_n)
+	# Lateral norte (z = +mh): da tangente do canto até o fim da avenida.
+	_append_line(pts, outs, Vector2(sx * cx, mh), Vector2(sx * HALF, mh),
+		Vector2(0.0, -1.0), max_step)
+	return {"points": pts, "outward": outs}
+
+
+static func _append_line(pts: PackedVector2Array, outs: PackedVector2Array,
+		a: Vector2, b: Vector2, outward: Vector2, max_step: float) -> void:
+	var steps := maxi(1, int(ceil(a.distance_to(b) / max_step)))
+	for i in range(steps + 1):
+		var p := a.lerp(b, float(i) / float(steps))
+		if not pts.is_empty() and pts[pts.size() - 1].distance_to(p) < 1e-5:
+			continue
+		pts.append(p)
+		outs.append(outward)
+
+
+static func _append_arc(pts: PackedVector2Array, outs: PackedVector2Array,
+		arc: PackedVector2Array, center: Vector2) -> void:
+	for p in arc:
+		if not pts.is_empty() and pts[pts.size() - 1].distance_to(p) < 1e-5:
+			continue
+		pts.append(p)
+		outs.append(corner_outward(center, p))
+
+
+## Polígono de GRAMA do canteiro no lado `sx`, borda `sz`: faixa entre a
+## passarela (|z| = AVE_WALK_W/2) e a borda interna do topo da guia
+## (|z| = mh - CURB_W), da ponta (x = ex + CURB_W) ao fim da avenida, com o
+## canto da ponta arredondado pelo arco INTERNO do topo da guia (raio
+## R - CURB_W, mesmo centro do canto).
+static func median_grass_polygon(sx: float, sz: float) -> PackedVector2Array:
+	var c := median_corner_center(sx, sz)
+	var ri := CORNER_RADIUS - CURB_W
+	var inner_x := median_end_x() + CURB_W
+	var wz := AVE_WALK_W * 0.5
+	var gz := AVE_MEDIAN_HALF - CURB_W
+	# Arco de (0, sz) para (-sx, 0): do topo lateral para o topo da ponta.
+	var poly := arc_points(c, ri, sz * PI * 0.5, _median_corner_sweep(sx, sz))
+	poly.append(Vector2(sx * inner_x, sz * wz))
+	poly.append(Vector2(sx * HALF, sz * wz))
+	poly.append(Vector2(sx * HALF, sz * gz))
+	return poly
+
+
+## Polígono de ASFALTO que preenche o recorte do canto da ponta do canteiro:
+## o quadrado [ex, ex+R] × [mh-R, mh] menos o quarto de disco da guia. Sem
+## ele os cantos arredondados abririam dois triângulos de chão exposto.
+static func median_corner_asphalt_polygon(sx: float, sz: float) -> PackedVector2Array:
+	var c := median_corner_center(sx, sz)
+	var poly := PackedVector2Array()
+	poly.append(Vector2(sx * median_end_x(), sz * AVE_MEDIAN_HALF))
+	poly.append_array(arc_points(c, CORNER_RADIUS, sz * PI * 0.5,
+		_median_corner_sweep(sx, sz)))
 	return poly
 
 

@@ -45,6 +45,7 @@ func _initialize() -> void:
 	await _test_boundary_containment()
 	await _test_crosswalk_crossing()
 	await _test_median_walkable()
+	await _test_median_end_collision()
 	await _test_no_fall_through()
 	await _test_hud_integration()
 	await _test_night_lighting()
@@ -158,6 +159,74 @@ func _test_median_walkable() -> void:
 	_check(_player.is_on_floor(), "11. Canteiro central é caminhável")
 	_check(absf(_player.global_position.y - 0.15) < 0.6,
 		"12. Jogador sobe no canteiro (y=%.2f)" % _player.global_position.y)
+
+
+## Colisão da PONTA do canteiro (mudança fix-avenue-median-and-corner-pavement):
+## raios para baixo na ponta, nos cantos arredondados e na passarela retornam o
+## topo da guia (CURB_H); nos recortes de asfalto dos cantos e na tira da frente
+## retornam o nível da pista (sem parede invisível, sem buraco).
+func _test_median_end_collision() -> void:
+	for i in 4:
+		await physics_frame
+	var space := _player.get_world_3d().direct_space_state
+	var ex := ScenarioPlan.median_end_x()
+	var r := ScenarioPlan.CORNER_RADIUS
+	var top_pts: Array[Vector2] = []
+	var road_pts: Array[Vector2] = []
+	for sxv in [1.0, -1.0]:
+		var sx := float(sxv)
+		# Ponta reta e passarela.
+		for zv in [-1.5, 0.0, 1.5]:
+			top_pts.append(Vector2(sx * (ex + 0.15), float(zv)))
+		top_pts.append(Vector2(sx * (ex + 1.0), 0.0))
+		# Tira na frente da ponta (nível da pista).
+		for zv in [-4.0, -2.0, 0.0, 2.0, 4.0]:
+			road_pts.append(Vector2(sx * (ex - 0.15), float(zv)))
+		for szv in [1.0, -1.0]:
+			var sz := float(szv)
+			var c := ScenarioPlan.median_corner_center(sx, sz)
+			# Direções do canto (de (0,sz) até (-sx,0)), dentro e fora do arco.
+			for k in range(5):
+				var a := sz * PI * 0.5 + (PI * 0.5) * sx * sz * (0.1 + 0.2 * float(k))
+				var d := Vector2(cos(a), sin(a))
+				top_pts.append(c + d * (r - 0.10))
+				top_pts.append(c + d * (r * 0.5))
+			# Recorte de asfalto: perto do canto do quadrado, fora do arco.
+			var corner_dir := Vector2(-sx, sz).normalized()
+			road_pts.append(c + corner_dir * (r + 0.30))
+	var top_ok := 0
+	var road_ok := 0
+	var worst_top := ""
+	var worst_road := ""
+	for p in top_pts:
+		var y := _probe_y(space, p)
+		if absf(y - ScenarioPlan.CURB_H) < 0.02:
+			top_ok += 1
+		else:
+			worst_top = "(%.2f,%.2f)->%.3f" % [p.x, p.y, y]
+	for p in road_pts:
+		var y := _probe_y(space, p)
+		if y > -0.05 and y < 0.05:
+			road_ok += 1
+		else:
+			worst_road = "(%.2f,%.2f)->%.3f" % [p.x, p.y, y]
+	_check(top_ok == top_pts.size(),
+		"21c. Ponta do canteiro caminhavel em CURB_H (%d/%d %s)"
+		% [top_ok, top_pts.size(), worst_top])
+	_check(road_ok == road_pts.size(),
+		"21d. Frente e recortes do canteiro no nivel da pista (%d/%d %s)"
+		% [road_ok, road_pts.size(), worst_road])
+
+
+## Altura da primeira colisão abaixo de (p, 2 m), ignorando o jogador.
+func _probe_y(space: PhysicsDirectSpaceState3D, p: Vector2) -> float:
+	var q := PhysicsRayQueryParameters3D.create(Vector3(p.x, 2.0, p.y),
+		Vector3(p.x, -3.0, p.y))
+	q.exclude = [_player.get_rid()]
+	var hit := space.intersect_ray(q)
+	if hit.is_empty():
+		return -99.0
+	return (hit["position"] as Vector3).y
 
 
 func _test_no_fall_through() -> void:

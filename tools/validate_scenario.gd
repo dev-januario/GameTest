@@ -52,6 +52,8 @@ func _initialize() -> void:
 	_test_curb_and_drainage()
 	_test_curb_collision_and_width()
 	_test_corner_returns()
+	_test_pavement_facing()
+	_test_median_end()
 	_test_corner_arc_continuity()
 	_test_swept_sections_primitive()
 	_test_paved_surface_integrity()
@@ -678,8 +680,8 @@ func _test_curb_and_drainage() -> void:
 
 
 ## Superfície de TOPO (maior y) que cobre um ponto XZ.
-func _top_surface_at(p: Vector2) -> Dictionary:
-	var layers := _surfaces_at(p)
+func _top_surface_at(p: Vector2, up_only: bool = false) -> Dictionary:
+	var layers := _surfaces_at(p, up_only)
 	if layers.is_empty():
 		return {}
 	return layers[0]
@@ -687,7 +689,12 @@ func _top_surface_at(p: Vector2) -> Dictionary:
 
 ## Todas as superfícies que cobrem um ponto XZ, ordenadas de cima para baixo.
 ## Lê as malhas reais do cenário (não confia nos dados da planta).
-func _surfaces_at(p: Vector2) -> Array:
+##
+## `up_only`: considera só triângulos cuja FACE aponta para cima (o que a
+## câmera vê de cima). Um triângulo virado para baixo some no backface
+## culling e NÃO cobre o chão — sem este filtro a laje invisível das esquinas
+## passava como "pavimentada".
+func _surfaces_at(p: Vector2, up_only: bool = false) -> Array:
 	var hits: Array = []
 	for n in _world.scenario_root.get_children():
 		if not (n is MeshInstance3D):
@@ -718,11 +725,72 @@ func _surfaces_at(p: Vector2) -> Array:
 				var b := verts[idx[i + 1]]
 				var c := verts[idx[i + 2]]
 				i += 3
+				if up_only and _face_normal(a, b, c).y <= 0.0:
+					continue
 				var y := _tri_y(a, b, c, p)
 				if y > -1e8:
 					hits.append({"y": y, "key": key})
 	hits.sort_custom(func(x, z): return float(x["y"]) > float(z["y"]))
 	return hits
+
+
+## Normal da FACE renderizada, com a mesma convenção de `ScenarioMesh.commit()`
+## (`(c-a) x (b-a)`): é para onde a face visível aponta.
+func _face_normal(a: Vector3, b: Vector3, c: Vector3) -> Vector3:
+	var n := (c - a).cross(b - a)
+	if n.length_squared() < 1e-14:
+		return Vector3.ZERO
+	return n.normalized()
+
+
+## Índice LOCAL de triângulos: só os das malhas de superfície cujo retângulo XZ
+## toca `rect`. Amostragens densas numa região pequena usam isto em vez de
+## `_surfaces_at` (que percorre o cenário inteiro a cada ponto).
+func _region_tris(rect: Rect2) -> Array:
+	var out: Array = []
+	for n in _world.scenario_root.get_children():
+		if not (n is MeshInstance3D):
+			continue
+		var key := String(n.name).trim_prefix("M_")
+		if not (key in ["curb", "sidewalk", "asphalt", "asphalt_avenue", "ground",
+				"median", "median_walk", "bike", "plaza", "path", "drain_void",
+				"terrain_0", "terrain_1", "terrain_2", "terrain_3"]):
+			continue
+		var mesh := (n as MeshInstance3D).mesh
+		if mesh == null:
+			continue
+		for si in mesh.get_surface_count():
+			var verts: PackedVector3Array = mesh.surface_get_arrays(si)[Mesh.ARRAY_VERTEX]
+			for i in range(0, verts.size() - 2, 3):
+				var a := verts[i]
+				var b := verts[i + 1]
+				var c := verts[i + 2]
+				var lo := Vector2(minf(a.x, minf(b.x, c.x)), minf(a.z, minf(b.z, c.z)))
+				var hi := Vector2(maxf(a.x, maxf(b.x, c.x)), maxf(a.z, maxf(b.z, c.z)))
+				if hi.x < rect.position.x or lo.x > rect.end.x \
+						or hi.y < rect.position.y or lo.y > rect.end.y:
+					continue
+				out.append({"a": a, "b": b, "c": c, "key": key,
+					"up": _face_normal(a, b, c).y > 0.0})
+	return out
+
+
+## Como `_surfaces_at`, mas sobre um índice de `_region_tris`.
+func _surfaces_in(tris: Array, p: Vector2, up_only: bool = false) -> Array:
+	var hits: Array = []
+	for t in tris:
+		if up_only and not bool(t["up"]):
+			continue
+		var y := _tri_y(t["a"], t["b"], t["c"], p)
+		if y > -1e8:
+			hits.append({"y": y, "key": t["key"]})
+	hits.sort_custom(func(x, z): return float(x["y"]) > float(z["y"]))
+	return hits
+
+
+func _top_in(tris: Array, p: Vector2, up_only: bool = false) -> Dictionary:
+	var layers := _surfaces_in(tris, p, up_only)
+	return {} if layers.is_empty() else layers[0]
 
 
 ## Interseção de um raio vertical com um triângulo (NAN fora).
@@ -986,6 +1054,288 @@ func _test_curb_collision_and_width() -> void:
 		"44al. Sarjeta livre para caminhar (%d/%d bloqueados)" % [blocked, probed])
 
 
+## Toda superfície HORIZONTAL de pavimento precisa estar com a face para cima.
+##
+## As checagens de "superfície do topo" olham só a altura; uma laje com a face
+## virada para baixo é invisível (backface culling) mas passava nelas. Aqui
+## olhamos a normal da face renderizada de cada triângulo quase horizontal.
+func _test_pavement_facing() -> void:
+	var keys := ["asphalt", "asphalt_avenue", "sidewalk", "curb", "median",
+		"median_walk", "bike", "plaza"]
+	var down := 0
+	var total := 0
+	var bad_keys: Dictionary = {}
+	for n in _world.scenario_root.get_children():
+		if not (n is MeshInstance3D):
+			continue
+		var key := String(n.name).trim_prefix("M_")
+		if not keys.has(key):
+			continue
+		var mesh := (n as MeshInstance3D).mesh
+		if mesh == null:
+			continue
+		for si in mesh.get_surface_count():
+			var verts: PackedVector3Array = mesh.surface_get_arrays(si)[Mesh.ARRAY_VERTEX]
+			for i in range(0, verts.size() - 2, 3):
+				var nrm := _face_normal(verts[i], verts[i + 1], verts[i + 2])
+				if absf(nrm.y) < 0.9:
+					continue
+				total += 1
+				if nrm.y < 0.0:
+					down += 1
+					bad_keys[key] = int(bad_keys.get(key, 0)) + 1
+	_check(total > 0 and down == 0,
+		"44ca. Pavimento horizontal com a face para cima (%d de %d para baixo %s)"
+		% [down, total, str(bad_keys) if down > 0 else ""])
+
+	# Pista dentro do recorte de cada esquina (entre as bordas retas do asfalto
+	# e o arco do pano de sarjeta): só asfalto ou concreto da sarjeta, nunca
+	# grama — vista de cima, com o filtro de face.
+	var grass_keys := ["ground", "terrain_0", "terrain_1", "terrain_2",
+		"terrain_3", "median", "plaza", "grass"]
+	var exposed := 0
+	var samples := 0
+	var worst := ""
+	for sxv in [1.0, -1.0]:
+		for szv in [1.0, -1.0]:
+			var sx := float(sxv)
+			var sz := float(szv)
+			var poly := ScenarioPlan.corner_asphalt_polygon(sx, sz)
+			var lo := Vector2(INF, INF)
+			var hi := Vector2(-INF, -INF)
+			for q in poly:
+				lo = Vector2(minf(lo.x, q.x), minf(lo.y, q.y))
+				hi = Vector2(maxf(hi.x, q.x), maxf(hi.y, q.y))
+			var z := lo.y + 0.02
+			while z < hi.y:
+				var x := lo.x + 0.02
+				while x < hi.x:
+					var pt := Vector2(x, z)
+					if Geometry2D.is_point_in_polygon(pt, poly):
+						samples += 1
+						var top := _top_surface_at(pt, true)
+						if grass_keys.has(String(top.get("key", ""))):
+							exposed += 1
+							worst = "%d_%d" % [int(sx), int(sz)]
+					x += 0.05
+				z += 0.05
+	_check(samples > 0 and exposed == 0,
+		"44cb. Recorte de pista das esquinas sem grama (%d/%d %s)"
+		% [exposed, samples, worst])
+
+
+## PONTA DO CANTEIRO junto ao cruzamento (mudança
+## `fix-avenue-median-and-corner-pavement`): alinhada à guia da rua, com a
+## concordância das esquinas, guia contínua, grama/passarela contidas, frente
+## pavimentada e ciclovia contínua pelo cruzamento.
+func _test_median_end() -> void:
+	var ex := ScenarioPlan.median_end_x()
+	var r := ScenarioPlan.CORNER_RADIUS
+	var mh := ScenarioPlan.AVE_MEDIAN_HALF
+	var cw := ScenarioPlan.CURB_W
+	var ground_keys := ["ground", "terrain_0", "terrain_1", "terrain_2",
+		"terrain_3", "grass"]
+
+	# (a) Ponta na linha da guia da rua, pelos dados e pela malha renderizada.
+	var align_ok := is_equal_approx(ex, ScenarioPlan.STREET_ASPHALT_HALF)
+	var radius_ok := true
+	for sxv in [1.0, -1.0]:
+		var sx := float(sxv)
+		var path := ScenarioPlan.median_curb_path(sx)
+		var pts: PackedVector2Array = path["points"]
+		var min_ax := INF
+		for p in pts:
+			min_ax = minf(min_ax, absf(p.x))
+			# Estações dos cantos: a distância ao centro é exatamente R.
+			if absf(p.x) < ex + r - 1e-4 and absf(p.y) > mh - r + 1e-4:
+				var c := ScenarioPlan.median_corner_center(sx, signf(p.y))
+				if absf(p.distance_to(c) - r) > 1e-4:
+					radius_ok = false
+		if absf(min_ax - ScenarioPlan.STREET_ASPHALT_HALF) > 1e-4:
+			align_ok = false
+		var on_curb := _top_surface_at(Vector2(sx * (ex + 0.12), 0.0137), true)
+		var before := _top_surface_at(Vector2(sx * (ex - 0.10), 0.0137), true)
+		if String(on_curb.get("key", "")) != "curb" \
+				or not String(before.get("key", "")).begins_with("asphalt"):
+			align_ok = false
+	_check(align_ok, "44cc. Ponta do canteiro na linha da guia da rua (|x| = %.2f)" % ex)
+	_check(radius_ok and is_equal_approx(r, ScenarioPlan.CORNER_RADIUS),
+		"44cd. Cantos da ponta com o raio das esquinas (R = %.2f)" % r)
+
+	# (b) Guia contínua: cada ponto do perfil (fora da sarjeta omitida) de cada
+	# estação do caminho existe como vértice da malha — as seções são
+	# compartilhadas entre segmentos vizinhos, logo não há cunha.
+	var curb_mi := _world.scenario_root.get_node_or_null("M_curb") as MeshInstance3D
+	var grid := {}
+	if curb_mi != null:
+		for v in _mesh_all_vertices(curb_mi):
+			grid[Vector3i(roundi(v.x * 1000.0), roundi(v.y * 1000.0),
+				roundi(v.z * 1000.0))] = v
+	var offsets: Array = []
+	for pr in ScenarioPlan.curb_profile():
+		if float(pr["s"]) > -0.05:
+			offsets.append(float(pr["s"]))
+	var worst := 0.0
+	var probes := 0
+	for sxv in [1.0, -1.0]:
+		var path := ScenarioPlan.median_curb_path(float(sxv))
+		var pts: PackedVector2Array = path["points"]
+		var outs: PackedVector2Array = path["outward"]
+		for i in pts.size():
+			for sv in offsets:
+				var e := _curb_expect_point(pts[i], outs[i], float(sv))
+				var best := INF
+				var key := Vector3i(roundi(e.x * 1000.0), roundi(e.y * 1000.0),
+					roundi(e.z * 1000.0))
+				for dx in [-1, 0, 1]:
+					for dy in [-1, 0, 1]:
+						for dz in [-1, 0, 1]:
+							var k2 := key + Vector3i(dx, dy, dz)
+							if grid.has(k2):
+								best = minf(best, (grid[k2] as Vector3).distance_to(e))
+				worst = maxf(worst, best)
+				probes += 1
+	_check(probes > 0 and worst <= 0.0005,
+		"44ce. Guia do canteiro sem vao entre secoes (%d pontos, pior %.4f mm)"
+		% [probes, worst * 1000.0 if worst < INF else -1.0])
+
+	# (c) Entre estações, de cima: nada de chão nem grama na faixa da guia.
+	var exposed := 0
+	var sampled := 0
+	for sxv in [1.0, -1.0]:
+		var path := ScenarioPlan.median_curb_path(float(sxv))
+		var pts: PackedVector2Array = path["points"]
+		var outs: PackedVector2Array = path["outward"]
+		for i in range(pts.size() - 1):
+			if absf(pts[i].x) > 12.0:
+				continue
+			for si in range(1, 4):
+				var t := float(si) / 4.0
+				var st := pts[i].lerp(pts[i + 1], t)
+				var o := outs[i].lerp(outs[i + 1], t).normalized()
+				for sv in [-0.10, -0.03, 0.03, 0.10, 0.17]:
+					var top := _top_surface_at(st + o * float(sv), true)
+					sampled += 1
+					var k := String(top.get("key", ""))
+					if ground_keys.has(k) or k == "median":
+						exposed += 1
+	_check(sampled > 0 and exposed == 0,
+		"44cf. Guia do canteiro sem grama/chao entre estacoes (%d/%d)"
+		% [exposed, sampled])
+
+	# (d) Grama e passarela DENTRO do topo da guia; passarela rente na ponta.
+	var outside := 0
+	var grass_seen := 0
+	var walk_ok := true
+	for sxv in [1.0, -1.0]:
+		var sx := float(sxv)
+		var tris := _side_tris(sx)
+		var z := -mh - 1.0
+		while z <= mh + 1.0:
+			var x := ex - 0.6
+			while x <= ex + 3.0:
+				var pt := Vector2(sx * x + 0.0031, z + 0.0017)
+				var top := _top_in(tris, pt, true)
+				var k := String(top.get("key", ""))
+				if k == "median" or k == "median_walk":
+					grass_seen += 1
+					var ax := absf(pt.x)
+					var az := absf(pt.y)
+					var inside := ax >= ex + cw - 0.002 and az <= mh - cw + 0.002
+					if inside and ax < ex + r and az > mh - r:
+						var c := ScenarioPlan.median_corner_center(sx, signf(pt.y))
+						inside = pt.distance_to(c) <= r - cw + 0.002
+					if not inside:
+						outside += 1
+					if absf(float(top["y"]) - ScenarioPlan.CURB_H) > 0.001:
+						walk_ok = false
+				x += 0.05
+			z += 0.05
+		var w_in := _top_in(tris, Vector2(sx * (ex + cw + 0.03), 0.0137), true)
+		var c_top := _top_in(tris, Vector2(sx * (ex + cw - 0.03), 0.0137), true)
+		if String(w_in.get("key", "")) != "median_walk" \
+				or String(c_top.get("key", "")) != "curb" \
+				or absf(float(w_in.get("y", 0.0)) - float(c_top.get("y", 1.0))) > 0.001:
+			walk_ok = false
+	_check(grass_seen > 0 and outside == 0,
+		"44cg. Grama e passarela dentro do topo da guia (%d fora de %d)"
+		% [outside, grass_seen])
+	_check(walk_ok, "44ch. Passarela termina rente ao topo da guia da ponta (CURB_H)")
+
+	# (e) Sem coplanar na região da ponta (offsets irracionais).
+	var coplanar := 0
+	var csamples := 0
+	for sxv in [1.0, -1.0]:
+		var sx := float(sxv)
+		var tris := _side_tris(sx)
+		var z := -4.6
+		while z <= 4.6:
+			var x := 5.6
+			while x <= 9.0:
+				var layers := _surfaces_in(tris, Vector2(sx * x + 0.0131, z + 0.0073))
+				csamples += 1
+				for i in layers.size():
+					for j in range(i + 1, layers.size()):
+						if absf(float(layers[i]["y"]) - float(layers[j]["y"])) <= 0.0005:
+							coplanar += 1
+				x += 0.097
+			z += 0.097
+	_check(csamples > 0 and coplanar == 0,
+		"44ci. Ponta do canteiro sem superficie coplanar (%d em %d)"
+		% [coplanar, csamples])
+
+	# (f) Frente do canteiro pavimentada: da borda do asfalto da rua até
+	# |x| = 8, em toda a largura do canteiro + ciclovias, só faces para cima.
+	var bare := 0
+	var fsamples := 0
+	var bare_at := ""
+	for sxv in [1.0, -1.0]:
+		var sx := float(sxv)
+		var tris := _side_tris(sx)
+		var z := -ScenarioPlan.AVE_BIKE_OUTER + 0.02
+		while z < ScenarioPlan.AVE_BIKE_OUTER:
+			var x := 5.6
+			while x <= 8.0:
+				var pt := Vector2(sx * x, z)
+				var top := _top_in(tris, pt, true)
+				fsamples += 1
+				if ground_keys.has(String(top.get("key", ""))) or top.is_empty():
+					bare += 1
+					bare_at = "(%.2f, %.2f)" % [pt.x, pt.y]
+				x += 0.05
+			z += 0.05
+	_check(fsamples > 0 and bare == 0,
+		"44cj. Sem chao exposto entre a rua e o canteiro (%d/%d %s)"
+		% [bare, fsamples, bare_at])
+
+	# (g) Ciclovia contínua pelo cruzamento (sobre o asfalto da rua).
+	var gaps := 0
+	var bsamples := 0
+	for szv in [1.0, -1.0]:
+		var zc := float(szv) * (ScenarioPlan.AVE_BIKE_INNER + ScenarioPlan.AVE_BIKE_OUTER) * 0.5
+		var band := _region_tris(Rect2(-ScenarioPlan.HALF, zc - 0.1,
+			ScenarioPlan.HALF * 2.0, 0.2))
+		var x := -ScenarioPlan.HALF + 0.5
+		while x <= ScenarioPlan.HALF - 0.5:
+			var top := _top_in(band, Vector2(x + 0.0131, zc), true)
+			bsamples += 1
+			if String(top.get("key", "")) != "bike":
+				gaps += 1
+			x += 0.25
+	_check(bsamples > 0 and gaps == 0,
+		"44ck. Ciclovia continua de ponta a ponta, inclusive no cruzamento (%d/%d)"
+		% [gaps, bsamples])
+
+
+## Triângulos da região da ponta do canteiro no lado `sx` (cache).
+var _side_tris_cache: Dictionary = {}
+func _side_tris(sx: float) -> Array:
+	if not _side_tris_cache.has(sx):
+		var x0 := minf(sx * 5.4, sx * 9.2)
+		_side_tris_cache[sx] = _region_tris(Rect2(x0, -5.6, 3.8, 11.2))
+	return _side_tris_cache[sx]
+
+
 ## Concordância (curb return) arredondada nas quatro esquinas do cruzamento.
 ##
 ## Verifica que (a) nenhuma esquina expõe grama, (b) a esquina é CURVA (arco de
@@ -1005,7 +1355,8 @@ func _test_corner_returns() -> void:
 			while z <= 16.2:
 				var x := 5.6
 				while x <= 8.0:
-					var top := _top_surface_at(Vector2(x * sx, z * sz))
+					# Só faces para cima: laje virada para baixo NÃO cobre o chão.
+					var top := _top_surface_at(Vector2(x * sx, z * sz), true)
 					samples += 1
 					if grass_keys.has(String(top.get("key", ""))):
 						grass_total += 1

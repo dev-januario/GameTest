@@ -169,15 +169,16 @@ func _polygon_horizontal(poly: PackedVector2Array, y: float, up: bool) -> void:
 	var n := poly.size()
 	if n < 3:
 		return
-	# Área assinada no plano (x,z); positiva = contorno CCW visto de cima.
-	var area := 0.0
-	for i in n:
-		var p := poly[i]
-		var q := poly[(i + 1) % n]
-		area += p.x * q.y - q.x * p.y
-	var ccw := area > 0.0
-	# CCW + para cima, ou CW + para baixo → mantém a ordem dos índices.
-	var keep := ccw == up
+	# A ordem de cada triângulo é decidida pela NORMAL REAL do triângulo, com a
+	# mesma convenção de `commit()` ((c-a) x (b-a)), como em `quad_facing()`.
+	#
+	# Antes a decisão vinha da área assinada do contorno de entrada, mas
+	# `Geometry2D.triangulate_polygon` devolve os triângulos numa orientação
+	# FIXA, independente do sentido do contorno. A inversão para contorno
+	# horário virava a face para baixo: em metade dos quadrantes a laje de
+	# esquina, o recorte de asfalto e o topo do nariz do canteiro sumiam no
+	# backface culling, deixando ver o gramado.
+	var want_y := 1.0 if up else -1.0
 	var idx := Geometry2D.triangulate_polygon(poly)
 	if idx.is_empty():
 		# Fallback defensivo: leque a partir do vértice 0 (só válido p/ convexo).
@@ -191,7 +192,7 @@ func _polygon_horizontal(poly: PackedVector2Array, y: float, up: bool) -> void:
 		var a := Vector3(poly[ia].x, y, poly[ia].y)
 		var b := Vector3(poly[ib].x, y, poly[ib].y)
 		var c := Vector3(poly[ic].x, y, poly[ic].y)
-		if keep:
+		if (c - a).cross(b - a).y * want_y >= 0.0:
 			tri(a, b, c)
 		else:
 			tri(a, c, b)
