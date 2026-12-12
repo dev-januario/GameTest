@@ -390,6 +390,149 @@ static func avenue_asphalt_edge() -> float:
 	return AVE_CARRIAGE_OUTER - GUTTER_W
 
 
+## Fim do ASFALTO da rua junto à praça (|z|), depois de descontar a sarjeta
+## da guia da praça (que fica em |z| = STREET_ASPHALT_END).
+static func street_asphalt_end_edge() -> float:
+	return STREET_ASPHALT_END - GUTTER_W
+
+
+## Onde começa a PINTURA da ciclovia (|z|). `AVE_BIKE_INNER` é a linha da guia
+## do canteiro; a faixa nominal de `AVE_BIKE_W` inclui o pano de sarjeta da
+## guia (como a faixa da rua inclui a sua), então a tinta vermelha começa na
+## borda externa do pano e encosta nele sem cobri-lo.
+static func bike_paint_inner() -> float:
+	return AVE_BIKE_INNER + GUTTER_W
+
+
+## SINALIZAÇÃO DA CICLOVIA (change `add-bike-lane-markings`): linha de bordo
+## branca contínua junto a cada borda da tinta vermelha e linha central amarela
+## tracejada no eixo da TINTA (não no eixo nominal da faixa, que inclui o pano
+## de sarjeta e ficaria deslocado para o canteiro).
+const BIKE_LINE_W := 0.10        # largura das três linhas
+const BIKE_LINE_MARGIN := 0.05   # vermelho entre a linha de bordo e a borda
+const BIKE_DASH := 1.0           # traço da linha central
+const BIKE_GAP := 1.0            # espaço da linha central
+
+
+## Eixo da tinta vermelha (|z|): 3,975.
+static func bike_paint_axis() -> float:
+	return (bike_paint_inner() + AVE_BIKE_OUTER) * 0.5
+
+
+## Faixas das linhas em |z|, de dentro para fora:
+## `{"z0", "z1", "kind"}` com kind "edge" (branca) ou "center" (amarela).
+static func bike_line_bands() -> Array[Dictionary]:
+	var p_in := bike_paint_inner()
+	var po := AVE_BIKE_OUTER
+	var ax := bike_paint_axis()
+	var w := BIKE_LINE_W
+	var m := BIKE_LINE_MARGIN
+	return [
+		{"z0": p_in + m, "z1": p_in + m + w, "kind": "edge"},
+		{"z0": ax - w * 0.5, "z1": ax + w * 0.5, "kind": "center"},
+		{"z0": po - m - w, "z1": po - m, "kind": "edge"},
+	]
+
+
+## PINTURA DO CRUZAMENTO (change `add-crosswalks-and-box-junction`): faixas de
+## pedestre zebradas nos quatro braços e área de conflito amarela quadriculada
+## no miolo. A tinta fica só sobre o asfalto, com folga de `PAINT_CLEAR` até
+## sarjetas e ciclovia.
+const CROSSWALK_STRIPE := 0.40   # largura da listra
+const CROSSWALK_GAP := 0.60      # espaço entre listras
+const CROSSWALK_LEN := 4.0       # comprimento da faixa no sentido do tráfego
+const CROSSWALK_SETBACK := 0.2   # depois do fim do arco da esquina
+const PAINT_CLEAR := 0.2         # folga da tinta até sarjeta e ciclovia
+const BOX_BORDER := 0.20         # borda da área de conflito
+const BOX_LINE := 0.15           # diagonais da área de conflito
+const BOX_SPACING := 1.5         # distância perpendicular entre diagonais
+
+
+## Áreas das 6 faixas de pedestre. `{"rect": Rect2 (XZ), "across": "x"|"z"}`:
+## `across` é o eixo ao longo do qual as listras se repetem (o eixo da
+## travessia); cada listra ocupa o comprimento inteiro no outro eixo.
+##   rua (norte/sul): |z| de 15,0 a 19,0, listras ao longo de x (|x| ≤ 5,45)
+##   avenida (leste/oeste, cada pista): |x| de 7,4 a 11,4, listras ao longo
+##   de z (4,8 ≤ |z| ≤ 13,05)
+static func crosswalk_areas() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var r := CORNER_RADIUS
+	var xa := street_asphalt_edge() - PAINT_CLEAR
+	var z0 := AVE_CARRIAGE_OUTER + r + CROSSWALK_SETBACK
+	for szv in [1.0, -1.0]:
+		var sz := float(szv)
+		var za := minf(sz * z0, sz * (z0 + CROSSWALK_LEN))
+		out.append({"rect": Rect2(-xa, za, xa * 2.0, CROSSWALK_LEN), "across": "x"})
+	var x0 := STREET_ASPHALT_HALF + r + CROSSWALK_SETBACK
+	var zi := AVE_BIKE_OUTER + PAINT_CLEAR
+	var zo := avenue_asphalt_edge() - PAINT_CLEAR
+	for sxv in [1.0, -1.0]:
+		var sx := float(sxv)
+		var xl := minf(sx * x0, sx * (x0 + CROSSWALK_LEN))
+		for szv in [1.0, -1.0]:
+			var sz := float(szv)
+			var zl := minf(sz * zi, sz * zo)
+			out.append({"rect": Rect2(xl, zl, CROSSWALK_LEN, zo - zi), "across": "z"})
+	return out
+
+
+## Listras de todas as faixas de pedestre (retângulos XZ). Em cada faixa cabe o
+## maior número de listras com o padrão CENTRADO no vão.
+static func crosswalk_stripes() -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	var period := CROSSWALK_STRIPE + CROSSWALK_GAP
+	for area in crosswalk_areas():
+		var rc: Rect2 = area["rect"]
+		var along_x := String(area["across"]) == "x"
+		var span := rc.size.x if along_x else rc.size.y
+		var n := int(floor((span + CROSSWALK_GAP) / period + 1e-6))
+		var total := n * CROSSWALK_STRIPE + (n - 1) * CROSSWALK_GAP
+		var start := (rc.position.x if along_x else rc.position.y) + (span - total) * 0.5
+		for i in n:
+			var s0 := start + i * period
+			if along_x:
+				out.append(Rect2(s0, rc.position.y, CROSSWALK_STRIPE, rc.size.y))
+			else:
+				out.append(Rect2(rc.position.x, s0, rc.size.x, CROSSWALK_STRIPE))
+	return out
+
+
+## Os três retângulos da área de conflito (XZ): central entre as ciclovias e um
+## em cada pista da avenida, até a linha da guia da avenida. A ciclovia passa
+## entre eles, inteira.
+static func box_junction_rects() -> Array[Rect2]:
+	var xa := street_asphalt_edge() - PAINT_CLEAR
+	var zc := bike_paint_inner() - PAINT_CLEAR
+	var zi := AVE_BIKE_OUTER + PAINT_CLEAR
+	var zo := AVE_CARRIAGE_OUTER
+	return [
+		Rect2(-xa, -zc, xa * 2.0, zc * 2.0),
+		Rect2(-xa, zi, xa * 2.0, zo - zi),
+		Rect2(-xa, -zo, xa * 2.0, zo - zi),
+	]
+
+
+## Passo, ao longo de x, entre diagonais vizinhas de uma mesma família
+## (`x ∓ z = k · passo`), para a distância PERPENDICULAR ser `BOX_SPACING`.
+static func box_diagonal_step() -> float:
+	return BOX_SPACING * sqrt(2.0)
+
+
+## Trechos em x dos TRAÇOS da linha central, recortados em [-HALF, HALF]. Um
+## traço fica centrado em x = 0 (o tracejado é simétrico no cruzamento); as
+## pontas da avenida podem terminar em meio traço.
+static func bike_dash_spans() -> Array[Vector2]:
+	var out: Array[Vector2] = []
+	var period := BIKE_DASH + BIKE_GAP
+	var k_max := int(ceil(HALF / period))
+	for k in range(-k_max, k_max + 1):
+		var x0 := maxf(k * period - BIKE_DASH * 0.5, -HALF)
+		var x1 := minf(k * period + BIKE_DASH * 0.5, HALF)
+		if x1 - x0 > 1e-4:
+			out.append(Vector2(x0, x1))
+	return out
+
+
 ## Onde a CALÇADA começa (|x|), depois do topo do meio-fio. A laje da calçada
 ## é desenhada a partir daqui para não sobrepor o topo do meio-fio (os dois
 ## ficam na mesma cota CURB_H e se sobrepor geraria z-fighting).
@@ -624,13 +767,20 @@ static func median_grass_polygon(sx: float, sz: float) -> PackedVector2Array:
 
 
 ## Polígono de ASFALTO que preenche o recorte do canto da ponta do canteiro:
-## o quadrado [ex, ex+R] × [mh-R, mh] menos o quarto de disco da guia. Sem
-## ele os cantos arredondados abririam dois triângulos de chão exposto.
+## o quadrado [ex-GW, ex+R] × [mh-R, mh+GW] menos o quarto de disco de raio
+## R+GW (aresta externa do PANO DE SARJETA da guia). Sem ele os cantos
+## arredondados abririam dois triângulos de chão exposto.
+##
+## O arco usa o mesmo centro, ângulo inicial e varredura das estações da guia
+## (`median_curb_path`), e cada ponto externo do pano é `estação - radial*GW`:
+## as cordas do polígono coincidem com a aresta do pano, e os dois só se tocam
+## pela aresta (sem sobreposição coplanar em ROAD_Y).
 static func median_corner_asphalt_polygon(sx: float, sz: float) -> PackedVector2Array:
 	var c := median_corner_center(sx, sz)
 	var poly := PackedVector2Array()
-	poly.append(Vector2(sx * median_end_x(), sz * AVE_MEDIAN_HALF))
-	poly.append_array(arc_points(c, CORNER_RADIUS, sz * PI * 0.5,
+	poly.append(Vector2(sx * (median_end_x() - GUTTER_W),
+		sz * (AVE_MEDIAN_HALF + GUTTER_W)))
+	poly.append_array(arc_points(c, CORNER_RADIUS + GUTTER_W, sz * PI * 0.5,
 		_median_corner_sweep(sx, sz)))
 	return poly
 

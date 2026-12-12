@@ -7,6 +7,9 @@ extends SceneTree
 ##   4.   esquina (-1,+1): recorte de asfalto fora da guia (grama na pista)
 ##   5.   avenida vista a partir da rua (alinhamento + ciclovia)
 ##   + vistas superiores das duas pontas e de uma esquina de cada paridade.
+##   6.   borda da praca vista da pista da rua (sarjeta da praca)
+##   7.   canto praca x rua (+6 ; +46), rasante
+##   + vistas superiores do canto praca x rua e da borda inteira da praca.
 ##
 ## Uso:
 ##   godot --path . --script tools/capture_median_end.gd -- --out=docs/capturas/ --tag=antes
@@ -44,6 +47,10 @@ func _initialize() -> void:
 	await _shot(cam, Vector3(-4.0, 1.7, 10.5), Vector3(-7.2, 0.1, 15.0), "esquina_np")
 	# 5. Avenida vista a partir da rua (alinhamento e ciclovia).
 	await _shot(cam, Vector3(-2.0, 1.7, 10.0), Vector3(8.0, 0.1, 1.0), "avenida_da_rua")
+	# 6. Borda da praca vista da pista da rua.
+	await _shot(cam, Vector3(-1.5, 1.7, 40.0), Vector3(1.0, 0.05, 46.0), "praca_borda")
+	# 7. Canto praca x rua (+6 ; +46), rasante.
+	await _shot(cam, Vector3(3.0, 1.2, 42.5), Vector3(6.0, 0.05, 46.0), "praca_canto")
 
 	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	cam.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
@@ -53,6 +60,10 @@ func _initialize() -> void:
 	cam.size = 8.0
 	await _top(cam, Vector3(7.0, 40.0, 14.5), "topo_esquina_pp")
 	await _top(cam, Vector3(7.0, 40.0, -14.5), "topo_esquina_pn")
+	cam.size = 4.0
+	await _top(cam, Vector3(5.8, 40.0, 46.0), "topo_praca_canto")
+	cam.size = 16.0
+	await _top(cam, Vector3(0.0, 40.0, 46.0), "topo_praca")
 	quit(0)
 
 

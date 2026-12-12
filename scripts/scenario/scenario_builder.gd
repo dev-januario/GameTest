@@ -154,7 +154,9 @@ func _build_asphalt() -> void:
 	var street := _m("asphalt", kit.asphalt)
 	var y := ScenarioPlan.ROAD_Y
 	var sh := ScenarioPlan.street_asphalt_edge()
-	var se := ScenarioPlan.STREET_ASPHALT_END
+	# A rua termina na borda do PANO DE SARJETA da guia da praça (45.65), não
+	# na linha da guia (46): o pano ocupa os últimos GUTTER_W metros.
+	var se := ScenarioPlan.street_asphalt_end_edge()
 	# Rua: faixa contínua no eixo Z (atravessa o cruzamento; a mediana é
 	# interrompida aqui, então o miolo do cruzamento fica todo asfaltado).
 	street.quad_up(-sh, -se, sh, se, y)
@@ -174,33 +176,18 @@ func _build_asphalt() -> void:
 		ave.quad_up(x0, n_in, x1, n_out, y)
 		ave.quad_up(x0, -n_out, x1, -n_in, y)
 
-	# GARGALO do canteiro no cruzamento: só as DUAS TIRAS que a rua não cobre.
-	#
-	# A laje da RUA já vai até `street_asphalt_edge()` (= 5.65) em |x|, para
-	# todo z. Então, na faixa |z| ≤ AVE_BIKE_OUTER, o único asfalto que falta
-	# é a tira 5.65 < |x| ≤ STREET_ASPHALT_HALF (6.00) — exatamente a largura
-	# da sarjeta. Antes desenhava-se um retângulo cheio x[-6,6] × z[±4.6], que
-	# ficava COPLANAR sobre a laje da rua em y=ROAD_Y (z-fighting medido: 4
-	# camadas de asfalto no ponto central do cruzamento).
-	#
-	# Cada tira é limitada externamente por |x| = STREET_ASPHALT_HALF porque
-	# além disso a ponta do canteiro (que começa exatamente nessa linha), a
-	# ciclovia contínua ou a calçada assumem.
+	# FRENTE do canteiro no cruzamento. A laje da RUA já vai até
+	# `street_asphalt_edge()` (= 5.65) em |x|, para todo z. A faixa
+	# 5.65 < |x| ≤ 6.00 diante da ponta é o PANO DE SARJETA da guia do
+	# canteiro (desenhado por `_curb_path`), e 3.35 ≤ |z| ≤ 4.6 é a ciclovia.
+	# Só sobram os RECORTES DOS CANTOS: o quadrado [5.65, 7.2] × [1.8, 3.35]
+	# menos o quarto de disco da aresta externa do pano (raio R + GW). Eles
+	# encostam no pano e na laje da rua só pela aresta (nada coplanar).
 	var cross := _m("asphalt", kit.asphalt)
-	var x_gut := sh   # street_asphalt_edge() = 5.65
-	var x_half := ScenarioPlan.STREET_ASPHALT_HALF   # 6.00
-	var z_gap := ScenarioPlan.AVE_BIKE_OUTER         # 4.60
 	for sxv in [1.0, -1.0]:
-		var sx := float(sxv)
-		var x0 := minf(sx * x_gut, sx * x_half)
-		var x1 := maxf(sx * x_gut, sx * x_half)
-		cross.quad_up(x0, -z_gap, x1, z_gap, y)
-		# Recortes dos CANTOS da ponta do canteiro: entre o arco da guia e o
-		# quadrado do canto. A ponta fica em |x| = STREET_ASPHALT_HALF (fim
-		# desta tira); para |z| >= AVE_MEDIAN_HALF a ciclovia contínua cobre.
 		for szv in [1.0, -1.0]:
-			cross.polygon_up(
-				ScenarioPlan.median_corner_asphalt_polygon(sx, float(szv)), y)
+			cross.polygon_up(ScenarioPlan.median_corner_asphalt_polygon(
+				float(sxv), float(szv)), y)
 
 
 ## Calçadas (topo a CURB_H) + MEIO-FIO de concreto com volume real.
@@ -235,11 +222,15 @@ func _build_sidewalks() -> void:
 	assert(is_equal_approx(walk_w + ScenarioPlan.CURB_W, sw_w),
 		"largura da calçada preservada: %.2f + %.2f = %.2f"
 		% [walk_w, ScenarioPlan.CURB_W, sw_w])
+	# A laje vai até `se + CURB_W` (46.2), onde começa a laje da praça: a guia
+	# da praça agora só cobre a largura da pista (|x| <= 6) e o canto em
+	# meia-esquadria; a faixa 6.2 <= |x| <= 8 em z [46, 46.2] é calçada.
+	var se_walk := se + ScenarioPlan.CURB_W
 	for sxv in [1.0, -1.0]:
 		var sx := float(sxv)
 		var x0 := minf(sx * wi, sx * (wi + walk_w))
-		_slab(sw, Rect2(Vector2(x0, ave_half), Vector2(walk_w, se - ave_half)), top)
-		_slab(sw, Rect2(Vector2(x0, -se), Vector2(walk_w, se - ave_half)), top)
+		_slab(sw, Rect2(Vector2(x0, ave_half), Vector2(walk_w, se_walk - ave_half)), top)
+		_slab(sw, Rect2(Vector2(x0, -se_walk), Vector2(walk_w, se_walk - ave_half)), top)
 		_add_collision_box(Vector2(x0 + walk_w * 0.5, (ave_half + se) * 0.5),
 			Vector2(walk_w, se - ave_half), top, 0.0)
 		_add_collision_box(Vector2(x0 + walk_w * 0.5, -(ave_half + se) * 0.5),
@@ -306,12 +297,18 @@ func _build_sidewalks() -> void:
 	var edge := ScenarioPlan.STREET_ASPHALT_HALF
 	var cr := ScenarioPlan.CORNER_RADIUS
 	# As guias RETAS param na tangente do arco (não mais no canto vivo).
+	# Na ponta da PRAÇA (|z| = se) a guia da rua termina em MEIA-ESQUADRIA com
+	# a guia da praça: outward (sx, ±1), a soma dos dois outwards.
 	for sxv in [1.0, -1.0]:
 		var sx := float(sxv)
-		for zr in [Vector2(ave_out + cr, se), Vector2(-se, -(ave_out + cr))]:
-			var a := Vector2(sx * edge, zr.x)
-			var b := Vector2(sx * edge, zr.y)
-			_curb_run(curb, a, b, Vector2(sx, 0.0), _skips_for(a, b, drains))
+		var a_n := Vector2(sx * edge, ave_out + cr)
+		var b_n := Vector2(sx * edge, se)
+		_curb_run(curb, a_n, b_n, Vector2(sx, 0.0), _skips_for(a_n, b_n, drains),
+			true, true, true, Vector2.ZERO, Vector2(sx, 1.0))
+		var a_s := Vector2(sx * edge, -se)
+		var b_s := Vector2(sx * edge, -(ave_out + cr))
+		_curb_run(curb, a_s, b_s, Vector2(sx, 0.0), _skips_for(a_s, b_s, drains),
+			true, true, true, Vector2(sx, -1.0), Vector2.ZERO)
 	for szv in [1.0, -1.0]:
 		var sz := float(szv)
 		for xr in [Vector2(edge + cr, half), Vector2(-half, -(edge + cr))]:
@@ -384,12 +381,19 @@ func _skips_for(a: Vector2, b: Vector2, drains: Array[Dictionary]) -> Array:
 ## Compartilha a MESMA primitiva (`swept_sections`) e a MESMA seção
 ## transversal (`_curb_section`) do arco de esquina, para que a emenda
 ## reta↔arco herde o mesmo anel e não haja degrau nem cunha na tangência.
-## `with_gutter`: emite o pano de SARJETA (s <= 0). Bordas internas elevadas
-## (canteiro central, praca) nao tem sarjeta: o pavimento adjacente ja vai ate
-## o pe da guia. `register_flow`: registra o trecho para o escoamento da chuva.
+## `with_gutter`: emite o pano de SARJETA (s <= 0). `register_flow`: registra
+## o trecho para o escoamento da chuva.
+##
+## `miter_a` / `miter_b`: quando diferentes de zero, são o outward da seção da
+## ponta `a` / `b`, e a tampa daquela ponta é omitida. Num canto vivo entre duas
+## guias, passar a SOMA (não normalizada) dos dois outwards faz cada ponto
+## `estação + miter*s` cair exatamente na interseção das duas retas deslocadas
+## de `s`: as duas guias geram a mesma seção diagonal (meia-esquadria) e fecham
+## sem vão e sem sobreposição.
 func _curb_run(m: ScenarioMesh, a: Vector2, b: Vector2, outward: Vector2,
 		skips: Array = [], with_gutter: bool = true,
-		register_flow: bool = true, with_collision: bool = true) -> void:
+		register_flow: bool = true, with_collision: bool = true,
+		miter_a: Vector2 = Vector2.ZERO, miter_b: Vector2 = Vector2.ZERO) -> void:
 	var prof := ScenarioPlan.curb_profile()
 	var along := b - a
 	var length := along.length()
@@ -404,6 +408,7 @@ func _curb_run(m: ScenarioMesh, a: Vector2, b: Vector2, outward: Vector2,
 			drain_t.append((float(sk.x) + float(sk.y)) * 0.5)
 		_gutter_runs.append({
 			"a": a, "b": b, "outward": outward, "drains": drain_t,
+			"miter_a": miter_a, "miter_b": miter_b,
 		})
 
 	# Cortes ao longo do trecho: subdivide para que as bocas de lobo caiam em
@@ -446,8 +451,12 @@ func _curb_run(m: ScenarioMesh, a: Vector2, b: Vector2, outward: Vector2,
 				break
 
 		# Duas seções (nas duas extremidades do corte), calculadas UMA vez.
-		var sec0 := _curb_section(a + along * z0, outward)
-		var sec1 := _curb_section(a + along * z1, outward)
+		# Nas pontas em meia-esquadria a seção usa o outward diagonal.
+		var o0 := miter_a if (z0 <= 1e-6 and miter_a != Vector2.ZERO) else outward
+		var o1 := miter_b if (z1 >= length - 1e-6 and miter_b != Vector2.ZERO) \
+			else outward
+		var sec0 := _curb_section(a + along * z0, o0, outward)
+		var sec1 := _curb_section(a + along * z1, o1, outward)
 		# O pano de sarjeta e omitido quando:
 		#  - a borda NAO tem sarjeta (`with_gutter = false`: canteiro, praca), ou
 		#  - este corte cai dentro de uma BOCA DE LOBO (a agua entra ali).
@@ -475,7 +484,11 @@ func _curb_run(m: ScenarioMesh, a: Vector2, b: Vector2, outward: Vector2,
 			m.quad_facing(r0, r1, f1, f0, -out3)
 
 	# Fechamentos das duas extremidades do trecho (evita "casca aberta").
+	# Ponta em meia-esquadria não tem tampa: a guia vizinha continua dali.
 	for zend in [0.0, length]:
+		if (zend == 0.0 and miter_a != Vector2.ZERO) \
+				or (zend != 0.0 and miter_b != Vector2.ZERO):
+			continue
 		var cap_n := -along if zend == 0.0 else along
 		var sec_end := _curb_section(a + along * zend, outward)
 		var cap_pts: PackedVector3Array = sec_end["points"]
@@ -524,8 +537,27 @@ func _curb_pt(a: Vector2, along: Vector2, outward: Vector2, s: float, z: float,
 ## Esta é a FONTE ÚNICA da seção transversal: tanto o trecho reto
 ## (`_curb_run`) quanto o arco (`_curb_arc`) a usam, para que a emenda reta↔arco
 ## herde o mesmo anel e não haja degrau nem cunha na tangência.
-func _curb_section(station: Vector2, outward: Vector2) -> Dictionary:
+##
+## `outward` pode ser NÃO unitário (meia-esquadria de `_curb_run`): a posição
+## usa o vetor como veio, e a normal usa a direção normalizada.
+##
+## `band_normals`: normal de SOMBREAMENTO de cada faixa do perfil (k..k+1)
+## nesta estação, girada pelo outward da estação. `swept_sections` a usa por
+## vértice, então segmentos vizinhos de uma curva compartilham a normal na
+## estação comum. `normal_outward` (opcional) substitui o outward só nessas
+## normais: na meia-esquadria a seção é diagonal, mas a guia continua plana
+## até o canto vivo, sem arredondar a quina.
+func _curb_section(station: Vector2, outward: Vector2,
+		normal_outward: Vector2 = Vector2.ZERO) -> Dictionary:
 	var prof := ScenarioPlan.curb_profile()
+	var out_n := outward.normalized()
+	var band_out := (normal_outward if normal_outward != Vector2.ZERO
+		else outward).normalized()
+	var band_nrms := PackedVector3Array()
+	for k in range(prof.size() - 1):
+		var segn := _profile_seg_normal(prof, k)
+		band_nrms.append((Vector3(band_out.x, 0.0, band_out.y) * segn.x
+			+ Vector3.UP * segn.y).normalized())
 	var pts := PackedVector3Array()
 	var nrms := PackedVector3Array()
 	for k in prof.size():
@@ -538,9 +570,9 @@ func _curb_section(station: Vector2, outward: Vector2) -> Dictionary:
 		var n2 := _profile_normal(prof, k)
 		var w := station + outward * sv
 		pts.append(Vector3(w.x, yv, w.y))
-		nrms.append((Vector3(outward.x, 0.0, outward.y) * n2.x
+		nrms.append((Vector3(out_n.x, 0.0, out_n.y) * n2.x
 			+ Vector3.UP * n2.y).normalized())
-	return {"points": pts, "normals": nrms}
+	return {"points": pts, "normals": nrms, "band_normals": band_nrms}
 
 
 ## Normal 2D (outward, up) do perfil no ponto `k`, média dos segmentos vizinhos.
@@ -731,10 +763,12 @@ func _build_median() -> void:
 
 	for sxv in [1.0, -1.0]:
 		var sx := float(sxv)
-		# Guia do canteiro: perfil completo SEM pano de sarjeta. O pavimento
-		# vizinho (ciclovia nas laterais, asfalto na ponta) chega ao pé da guia.
+		# Guia do canteiro: perfil COMPLETO, com o pano de sarjeta do lado da
+		# pista (ciclovia nas laterais, rua na ponta). A ciclovia começa na
+		# borda externa do pano (`bike_paint_inner()`) e o asfalto da frente
+		# contorna o pano nos cantos (`median_corner_asphalt_polygon`).
 		var path := ScenarioPlan.median_curb_path(sx)
-		_curb_path(curb, path["points"], path["outward"], false)
+		_curb_path(curb, path["points"], path["outward"], true)
 		# Passarela central: da borda interna do topo da ponta até o fim.
 		var wa := minf(sx * inner_x, sx * half)
 		var wb := maxf(sx * inner_x, sx * half)
@@ -744,19 +778,150 @@ func _build_median() -> void:
 			median.polygon_up(ScenarioPlan.median_grass_polygon(sx, float(szv)), top)
 		_median_collision(sx)
 	_build_bike_lanes()
+	_build_intersection_paint()
 
 
 ## Ciclovias vermelhas dos dois lados do canteiro: UMA faixa contínua por lado,
 ## de ponta a ponta da avenida, atravessando o cruzamento sobre o asfalto da
 ## rua (antes parava em |x| = 8 e as duas metades da avenida não se ligavam).
+##
+## A tinta começa em `bike_paint_inner()` (borda externa do pano de sarjeta do
+## canteiro): a largura nominal `AVE_BIKE_W` inclui o pano, como nas faixas da
+## rua. As DUAS bordas ganham uma SAIA vertical de ROAD_Y até a cota da tinta,
+## voltada para fora da tinta (canteiro na interna, avenida na externa): sem
+## ela, a fresta de 6 mm entre a pista (ROAD_Y) e a tinta deixa ver o plano de
+## grama por baixo da ciclovia — na borda externa a linha verde aparecia até
+## com a câmera do jogador em pé (1,42 m).
+##
+## SINALIZAÇÃO (change `add-bike-lane-markings`): linha de bordo branca junto a
+## cada borda e linha central amarela tracejada. As linhas ficam na MESMA cota
+## da tinta vermelha, e o vermelho é RECORTADO onde elas passam (bandas
+## longitudinais e, na banda central, os espaços entre os traços): cada ponto
+## da faixa tem uma única superfície, sem par coplanar nem z-fighting. As
+## margens externas são vermelhas, então as saias continuam em `M_bike`.
 func _build_bike_lanes() -> void:
 	var bike := _m("bike", kit.bike_lane)
+	var white := _m("paint_white", kit.road_paint_white)
+	var yellow := _m("paint_yellow", kit.road_paint_yellow)
 	var half := ScenarioPlan.HALF
-	var bi := ScenarioPlan.AVE_BIKE_INNER
+	var bi := ScenarioPlan.bike_paint_inner()
 	var bo := ScenarioPlan.AVE_BIKE_OUTER
+	var y0 := ScenarioPlan.ROAD_Y
+	var y1 := ScenarioPlan.ROAD_Y + 0.006
+	var bands := ScenarioPlan.bike_line_bands()
+	var dashes := ScenarioPlan.bike_dash_spans()
 	for szv in [1.0, -1.0]:
 		var sz := float(szv)
-		_bike_strip(bike, -half, half, sz * bi, sz * bo)
+		# Vermelho entre as linhas (de dentro para fora).
+		var z_prev := bi
+		for band in bands:
+			_bike_strip(bike, -half, half, sz * z_prev, sz * float(band["z0"]))
+			z_prev = float(band["z1"])
+		_bike_strip(bike, -half, half, sz * z_prev, sz * bo)
+		# Linhas.
+		for band in bands:
+			var za := sz * float(band["z0"])
+			var zb := sz * float(band["z1"])
+			if String(band["kind"]) == "edge":
+				_bike_strip(white, -half, half, za, zb)
+				continue
+			var x_prev := -half
+			for d in dashes:
+				if d.x > x_prev + 1e-4:
+					_bike_strip(bike, x_prev, d.x, za, zb)
+				_bike_strip(yellow, d.x, d.y, za, zb)
+				x_prev = d.y
+			if half > x_prev + 1e-4:
+				_bike_strip(bike, x_prev, half, za, zb)
+		# Saias das duas bordas (vermelhas).
+		var zi := sz * bi
+		bike.quad_facing(Vector3(-half, y0, zi), Vector3(half, y0, zi),
+			Vector3(half, y1, zi), Vector3(-half, y1, zi), Vector3(0.0, 0.0, -sz))
+		var zo := sz * bo
+		bike.quad_facing(Vector3(-half, y0, zo), Vector3(half, y0, zo),
+			Vector3(half, y1, zo), Vector3(-half, y1, zo), Vector3(0.0, 0.0, sz))
+
+
+## PINTURA DO CRUZAMENTO (change `add-crosswalks-and-box-junction`).
+##
+## Faixas de pedestre (listras brancas) e área de conflito (borda e diagonais
+## amarelas) como uma CAMADA sobre o asfalto, na mesma cota da ciclovia
+## (`ROAD_Y + 0,006`: os 6 mm já são estáveis contra z-fighting com a câmera do
+## jogador). Debaixo da tinta só há asfalto, então a fresta lateral mostra
+## asfalto e não precisa de saia. A tinta nunca encosta na ciclovia (folga
+## `PAINT_CLEAR`), então não existe par coplanar com ela.
+func _build_intersection_paint() -> void:
+	var white := _m("paint_white", kit.road_paint_white)
+	var yellow := _m("paint_yellow", kit.road_paint_yellow)
+	var y := ScenarioPlan.ROAD_Y + 0.006
+	for r in ScenarioPlan.crosswalk_stripes():
+		white.quad_up(r.position.x, r.position.y, r.end.x, r.end.y, y)
+	for r in ScenarioPlan.box_junction_rects():
+		_box_junction(yellow, r, y)
+
+
+## Uma área de conflito: borda contínua por dentro de `r` e diagonais a 45°.
+##
+## Família A (`x − z = c`) sai inteira, recortada pelo interior da borda.
+## Família B (`x + z = c`) é recortada também pelas faixas da família A: cada
+## linha vira trechos entre os cruzamentos. Assim nenhum ponto tem duas peças
+## de tinta (cruzamento = uma superfície). Todos os pedaços são convexos.
+func _box_junction(m: ScenarioMesh, r: Rect2, y: float) -> void:
+	var b := ScenarioPlan.BOX_BORDER
+	# Borda: faixas de cima e de baixo inteiras; laterais entre elas.
+	m.quad_up(r.position.x, r.position.y, r.end.x, r.position.y + b, y)
+	m.quad_up(r.position.x, r.end.y - b, r.end.x, r.end.y, y)
+	m.quad_up(r.position.x, r.position.y + b, r.position.x + b, r.end.y - b, y)
+	m.quad_up(r.end.x - b, r.position.y + b, r.end.x, r.end.y - b, y)
+	var inner := r.grow(-b)
+	var inner_poly := PackedVector2Array([inner.position,
+		Vector2(inner.end.x, inner.position.y), inner.end,
+		Vector2(inner.position.x, inner.end.y)])
+	var a_strips := _box_diagonals(inner, 1.0)
+	for strip in a_strips:
+		for piece in Geometry2D.intersect_polygons(strip, inner_poly):
+			m.polygon_up(piece, y)
+	for strip in _box_diagonals(inner, -1.0):
+		var pieces: Array = Geometry2D.intersect_polygons(strip, inner_poly)
+		for a in a_strips:
+			var next: Array = []
+			for piece in pieces:
+				next.append_array(Geometry2D.clip_polygons(piece, a))
+			pieces = next
+		for piece in pieces:
+			m.polygon_up(piece, y)
+
+
+## Faixas (polígonos) das diagonais de uma família que tocam `rect`.
+## `fam = 1`: linhas `x − z = c`; `fam = −1`: linhas `x + z = c`; `c` é
+## múltiplo de `box_diagonal_step()` (o desenho passa pela origem e fica
+## simétrico em relação ao centro do cruzamento).
+func _box_diagonals(rect: Rect2, fam: float) -> Array[PackedVector2Array]:
+	var out: Array[PackedVector2Array] = []
+	var step := ScenarioPlan.box_diagonal_step()
+	var hw := ScenarioPlan.BOX_LINE * 0.5
+	# Direção da linha e normal unitárias.
+	var d := Vector2(1.0, fam).normalized()
+	var n := Vector2(1.0, -fam).normalized()
+	# Valores de c = x − fam·z nos cantos do retângulo.
+	var cs: Array[float] = []
+	for p in [rect.position, rect.end, Vector2(rect.position.x, rect.end.y),
+			Vector2(rect.end.x, rect.position.y)]:
+		cs.append(p.x - fam * p.y)
+	var c_lo: float = cs.min()
+	var c_hi: float = cs.max()
+	var reach := rect.size.length() + 1.0
+	var k0 := int(floor((c_lo - 1.0) / step))
+	var k1 := int(ceil((c_hi + 1.0) / step))
+	for k in range(k0, k1 + 1):
+		var c := k * step
+		# Ponto da linha x − fam·z = c mais perto do centro do retângulo.
+		var ctr := rect.get_center()
+		var base := ctr + n * ((c - (ctr.x - fam * ctr.y)) / (n.x - fam * n.y))
+		out.append(PackedVector2Array([
+			base - d * reach - n * hw, base + d * reach - n * hw,
+			base + d * reach + n * hw, base - d * reach + n * hw]))
+	return out
 
 
 ## Colisão do canteiro: segue o contorno arredondado da guia.
@@ -829,12 +994,15 @@ func _build_plazas() -> void:
 		var p_edge := za + sz * ScenarioPlan.CURB_W
 		_slab(plaza, Rect2(Vector2(-sh, minf(p_edge, zb)),
 			Vector2(sh * 2.0, absf(zb - p_edge))), top)
-		# Borda da praça com o MESMO perfil de meio-fio da rua (face + chanfro
-		# + topo), no lugar da parede vertical pura de antes. Sem sarjeta (o
-		# asfalto da rua já termina no pé da guia) e sem escoamento.
+		# Borda da praça com o MESMO perfil de meio-fio da rua: pano de
+		# sarjeta (o asfalto da rua termina em `street_asphalt_end_edge()`),
+		# face, chanfro e topo. Vai só de guia a guia da rua (|x| <= 6) e
+		# fecha em MEIA-ESQUADRIA com elas nas duas pontas. Sem escoamento e
+		# sem colisão própria (a caixa da praça e o chão cobrem).
 		# outward = +sz: o topo do meio-fio vai para DENTRO da praca.
-		_curb_run(curb, Vector2(-sh, za), Vector2(sh, za), Vector2(0.0, sz),
-			[], false, false, false)
+		var eh := ScenarioPlan.STREET_ASPHALT_HALF
+		_curb_run(curb, Vector2(-eh, za), Vector2(eh, za), Vector2(0.0, sz),
+			[], true, false, false, Vector2(-1.0, sz), Vector2(1.0, sz))
 		_add_collision_box(Vector2(0.0, (za + zb) * 0.5),
 			Vector2(sh * 2.0, absf(zb - za)), top, 0.0)
 
@@ -1035,10 +1203,19 @@ func build_gutter_flow() -> void:
 		var mesh := ArrayMesh.new()
 		var verts := PackedVector3Array()
 		var uvs := PackedVector2Array()
-		var p00 := a + outward * s_in
-		var p10 := b + outward * s_in
-		var p11 := b + outward * s_out
-		var p01 := a + outward * s_out
+		# Ponta em MEIA-ESQUADRIA: os cantos seguem o outward diagonal da seção
+		# da guia (`estação + miter*s`), então a película termina sobre a
+		# diagonal e não invade a sarjeta da guia vizinha (praça).
+		var oa: Vector2 = run.get("miter_a", Vector2.ZERO)
+		var ob: Vector2 = run.get("miter_b", Vector2.ZERO)
+		if oa == Vector2.ZERO:
+			oa = outward
+		if ob == Vector2.ZERO:
+			ob = outward
+		var p00 := a + oa * s_in
+		var p10 := b + ob * s_in
+		var p11 := b + ob * s_out
+		var p01 := a + oa * s_out
 		verts.append(Vector3(p00.x, y, p00.y))
 		verts.append(Vector3(p10.x, y, p10.y))
 		verts.append(Vector3(p11.x, y, p11.y))
@@ -1937,6 +2114,8 @@ const SURFACE_TILE_SIZE := {
 	"median": 10.0,
 	"median_walk": 10.0,
 	"bike": 10.0,
+	"paint_white": 10.0,
+	"paint_yellow": 10.0,
 	"plaza": 10.0,
 }
 
@@ -1949,7 +2128,7 @@ const SURFACE_TILE_SIZE := {
 ## chão). Marcações e meios-fios entram junto: são planos e também acneavam.
 const SURFACE_NO_CAST_SHADOW := [
 	"ground", "asphalt", "asphalt_avenue", "sidewalk", "curb", "median",
-	"median_walk", "bike", "plaza", "path",
+	"median_walk", "bike", "plaza", "path", "paint_white", "paint_yellow",
 	# Bocas de lobo: geometria rasa e coplanar com a sarjeta; projetar
 	# sombra só geraria acne em volta da moldura.
 	"drain_void",

@@ -16,6 +16,13 @@ class_name ScenarioMesh
 
 var _pos := PackedVector3Array()
 var _uv := PackedVector2Array()
+## Normal EXPLÍCITA por vértice, paralela a `_pos`. `Vector3.ZERO` é o
+## sentinela de "normal plana": `commit()` calcula a normal do triângulo como
+## sempre. Só `quad_smooth()` grava normais explícitas.
+##
+## LIMITAÇÃO: só `commit()` usa este buffer. `commit_tiled`, `commit_in_rect`
+## e `commit_smooth` recalculam as normais a partir das posições.
+var _nrm := PackedVector3Array()
 
 var _stack: Array[Transform3D] = [Transform3D.IDENTITY]
 var _xform: Transform3D = Transform3D.IDENTITY
@@ -71,6 +78,34 @@ func quad_facing(a: Vector3, b: Vector3, c: Vector3, d: Vector3,
 		quad(a, b, c, d)
 
 
+## Como `quad_facing`, mas com uma normal de SOMBREAMENTO por vértice
+## (`na`..`nd`, apontando para fora da superfície, em espaço LOCAL). Serve a
+## superfícies varridas ao longo de curvas: vértices vizinhos de segmentos
+## diferentes recebem a mesma normal e o reflexo desliza pela curva em vez de
+## acender um segmento plano de cada vez. A ordem dos vértices continua sendo
+## decidida por `outward`, como em `quad_facing`.
+func quad_smooth(a: Vector3, b: Vector3, c: Vector3, d: Vector3,
+		na: Vector3, nb: Vector3, nc: Vector3, nd: Vector3,
+		outward: Vector3) -> void:
+	var n := (c - a).cross(b - a)
+	if n.dot(outward) < 0.0:
+		_tri_n(d, c, b, nd, nc, nb)
+		_tri_n(d, b, a, nd, nb, na)
+	else:
+		_tri_n(a, b, c, na, nb, nc)
+		_tri_n(a, c, d, na, nc, nd)
+
+
+func _tri_n(a: Vector3, b: Vector3, c: Vector3,
+		na: Vector3, nb: Vector3, nc: Vector3) -> void:
+	_add_tri(_xform * a, _xform * b, _xform * c)
+	var basis := _xform.basis
+	var k := _nrm.size()
+	_nrm[k - 3] = (basis * na).normalized()
+	_nrm[k - 2] = (basis * nb).normalized()
+	_nrm[k - 1] = (basis * nc).normalized()
+
+
 ## "Fita" vertical (parede) entre duas arestas verticais a→b (em XZ), do nível
 ## `y0` ao `y1`, com a normal horizontal apontando para `outward` (Vector2 em XZ).
 func wall(a: Vector2, b: Vector2, y0: float, y1: float, outward: Vector2) -> void:
@@ -86,6 +121,12 @@ func wall(a: Vector2, b: Vector2, y0: float, y1: float, outward: Vector2) -> voi
 ## o MESMO número de pontos, já em espaço de mundo, e representa o perfil
 ## transversal numa ESTAÇÃO do caminho. Entre duas seções consecutivas emite um
 ## quad por par de pontos do perfil.
+##
+## Se as duas seções trazem `band_normals` (uma normal por FAIXA do perfil,
+## isto é, por par de pontos k..k+1), o quad da faixa k recebe essas normais
+## por vértice (`quad_smooth`): ao longo do caminho a normal é a MESMA nos dois
+## segmentos que dividem a estação (sombreamento contínuo na curva), e entre
+## faixas cada uma mantém a sua (arestas do perfil vivas).
 ##
 ## Por que existe: `_curb_arc()` extruía o perfil POR SEGMENTO, recalculando o
 ## radial no ponto médio de cada um. Segmentos vizinhos tinham direções radiais
@@ -123,7 +164,13 @@ func swept_sections(sections: Array, skip_bands: Array = []) -> void:
 			var nrm := n0[k] + n0[k + 1] + n1[k] + n1[k + 1]
 			if nrm.length_squared() < 1e-12:
 				nrm = Vector3.UP
-			quad_facing(p0[k], p0[k + 1], p1[k + 1], p1[k], nrm.normalized())
+			if s0.has("band_normals") and s1.has("band_normals"):
+				var b0: Vector3 = (s0["band_normals"] as PackedVector3Array)[k]
+				var b1: Vector3 = (s1["band_normals"] as PackedVector3Array)[k]
+				quad_smooth(p0[k], p0[k + 1], p1[k + 1], p1[k],
+					b0, b0, b1, b1, nrm.normalized())
+			else:
+				quad_facing(p0[k], p0[k + 1], p1[k + 1], p1[k], nrm.normalized())
 
 
 ## Quadrilátero horizontal voltado para cima, dado o retângulo XZ e a altura y.
@@ -469,7 +516,8 @@ func commit_in_rect(rect: Rect2) -> ArrayMesh:
 	return am
 
 
-## Finaliza a malha (normais planas por triângulo).
+## Finaliza a malha (normais planas por triângulo, exceto onde `quad_smooth`
+## gravou normais explícitas).
 ##
 ## IMPORTANTE: o Godot considera FRONT FACE o triângulo com enrolamento
 ## horário visto pela câmera, então a normal "para fora" é o NEGATIVO do
@@ -487,9 +535,9 @@ func commit() -> ArrayMesh:
 		var c := _pos[i + 2]
 		var n := (c - a).cross(b - a)
 		n = n.normalized() if n.length_squared() > 0.0000001 else Vector3.UP
-		normals[i] = n
-		normals[i + 1] = n
-		normals[i + 2] = n
+		for j in 3:
+			var e := _nrm[i + j]
+			normals[i + j] = e if e != Vector3.ZERO else n
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = _pos
@@ -708,6 +756,9 @@ func _add_tri(a: Vector3, b: Vector3, c: Vector3) -> void:
 	_pos.append(a)
 	_pos.append(b)
 	_pos.append(c)
+	_nrm.append(Vector3.ZERO)
+	_nrm.append(Vector3.ZERO)
+	_nrm.append(Vector3.ZERO)
 	_uv.append(Vector2(a.x, a.z) * 0.25)
 	_uv.append(Vector2(b.x, b.z) * 0.25)
 	_uv.append(Vector2(c.x, c.z) * 0.25)

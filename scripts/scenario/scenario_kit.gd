@@ -21,6 +21,10 @@ var median_grass: StandardMaterial3D
 var grass: StandardMaterial3D
 var dirt: StandardMaterial3D
 var bike_lane: StandardMaterial3D
+## Tinta de sinalização horizontal (ciclovia, faixas de pedestre, área de
+## conflito). Mesma textura de concreto da ciclovia: lê como tinta sobre piso.
+var road_paint_white: StandardMaterial3D
+var road_paint_yellow: StandardMaterial3D
 var concrete: StandardMaterial3D
 var concrete_dark: StandardMaterial3D
 ## Interior (fundo/paredes) das bocas de lobo: bem escuro, lê como vazio.
@@ -75,6 +79,8 @@ func ensure_built() -> void:
 	dirt = _tex(Color(0.400, 0.330, 0.240), 0.99, TextureFactory.sand(), 0.20, 0.0, "sand")
 	# Ciclovia: vermelho-tijolo, claramente distinto do asfalto e da calçada.
 	bike_lane = _tex(Color(0.470, 0.150, 0.115), 0.94, TextureFactory.concrete(), 0.30, 0.0, "concrete")
+	road_paint_white = _tex(Color(0.860, 0.860, 0.840), 0.90, TextureFactory.concrete(), 0.30, 0.0, "concrete")
+	road_paint_yellow = _tex(Color(0.880, 0.680, 0.100), 0.90, TextureFactory.concrete(), 0.30, 0.0, "concrete")
 	concrete = _tex(Color(0.620, 0.610, 0.585), 0.94, TextureFactory.concrete(), 0.34, 0.0, "concrete")
 	concrete_dark = _tex(Color(0.480, 0.475, 0.460), 0.94, TextureFactory.concrete(), 0.34, 0.0, "concrete")
 	# Fundo das bocas de lobo: quase preto e áspero (lê como profundidade).

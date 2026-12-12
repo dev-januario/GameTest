@@ -13,10 +13,15 @@ extends SceneTree
 ## face + chanfro + topo) em canteiro, praca e nariz custa faces — e esse e o
 ## preco explicito da uniformidade de acabamento pedida na spec.
 ##
+## Teto de malhas 186 -> 188 (change `add-bike-lane-markings`): a sinalização
+## horizontal ganhou UMA malha por cor de tinta (`M_paint_white` e
+## `M_paint_yellow`), compartilhadas pela ciclovia, faixas de pedestre e área
+## de conflito. Os triângulos continuam medidos contra a mesma base.
+##
 ## Uso:
 ##   godot --path . --headless --script tools/measure_scenario_cost.gd
 
-const BASE_MESHES := 186
+const BASE_MESHES := 188
 const BASE_PRIMS := 34153
 const PRIM_TOLERANCE := 0.10
 

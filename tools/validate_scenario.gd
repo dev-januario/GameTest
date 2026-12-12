@@ -8,6 +8,11 @@ extends SceneTree
 ## seções transversais das vias, sinalização, residências, ausência de agentes
 ## móveis, limites e coerência geométrica.
 
+## Malhas de tinta branca/amarela (sinalização). Entram nas listas de
+## superfícies pavimentadas: sob a sinalização da ciclovia não há asfalto, então
+## ignorá-las faria as checagens de "chão exposto" acharem a grama.
+const PAINT_KEYS := ["paint_white", "paint_yellow"]
+
 const MAIN_SCENE := "res://scenes/main/Main.tscn"
 
 var _failures: int = 0
@@ -44,6 +49,8 @@ func _initialize() -> void:
 	_test_avenue()
 	_test_intersection()
 	_test_markings()
+	_test_bike_markings()
+	_test_intersection_paint()
 	_test_signals_and_signs()
 	_test_residences()
 	_test_no_agents()
@@ -58,9 +65,11 @@ func _initialize() -> void:
 	_test_swept_sections_primitive()
 	_test_paved_surface_integrity()
 	_test_curb_profile_uniform()
+	_test_raised_edge_gutters()
 	_test_material_grain()
 	_test_drain_integration()
 	await _test_weather_integration()
+	_test_wet_edge_details()
 	_test_terrain()
 	_test_vegetation()
 	_test_preserved_systems(main)
@@ -137,7 +146,11 @@ func _test_intersection() -> void:
 func _test_markings() -> void:
 	# A ciclovia é a ÚNICA pintura de pista. Nenhuma marcação branca/amarela
 	# (linha central, divisórias, vagas, retenção, zebras) deve existir.
+	#
+	# Exceção (change `add-bike-lane-markings`): a tinta branca e amarela
+	# (`M_paint_*`) é permitida, mas só DENTRO da faixa da ciclovia.
 	var marking_meshes := 0
+	var paint_outside := 0
 	var has_bike := false
 	for c in _world.scenario_root.get_children():
 		if not (c is MeshInstance3D):
@@ -147,8 +160,13 @@ func _test_markings() -> void:
 			marking_meshes += 1
 		if nm == "M_bike":
 			has_bike = true
-	_check(marking_meshes == 0,
-		"17. Nenhuma marcação branca/amarela presente (%d)" % marking_meshes)
+		if nm.begins_with("M_paint_"):
+			for v in _mesh_all_vertices(c as MeshInstance3D):
+				if not _paint_allowed_at(Vector2(v.x, v.z)):
+					paint_outside += 1
+	_check(marking_meshes == 0 and paint_outside == 0,
+		"17. Nenhuma marcação de pista; tinta branca/amarela só nas áreas permitidas (%d malhas, %d vértices fora)"
+		% [marking_meshes, paint_outside])
 	_check(has_bike, "18. Ciclovia presente (única pintura de pista)")
 	# A ciclovia cobre a faixa esperada (AVE_BIKE_INNER..AVE_BIKE_OUTER), em
 	# ambos os lados do canteiro, à cota ROAD_Y+0.006.
@@ -165,6 +183,325 @@ func _test_markings() -> void:
 			and aabb.end.x >= ScenarioPlan.HALF - 0.01
 		band_ok = y_ok and z_ok and x_ok
 	_check(band_ok, "19. Ciclovia cobre a faixa correta (ROAD_Y+0.006, ±%.1f m)" % ScenarioPlan.AVE_BIKE_OUTER)
+	# A pintura começa na borda EXTERNA do pano de sarjeta do canteiro
+	# (|z| = AVE_BIKE_INNER + GUTTER_W): encosta no pano sem cobri-lo.
+	var paint_in := ScenarioPlan.AVE_BIKE_INNER + ScenarioPlan.GUTTER_W
+	var min_az := INF
+	if bike_mi != null:
+		for v in _mesh_all_vertices(bike_mi):
+			min_az = minf(min_az, absf(v.z))
+	_check(absf(min_az - paint_in) < 0.001,
+		"19b. Ciclovia começa na borda da sarjeta do canteiro (|z| = %.3f, esperado %.3f)"
+		% [min_az, paint_in])
+
+
+## Onde a tinta branca/amarela (`M_paint_*`) pode estar: dentro da faixa da
+## ciclovia (de `bike_paint_inner()` a `AVE_BIKE_OUTER`, dos dois lados), numa
+## faixa de pedestre ou num retângulo da área de conflito (tabelas D1 e D2 de
+## `add-crosswalks-and-box-junction`, escritas aqui de propósito).
+func _paint_allowed_at(p: Vector2) -> bool:
+	var az := absf(p.y)
+	if az >= ScenarioPlan.bike_paint_inner() - 1e-4 \
+			and az <= ScenarioPlan.AVE_BIKE_OUTER + 1e-4:
+		return true
+	for r in _expected_crosswalk_rects() + _expected_box_rects():
+		if r.grow(1e-4).has_point(p):
+			return true
+	return false
+
+
+## Faixas de pedestre esperadas (D1): rua |z| 15–19 × |x| ≤ 5,45; avenida
+## |x| 7,4–11,4 × |z| 4,80–13,05.
+func _expected_crosswalk_rects() -> Array[Rect2]:
+	return [
+		Rect2(-5.45, 15.0, 10.9, 4.0), Rect2(-5.45, -19.0, 10.9, 4.0),
+		Rect2(7.4, 4.8, 4.0, 8.25), Rect2(7.4, -13.05, 4.0, 8.25),
+		Rect2(-11.4, 4.8, 4.0, 8.25), Rect2(-11.4, -13.05, 4.0, 8.25),
+	]
+
+
+## Retângulos esperados da área de conflito (D2).
+func _expected_box_rects() -> Array[Rect2]:
+	return [Rect2(-5.45, -3.15, 10.9, 6.3), Rect2(-5.45, 4.8, 10.9, 8.8),
+		Rect2(-5.45, -13.6, 10.9, 8.8)]
+
+
+## Sinalização da ciclovia (change `add-bike-lane-markings`).
+##
+## Valores ESPERADOS escritos aqui de propósito (tabela D1 do design), sem
+## ler as funções do plano: a checagem confere o plano, não o repete.
+##   linha de bordo interna  |z| 3,40–3,50 (branca, contínua)
+##   linha central           |z| 3,925–4,025 (amarela, traço 1 m / espaço 1 m,
+##                           traço centrado em x = 0)
+##   linha de bordo externa  |z| 4,45–4,55 (branca, contínua)
+##   margens vermelhas       |z| 3,35–3,40 e 4,55–4,60
+func _test_bike_markings() -> void:
+	var half := ScenarioPlan.HALF
+	var paint_y := ScenarioPlan.ROAD_Y + 0.006
+	var bad_white := 0
+	var bad_margin := 0
+	var n_white := 0
+	var bad_dash := 0
+	var n_dash := 0
+	var bad_flush := 0
+	var n_flush := 0
+	for szv in [1.0, -1.0]:
+		var sz := float(szv)
+		var tris := _region_tris(Rect2(-half, minf(sz * 3.3, sz * 4.65), half * 2.0, 1.35))
+		var x := -half + 0.1 + 0.0131
+		while x < half - 0.1:
+			for zl in [3.45, 4.50]:
+				n_white += 1
+				if String(_top_in(tris, Vector2(x, sz * zl), true).get("key", "")) != "paint_white":
+					bad_white += 1
+			for zm in [3.375, 4.575]:
+				if String(_top_in(tris, Vector2(x, sz * zm), true).get("key", "")) != "bike":
+					bad_margin += 1
+			x += 0.25
+		x = -half + 0.05 + 0.0131
+		while x < half - 0.05:
+			var u := fposmod(x + 0.5, 2.0)
+			if minf(absf(u - 1.0), minf(u, 2.0 - u)) > 0.03:
+				n_dash += 1
+				var want := "paint_yellow" if u < 1.0 else "bike"
+				if String(_top_in(tris, Vector2(x, sz * 3.975), true).get("key", "")) != want:
+					bad_dash += 1
+			x += 0.1
+		# Banda nivelada: uma superfície de tinta por ponto, na cota da tinta.
+		x = -half + 0.3 + 0.0173
+		while x < half - 0.3:
+			var z := 3.36 + 0.0071
+			while z < 4.59:
+				n_flush += 1
+				var layers := _surfaces_in(tris, Vector2(x, sz * z), true)
+				var ok := not layers.is_empty()
+				if ok:
+					var top: Dictionary = layers[0]
+					ok = String(top["key"]) in ["bike", "paint_white", "paint_yellow"] \
+						and absf(float(top["y"]) - paint_y) < 0.0005
+					if ok and layers.size() > 1:
+						ok = absf(float(layers[1]["y"]) - float(top["y"])) > 0.0005
+				if not ok:
+					bad_flush += 1
+				z += 0.0337
+			x += 1.37
+	_check(n_white > 0 and bad_white == 0 and bad_margin == 0,
+		"44cu. Linhas de bordo brancas contínuas com margem vermelha (%d/%d fora, %d na margem)"
+		% [bad_white, n_white, bad_margin])
+	_check(n_dash > 0 and bad_dash == 0,
+		"44cv. Linha central amarela tracejada 1 m / 1 m centrada em x = 0 (%d/%d fora)"
+		% [bad_dash, n_dash])
+	_check(n_flush > 0 and bad_flush == 0,
+		"44cw. Sinalização nivelada com a tinta vermelha, sem par coplanar (%d/%d fora)"
+		% [bad_flush, n_flush])
+	var wet_ok := true
+	for k in ["road_paint_white", "road_paint_yellow"]:
+		wet_ok = wet_ok and k in AtmosphereController.WET_SURFACES \
+			and _world.kit.get(k) != null
+	_check(wet_ok, "44cx. Tinta branca e amarela molha na chuva (WET_SURFACES)")
+
+
+## Pintura do cruzamento (change `add-crosswalks-and-box-junction`): faixas de
+## pedestre zebradas e área de conflito quadriculada. Medidas esperadas
+## escritas aqui (D1/D2 do design), sem ler o plano.
+func _test_intersection_paint() -> void:
+	var paint_y := ScenarioPlan.ROAD_Y + 0.006
+	var tris := _region_tris(Rect2(-12.0, -19.5, 24.0, 39.0))
+	# Contadores num Dictionary: a lambda captura locais por VALOR.
+	var hc := {"n": 0, "bad": 0}
+	# Confere um ponto de tinta: chave, cota e asfalto logo abaixo.
+	var check_paint := func(p: Vector2, key: String) -> bool:
+		var layers := _surfaces_in(tris, p, true)
+		if layers.is_empty() or String(layers[0]["key"]) != key:
+			return false
+		hc["n"] += 1
+		var ok := absf(float(layers[0]["y"]) - paint_y) < 0.0005 \
+			and layers.size() > 1 and String(layers[1]["key"]).begins_with("asphalt") \
+			and float(layers[0]["y"]) - float(layers[1]["y"]) > 0.003
+		if not ok:
+			hc["bad"] += 1
+		return true
+	# --- 45a/45b: faixas de pedestre. ---
+	var arms := 0
+	var bad_stripe := 0
+	var n_stripe := 0
+	# Rua: listras de 0,40 começando em x = −5,20, período 1,0; |z| 15–19.
+	for szv in [1.0, -1.0]:
+		var sz := float(szv)
+		var whites := 0
+		for zz in [15.05, 17.0, 18.95]:
+			var x := -5.44 + 0.0013
+			while x < 5.44:
+				var u := x + 5.2
+				var inside := u >= 0.0 and u <= 10.4
+				var fu := fposmod(u, 1.0)
+				if absf(fu) > 0.012 and absf(fu - 0.4) > 0.012 and absf(fu - 1.0) > 0.012:
+					n_stripe += 1
+					var want := "paint_white" if (inside and fu < 0.4) else "asphalt"
+					var got := String(_top_in(tris, Vector2(x, sz * zz), true).get("key", ""))
+					if want == "paint_white":
+						if check_paint.call(Vector2(x, sz * zz), want):
+							whites += 1
+						else:
+							bad_stripe += 1
+					elif not got.begins_with("asphalt"):
+						bad_stripe += 1
+				x += 0.02
+		if whites > 0:
+			arms += 1
+	# Avenida: listras de 0,40 começando em |z| = 5,225, período 1,0; |x| 7,4–11,4.
+	for sxv in [1.0, -1.0]:
+		for szv in [1.0, -1.0]:
+			var sx := float(sxv)
+			var sz := float(szv)
+			var whites := 0
+			for xx in [7.45, 9.4, 11.35]:
+				var z := 4.81 + 0.0013
+				while z < 13.04:
+					var u := z - 5.225
+					var inside := u >= 0.0 and u <= 7.4
+					var fu := fposmod(u, 1.0)
+					if absf(fu) > 0.012 and absf(fu - 0.4) > 0.012 and absf(fu - 1.0) > 0.012:
+						n_stripe += 1
+						var p := Vector2(sx * xx, sz * z)
+						var want := "paint_white" if (inside and fu < 0.4) else "asphalt"
+						if want == "paint_white":
+							if check_paint.call(p, want):
+								whites += 1
+							else:
+								bad_stripe += 1
+						elif not String(_top_in(tris, p, true).get("key", "")).begins_with(want):
+							bad_stripe += 1
+					z += 0.02
+			if whites > 0:
+				arms += 1
+	_check(arms == 6, "45a. Faixa de pedestre nos quatro braços (%d de 6 faixas)" % arms)
+	_check(n_stripe > 0 and bad_stripe == 0,
+		"45b. Listras de 0,40 m a cada 1,0 m, paralelas ao tráfego e centradas (%d/%d fora)"
+		% [bad_stripe, n_stripe])
+	# --- 45c: tinta longe de sarjetas e bocas de lobo. ---
+	var drain_hits := 0
+	var gutter_hits := 0
+	var all_paint: PackedVector3Array = PackedVector3Array()
+	for k in PAINT_KEYS:
+		var mi := _world.scenario_root.get_node_or_null("M_" + k) as MeshInstance3D
+		if mi != null:
+			all_paint.append_array(_mesh_all_vertices(mi))
+	for v in all_paint:
+		var p := Vector2(v.x, v.z)
+		var ax := absf(p.x)
+		var az := absf(p.y)
+		# Sarjeta da rua (5,65 ≤ |x| ≤ 6,0 fora da avenida), da avenida
+		# (13,25 ≤ |z| ≤ 13,6 fora da rua) e da ponta do canteiro.
+		if (ax > 5.65 - 1e-4 and ax < 6.0 + 1e-4 and az > 13.6) \
+				or (az > 13.25 - 1e-4 and az < 13.6 + 1e-4 and ax > 6.0) \
+				or (ax > 5.65 - 1e-4 and ax < 6.0 + 1e-4 and az < 3.35):
+			gutter_hits += 1
+		for d in ScenarioPlan.drain_specs():
+			var pos: Vector2 = d["pos"]
+			if p.distance_to(pos) < ScenarioPlan.DRAIN_LEN * 0.5 + 0.25:
+				drain_hits += 1
+	_check(gutter_hits == 0 and drain_hits == 0,
+		"45c. Tinta fora de sarjetas e bocas de lobo (%d na sarjeta, %d na boca)"
+		% [gutter_hits, drain_hits])
+	# --- 45d: borda amarela contínua; 45e: diagonais e células. ---
+	var step := 1.5 * sqrt(2.0)
+	var bad_border := 0
+	var n_border := 0
+	var bad_diag := 0
+	var n_diag := 0
+	var bad_cell := 0
+	var n_cell := 0
+	for r in _expected_box_rects():
+		var e := r.grow(-0.1)
+		var t := 0.0013
+		while t < 1.0:
+			for p in [Vector2(lerpf(e.position.x, e.end.x, t), e.position.y),
+					Vector2(lerpf(e.position.x, e.end.x, t), e.end.y),
+					Vector2(e.position.x, lerpf(e.position.y, e.end.y, t)),
+					Vector2(e.end.x, lerpf(e.position.y, e.end.y, t))]:
+				n_border += 1
+				if not check_paint.call(p, "paint_yellow"):
+					bad_border += 1
+			t += 0.005
+		var inner := r.grow(-0.20 - 0.08)
+		for fam in [1.0, -1.0]:
+			for k in range(-12, 13):
+				var c := k * step
+				var x := inner.position.x + 0.0013
+				while x < inner.end.x:
+					# x − fam·z = c  →  z = (x − c) / fam
+					var z: float = (x - c) / fam
+					if z > inner.position.y and z < inner.end.y:
+						n_diag += 1
+						if not check_paint.call(Vector2(x, z), "paint_yellow"):
+							bad_diag += 1
+					x += 0.1
+		for a in range(-12, 13):
+			for b in range(-12, 13):
+				# Centro da célula: x − z = (a + ½)·step, x + z = (b + ½)·step.
+				var u := (a + 0.5) * step
+				var w := (b + 0.5) * step
+				var p := Vector2((u + w) * 0.5, (w - u) * 0.5)
+				if inner.grow(-0.3).has_point(p):
+					n_cell += 1
+					var key := String(_top_in(tris, p, true).get("key", ""))
+					if not key.begins_with("asphalt"):
+						bad_cell += 1
+	_check(n_border > 0 and bad_border == 0,
+		"45d. Borda amarela contínua nos três retângulos (%d/%d fora)" % [bad_border, n_border])
+	_check(n_diag > 0 and bad_diag == 0 and n_cell > 0 and bad_cell == 0,
+		"45e. Diagonais a 45° a cada 1,5 m e células de asfalto (%d/%d linhas, %d/%d células)"
+		% [bad_diag, n_diag, bad_cell, n_cell])
+	# --- 45f: nada da área de conflito na ciclovia. ---
+	var on_bike := 0
+	var ymi := _world.scenario_root.get_node_or_null("M_paint_yellow") as MeshInstance3D
+	if ymi != null:
+		for v in _mesh_all_vertices(ymi):
+			var az := absf(v.z)
+			if absf(v.x) <= 5.45 + 1e-4 and az > 3.15 + 1e-4 and az < 4.8 - 1e-4 \
+					and not (az >= 3.925 - 1e-4 and az <= 4.025 + 1e-4):
+				on_bike += 1
+	_check(on_bike == 0,
+		"45f. Área de conflito não invade a ciclovia (%d vértices)" % on_bike)
+	# --- 45g: cruzamentos do quadriculado e junções com a borda. ---
+	var bad_x := 0
+	var n_x := 0
+	for r in _expected_box_rects():
+		var inner := r.grow(-0.20)
+		var pts: Array[Vector2] = []
+		for a in range(-12, 13):
+			for b in range(-12, 13):
+				var u := a * step
+				var w := b * step
+				pts.append(Vector2((u + w) * 0.5, (w - u) * 0.5) + Vector2(0.0131, 0.0071))
+		for k in range(-12, 13):
+			var c := k * step
+			# Junção diagonal × borda: 2 cm para DENTRO do interior da borda (um
+			# ponto exatamente sobre a aresta comum toca as duas peças sem haver
+			# área sobreposta).
+			for zb in [inner.position.y + 0.02, inner.end.y - 0.02]:
+				pts.append(Vector2(c + zb, zb) + Vector2(0.0131, 0.0))
+				pts.append(Vector2(c - zb, zb) + Vector2(0.0131, 0.0))
+		for p in pts:
+			if not r.grow(-0.02).has_point(p):
+				continue
+			var layers := _surfaces_in(tris, p, true)
+			if layers.is_empty() or String(layers[0]["key"]) != "paint_yellow":
+				continue
+			n_x += 1
+			var paint_layers := 0
+			for l in layers:
+				if String(l["key"]) in PAINT_KEYS:
+					paint_layers += 1
+			if paint_layers != 1:
+				bad_x += 1
+	_check(n_x > 0 and bad_x == 0,
+		"45g. Cruzamentos do quadriculado com uma superfície de tinta (%d/%d com sobreposição)"
+		% [bad_x, n_x])
+	_check(int(hc["n"]) > 0 and int(hc["bad"]) == 0,
+		"45h. Tinta do cruzamento em ROAD_Y+0,006 sobre asfalto (%d/%d fora)"
+		% [int(hc["bad"]), int(hc["n"])])
 
 
 func _test_signals_and_signs() -> void:
@@ -703,7 +1040,7 @@ func _surfaces_at(p: Vector2, up_only: bool = false) -> Array:
 		var key := String(mi.name).trim_prefix("M_")
 		if not (key in ["curb", "sidewalk", "asphalt", "asphalt_avenue", "ground",
 				"median", "median_walk", "bike", "plaza", "path", "drain_void",
-				"terrain_0", "terrain_1", "terrain_2", "terrain_3"]):
+				"terrain_0", "terrain_1", "terrain_2", "terrain_3"] + PAINT_KEYS):
 			continue
 		var mesh := mi.mesh
 		if mesh == null:
@@ -754,7 +1091,7 @@ func _region_tris(rect: Rect2) -> Array:
 		var key := String(n.name).trim_prefix("M_")
 		if not (key in ["curb", "sidewalk", "asphalt", "asphalt_avenue", "ground",
 				"median", "median_walk", "bike", "plaza", "path", "drain_void",
-				"terrain_0", "terrain_1", "terrain_2", "terrain_3"]):
+				"terrain_0", "terrain_1", "terrain_2", "terrain_3"] + PAINT_KEYS):
 			continue
 		var mesh := (n as MeshInstance3D).mesh
 		if mesh == null:
@@ -1061,7 +1398,7 @@ func _test_curb_collision_and_width() -> void:
 ## olhamos a normal da face renderizada de cada triângulo quase horizontal.
 func _test_pavement_facing() -> void:
 	var keys := ["asphalt", "asphalt_avenue", "sidewalk", "curb", "median",
-		"median_walk", "bike", "plaza"]
+		"median_walk", "bike", "plaza"] + PAINT_KEYS
 	var down := 0
 	var total := 0
 	var bad_keys: Dictionary = {}
@@ -1154,8 +1491,14 @@ func _test_median_end() -> void:
 		if absf(min_ax - ScenarioPlan.STREET_ASPHALT_HALF) > 1e-4:
 			align_ok = false
 		var on_curb := _top_surface_at(Vector2(sx * (ex + 0.12), 0.0137), true)
-		var before := _top_surface_at(Vector2(sx * (ex - 0.10), 0.0137), true)
+		# Antes da face fica o PANO DE SARJETA da ponta (concreto abaixo da
+		# pista) e, antes dele, o asfalto da rua.
+		var gutter := _top_surface_at(Vector2(sx * (ex - 0.10), 0.0137), true)
+		var before := _top_surface_at(
+			Vector2(sx * (ex - ScenarioPlan.GUTTER_W - 0.10), 0.0137), true)
 		if String(on_curb.get("key", "")) != "curb" \
+				or String(gutter.get("key", "")) != "curb" \
+				or float(gutter.get("y", 1.0)) >= ScenarioPlan.ROAD_Y - 0.001 \
 				or not String(before.get("key", "")).begins_with("asphalt"):
 			align_ok = false
 	_check(align_ok, "44cc. Ponta do canteiro na linha da guia da rua (|x| = %.2f)" % ex)
@@ -1171,10 +1514,11 @@ func _test_median_end() -> void:
 		for v in _mesh_all_vertices(curb_mi):
 			grid[Vector3i(roundi(v.x * 1000.0), roundi(v.y * 1000.0),
 				roundi(v.z * 1000.0))] = v
+	# Todos os pontos do perfil, INCLUSIVE o pano de sarjeta (s < 0): a guia do
+	# canteiro tem o perfil completo, como as guias da rua.
 	var offsets: Array = []
 	for pr in ScenarioPlan.curb_profile():
-		if float(pr["s"]) > -0.05:
-			offsets.append(float(pr["s"]))
+		offsets.append(float(pr["s"]))
 	var worst := 0.0
 	var probes := 0
 	for sxv in [1.0, -1.0]:
@@ -1319,7 +1663,7 @@ func _test_median_end() -> void:
 		while x <= ScenarioPlan.HALF - 0.5:
 			var top := _top_in(band, Vector2(x + 0.0131, zc), true)
 			bsamples += 1
-			if String(top.get("key", "")) != "bike":
+			if not (String(top.get("key", "")) in ["bike", "paint_white", "paint_yellow"]):
 				gaps += 1
 			x += 0.25
 	_check(bsamples > 0 and gaps == 0,
@@ -1795,7 +2139,7 @@ func _curb_expect_point(station: Vector2, radial: Vector2, sv: float) -> Vector3
 ##      borda do lote (gate do degrau de 10 mm da rampa de garagem).
 func _test_paved_surface_integrity() -> void:
 	var keys := ["curb", "sidewalk", "asphalt", "asphalt_avenue", "median",
-		"median_walk", "bike", "plaza", "path"]
+		"median_walk", "bike", "plaza", "path"] + PAINT_KEYS
 	var meshes := {}
 	for k in keys:
 		var mi := _world.scenario_root.get_node_or_null("M_" + k) as MeshInstance3D
@@ -1910,9 +2254,9 @@ func _test_curb_profile_uniform() -> void:
 	edges.append(["avenida", Vector2(26.0, ScenarioPlan.AVE_CARRIAGE_OUTER),
 		Vector2(0.0, 1.0), true])
 	edges.append(["canteiro", Vector2(26.0, ScenarioPlan.AVE_MEDIAN_HALF),
-		Vector2(0.0, -1.0), false])
+		Vector2(0.0, -1.0), true])
 	edges.append(["praca", Vector2(0.0, ScenarioPlan.STREET_ASPHALT_END),
-		Vector2(0.0, 1.0), false])
+		Vector2(0.0, 1.0), true])
 
 	# O perfil e emitido nas ESTACOES DE CORTE ao longo da borda, nao num ponto
 	# arbitrario. Por isso procura-se a ASSINATURA do perfil: para cada parte,
@@ -1964,6 +2308,321 @@ func _test_curb_profile_uniform() -> void:
 	_check(int(missing["gutter"]) == 0,
 		"44bg. Sarjeta onde a borda da para a pista (%d faltando)"
 		% int(missing["gutter"]))
+
+
+## Sarjeta nas bordas elevadas do CANTEIRO e da PRACA (change
+## `add-gutter-to-median-and-plaza-edges`).
+##
+## `44bg` so procura a assinatura do pano na malha; aqui se exige que ele seja
+## VISTO de cima (nao coberto por ciclovia nem asfalto), que o canto praca x rua
+## feche em meia-esquadria sem vao, e que a pista em volta nao ganhe superficie
+## coplanar nem chao exposto.
+func _test_raised_edge_gutters() -> void:
+	var gw := ScenarioPlan.GUTTER_W
+	var r := ScenarioPlan.CORNER_RADIUS
+	var mh := ScenarioPlan.AVE_MEDIAN_HALF
+	var ex := ScenarioPlan.median_end_x()
+	var road := ScenarioPlan.ROAD_Y
+	var ground_keys := ["ground", "terrain_0", "terrain_1", "terrain_2",
+		"terrain_3", "grass"]
+
+	# (a) 44cl - pano do canteiro visivel de cima em todo o contorno.
+	var med_tris := _region_tris(Rect2(-ScenarioPlan.HALF, -mh - 0.6,
+		ScenarioPlan.HALF * 2.0, (mh + 0.6) * 2.0))
+	var m_bad := 0
+	var m_samples := 0
+	var m_bad_at := ""
+	for sxv in [1.0, -1.0]:
+		var path := ScenarioPlan.median_curb_path(float(sxv))
+		var pts: PackedVector2Array = path["points"]
+		var outs: PackedVector2Array = path["outward"]
+		for i in range(pts.size() - 1):
+			# Denso na ponta e nos cantos; espacado nas laterais longas.
+			if absf(pts[i].x) > 12.0 and i % 4 != 0:
+				continue
+			for t in [0.25, 0.5, 0.75]:
+				var st := pts[i].lerp(pts[i + 1], float(t))
+				var o := outs[i].lerp(outs[i + 1], float(t)).normalized()
+				for sv in [-0.07, -0.25]:
+					var p := st + o * float(sv) + Vector2(0.0013, 0.0007)
+					var top := _top_in(med_tris, p, true)
+					m_samples += 1
+					if String(top.get("key", "")) != "curb" \
+							or float(top.get("y", 1.0)) >= road - 0.001:
+						m_bad += 1
+						m_bad_at = "(%.2f,%.2f)=%s" % [p.x, p.y,
+							String(top.get("key", "-"))]
+	_check(m_samples > 0 and m_bad == 0,
+		"44cl. Sarjeta do canteiro visivel de cima em todo o contorno (%d/%d %s)"
+		% [m_bad, m_samples, m_bad_at])
+
+	# (b) 44cm - pano da praca visivel de cima ao longo da borda da rua.
+	var se := ScenarioPlan.STREET_ASPHALT_END
+	var p_bad := 0
+	var p_samples := 0
+	var p_bad_at := ""
+	for szv in [1.0, -1.0]:
+		var sz := float(szv)
+		var tris := _region_tris(Rect2(-8.0, sz * se - 1.0, 16.0, 2.0))
+		var x := -5.6
+		while x <= 5.6:
+			for sv in [-0.07, -0.25]:
+				var p := Vector2(x + 0.0131, sz * (se + float(sv)))
+				var top := _top_in(tris, p, true)
+				p_samples += 1
+				if String(top.get("key", "")) != "curb" \
+						or float(top.get("y", 1.0)) >= road - 0.001:
+					p_bad += 1
+					p_bad_at = "(%.2f,%.2f)=%s" % [p.x, p.y,
+						String(top.get("key", "-"))]
+			x += 0.25
+	_check(p_samples > 0 and p_bad == 0,
+		"44cm. Sarjeta da praca visivel de cima na borda da rua (%d/%d %s)"
+		% [p_bad, p_samples, p_bad_at])
+
+	# (c) 44cn - canto praca x rua em meia-esquadria: a secao diagonal
+	# `estacao + (sx, sz)*s` existe na malha da guia, e a area do canto nao
+	# tem par coplanar nem chao visivel de cima.
+	var curb_mi := _world.scenario_root.get_node_or_null("M_curb") as MeshInstance3D
+	var grid := {}
+	if curb_mi != null:
+		for v in _mesh_all_vertices(curb_mi):
+			grid[Vector3i(roundi(v.x * 1000.0), roundi(v.y * 1000.0),
+				roundi(v.z * 1000.0))] = v
+	var worst := 0.0
+	var probes := 0
+	var coplanar := 0
+	var bare := 0
+	var c_samples := 0
+	var bare_at := ""
+	for sxv in [1.0, -1.0]:
+		for szv in [1.0, -1.0]:
+			var sx := float(sxv)
+			var sz := float(szv)
+			var st := Vector2(sx * ScenarioPlan.STREET_ASPHALT_HALF, sz * se)
+			var miter := Vector2(sx, sz)
+			for pr in ScenarioPlan.curb_profile():
+				var e := _curb_expect_point(st, miter, float(pr["s"]))
+				var best := INF
+				var key := Vector3i(roundi(e.x * 1000.0), roundi(e.y * 1000.0),
+					roundi(e.z * 1000.0))
+				for dx in [-1, 0, 1]:
+					for dy in [-1, 0, 1]:
+						for dz in [-1, 0, 1]:
+							var k2 := key + Vector3i(dx, dy, dz)
+							if grid.has(k2):
+								best = minf(best, (grid[k2] as Vector3).distance_to(e))
+				worst = maxf(worst, best)
+				probes += 1
+			var x0 := minf(sx * 4.5, sx * 8.0)
+			var z0 := minf(sz * 45.3, sz * 46.6)
+			var tris := _region_tris(Rect2(x0 - 0.1, z0 - 0.1, 3.7, 1.5))
+			var zz := 45.3
+			while zz <= 46.6:
+				var xx := 4.5
+				while xx <= 8.0:
+					var p := Vector2(sx * xx + 0.0131, sz * zz + 0.0073)
+					var layers := _surfaces_in(tris, p)
+					c_samples += 1
+					for i in layers.size():
+						for j in range(i + 1, layers.size()):
+							if absf(float(layers[i]["y"]) - float(layers[j]["y"])) <= 0.0005:
+								coplanar += 1
+					var top := _top_in(tris, p, true)
+					if top.is_empty() or ground_keys.has(String(top.get("key", ""))):
+						bare += 1
+						bare_at = "(%.2f,%.2f)" % [p.x, p.y]
+					xx += 0.043
+				zz += 0.043
+	_check(probes > 0 and worst <= 0.0005,
+		"44cn. Canto praca x rua em meia-esquadria (%d pontos, pior %.4f mm)"
+		% [probes, worst * 1000.0 if worst < INF else -1.0])
+	_check(c_samples > 0 and coplanar == 0 and bare == 0,
+		"44co. Canto praca x rua sem coplanar nem chao (%d coplanar, %d chao %s em %d)"
+		% [coplanar, bare, bare_at, c_samples])
+
+	# (d) 44cp - recorte de asfalto da ponta do canteiro = quadrado
+	# [ex-GW, ex+R] x [mh-R, mh+GW] menos o quarto de disco de raio R+GW.
+	var rg := r + gw
+	var want := rg * rg - PI * rg * rg * 0.25
+	var area_ok := true
+	var worst_da := 0.0
+	for sxv in [1.0, -1.0]:
+		for szv in [1.0, -1.0]:
+			var sx := float(sxv)
+			var sz := float(szv)
+			var poly := ScenarioPlan.median_corner_asphalt_polygon(sx, sz)
+			var da := absf(ScenarioPlan.polygon_area(poly) - want)
+			worst_da = maxf(worst_da, da)
+			if da > 0.01:
+				area_ok = false
+			var corner := Vector2(sx * (ex - gw), sz * (mh + gw))
+			var has_corner := false
+			for q in poly:
+				if q.distance_to(corner) < 1e-4:
+					has_corner = true
+			if not has_corner:
+				area_ok = false
+	_check(area_ok,
+		"44cp. Recorte de asfalto da ponta segue o raio externo da sarjeta (dA %.4f m2)"
+		% worst_da)
+
+
+## Acabamento de bordas (change `fix-bike-lane-edge-and-wet-curb-details`).
+##
+## 44cq: as DUAS bordas da tinta da ciclovia fecham ate a pista (sem a fresta de
+##       6 mm por onde se via o plano de grama).
+## 44cr: a pelicula de agua da guia da rua termina na diagonal da
+##       meia-esquadria com a praca, sem invadir a sarjeta da praca.
+## 44cs: nos arcos (esquinas da rua e cantos do canteiro), cada ponto do perfil
+##       tem no maximo 2 normais na malha (uma por faixa): segmentos vizinhos
+##       compartilham a normal, sem reflexo "em blocos".
+## 44ct: os pontos internos do perfil mantem 2 normais (arestas vivas).
+func _test_wet_edge_details() -> void:
+	var road := ScenarioPlan.ROAD_Y
+	var paint_y := ScenarioPlan.ROAD_Y + 0.006
+	var half := ScenarioPlan.HALF
+
+	# (a) 44cq - bordas da ciclovia fechadas.
+	var bike_mi := _world.scenario_root.get_node_or_null("M_bike") as MeshInstance3D
+	var edges_ok := 0
+	var edge_log := ""
+	if bike_mi != null:
+		var verts := _mesh_all_vertices(bike_mi)
+		for e in [[ScenarioPlan.bike_paint_inner(), -1.0],
+				[ScenarioPlan.AVE_BIKE_OUTER, 1.0]]:
+			for szv in [1.0, -1.0]:
+				var sz := float(szv)
+				var ez := sz * float(e[0])
+				var away := sz * float(e[1])   # sinal de z para fora da tinta
+				var xmin := INF
+				var xmax := -INF
+				var ylo := INF
+				var yhi := -INF
+				for i in range(0, verts.size() - 2, 3):
+					var va := verts[i]
+					var vb := verts[i + 1]
+					var vc := verts[i + 2]
+					if absf(va.z - ez) > 1e-4 or absf(vb.z - ez) > 1e-4 \
+							or absf(vc.z - ez) > 1e-4:
+						continue
+					if _face_normal(va, vb, vc).z * away <= 0.5:
+						continue
+					for v in [va, vb, vc]:
+						xmin = minf(xmin, v.x)
+						xmax = maxf(xmax, v.x)
+						ylo = minf(ylo, v.y)
+						yhi = maxf(yhi, v.y)
+				var ok := xmin <= -half + 0.01 and xmax >= half - 0.01 \
+					and absf(ylo - road) < 1e-4 and absf(yhi - paint_y) < 1e-4
+				if ok:
+					edges_ok += 1
+				else:
+					edge_log += " z=%.2f" % ez
+	_check(edges_ok == 4,
+		"44cq. Bordas da ciclovia fechadas ate a pista (%d/4%s)" % [edges_ok, edge_log])
+
+	# (b) 44cr - pelicula da rua termina na meia-esquadria da praca.
+	_builder.build_gutter_flow()
+	var flow := _builder.gutter_flow_root
+	var se := ScenarioPlan.STREET_ASPHALT_END
+	var eh := ScenarioPlan.STREET_ASPHALT_HALF
+	var films := 0
+	var over := 0
+	var on_line_ok := 0
+	if flow != null:
+		for c in flow.get_children():
+			var mi := c as MeshInstance3D
+			if mi == null or mi.mesh == null:
+				continue
+			var verts := _mesh_all_vertices(mi)
+			var near_plaza := false
+			for v in verts:
+				if absf(v.z) > se - 0.5 and absf(absf(v.x) - eh) < 0.4:
+					near_plaza = true
+			if not near_plaza:
+				continue
+			films += 1
+			var on_line := 0
+			for v in _unique_positions_3d(verts):
+				var d := (se - absf(v.z)) - (eh - absf(v.x))
+				if d < -1e-4:
+					over += 1
+				if absf(d) <= 1e-4:
+					on_line += 1
+			if on_line >= 2:
+				on_line_ok += 1
+	_check(films == 4 and over == 0 and on_line_ok == 4,
+		"44cr. Pelicula da rua termina na meia-esquadria da praca "
+		+ "(%d peliculas, %d vertices alem, %d na diagonal)" % [films, over, on_line_ok])
+
+	# (c) 44cs / 44ct - normais nos arcos.
+	var curb_mi := _world.scenario_root.get_node_or_null("M_curb") as MeshInstance3D
+	var by_pos := {}
+	if curb_mi != null and curb_mi.mesh != null:
+		for si in curb_mi.mesh.get_surface_count():
+			var arr: Array = curb_mi.mesh.surface_get_arrays(si)
+			var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+			for i in vs.size():
+				var key := Vector3i(roundi(vs[i].x * 2000.0), roundi(vs[i].y * 2000.0),
+					roundi(vs[i].z * 2000.0))
+				if not by_pos.has(key):
+					by_pos[key] = []
+				(by_pos[key] as Array).append(ns[i])
+	# Estacoes internas dos arcos, com o outward de cada uma.
+	var stations: Array = []
+	for sxv in [1.0, -1.0]:
+		for szv in [1.0, -1.0]:
+			var arc := ScenarioPlan.corner_return(float(sxv), float(szv))
+			var pts: PackedVector2Array = arc["points"]
+			for i in range(1, pts.size() - 1):
+				stations.append([pts[i],
+					ScenarioPlan.corner_outward(arc["center"], pts[i])])
+		var path := ScenarioPlan.median_curb_path(float(sxv))
+		var mp: PackedVector2Array = path["points"]
+		var mo: PackedVector2Array = path["outward"]
+		for i in range(1, mp.size() - 1):
+			var c := ScenarioPlan.median_corner_center(float(sxv), signf(mp[i].y))
+			var r_ok := absf(mp[i].distance_to(c) - ScenarioPlan.CORNER_RADIUS) < 1e-4
+			var not_tangent := absf(mp[i].x) < absf(c.x) - 1e-3 \
+				and absf(mp[i].y) > absf(c.y) + 1e-3
+			if r_ok and not_tangent:
+				stations.append([mp[i], mo[i]])
+	var prof := ScenarioPlan.curb_profile()
+	var worst_count := 0
+	var probed := 0
+	var soft_edges := 0
+	var interior := 0
+	for st in stations:
+		for k in prof.size():
+			var e := _curb_expect_point(st[0], st[1], float((prof[k] as Dictionary)["s"]))
+			var key := Vector3i(roundi(e.x * 2000.0), roundi(e.y * 2000.0),
+				roundi(e.z * 2000.0))
+			if not by_pos.has(key):
+				continue
+			var distinct: Array = []
+			for n in by_pos[key]:
+				var nn := n as Vector3
+				var seen := false
+				for d in distinct:
+					if (d as Vector3).angle_to(nn) < deg_to_rad(1.0):
+						seen = true
+						break
+				if not seen:
+					distinct.append(nn)
+			probed += 1
+			worst_count = maxi(worst_count, distinct.size())
+			if k > 0 and k < prof.size() - 1:
+				interior += 1
+				if distinct.size() < 2:
+					soft_edges += 1
+	_check(probed > 0 and worst_count <= 2,
+		"44cs. Arcos do meio-fio com normal continua entre segmentos "
+		+ "(%d pontos, ate %d normais por ponto)" % [probed, worst_count])
+	_check(interior > 0 and soft_edges == 0,
+		"44ct. Arestas do perfil vivas nos arcos (%d de %d pontos arredondados)"
+		% [soft_edges, interior])
 
 
 ## Tarefa 5.4 - GRANULACAO das texturas petreas abaixo do limite.

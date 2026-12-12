@@ -56,7 +56,7 @@ var _flash: float = 0.0
 ## molhada. `drain_void` fica FORA de propósito: é o interior da caixa,
 ## que deve permanecer escuro e sem reflexo.
 const WET_SURFACES := ["asphalt", "asphalt_avenue", "sidewalk", "concrete",
-	"bike_lane", "curb"]
+	"bike_lane", "curb", "road_paint_white", "road_paint_yellow"]
 
 
 func setup(sun: DirectionalLight3D, environment: Environment, kit: ScenarioKit,
