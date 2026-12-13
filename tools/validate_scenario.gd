@@ -1278,69 +1278,429 @@ func _test_terrain() -> void:
 	# às placas, que deixaram de existir. Não há mais objeto pequeno com LOD.)
 
 
+## Árvores urbanas (change `improve-urban-trees`). Cada árvore é REGERADA aqui
+## pelo `TreeGenerator` (determinístico) e checada pelos vértices reais, não
+## pelos números que o construtor guardou.
+const TREE_PLAYER_H := 1.8          # cápsula do jogador (scenes/player/Player.tscn)
+const TREE_BASE_TRIS := 55612       # custo real medido antes da mudança
+const TREE_WALK_CLEAR := 2.4
+
+
 func _test_vegetation() -> void:
 	var specs: Array = _builder._tree_specs
 	_check(specs.size() >= 30, "47. Vegetação distribuída pelo mapa (%d árvores)" % specs.size())
+	var gens: Array[Dictionary] = []
+	for spec in specs:
+		gens.append(TreeGenerator.generate(spec, 1))
 
+	# --- 48–51: base das árvores ----------------------------------------------
 	var in_building := 0
 	var on_pavement := 0
 	var floating := 0
 	var buried := 0
 	for spec in specs:
 		var p: Vector2 = spec["pos"]
-		var params: Dictionary = _builder._tree_params(String(spec["species"]),
-			float(spec["scale"]))
-		var crown_r := float(params["crown_radius"])
-		var trunk_h := float(params["height"])
 		var ground_y := float(spec["ground_y"])
-		# 1) Dentro de alguma edificação (retângulo girado), considerando a copa.
-		if _point_in_any_building(p, crown_r * 0.5):
+		if _point_in_any_building(p, 0.0):
 			in_building += 1
-		# 2) Sobre pista/calçada/ciclovia.
 		if _builder._is_paved(p):
 			on_pavement += 1
-		# 3) Flutuando: base do tronco acima do solo local (tolerância 0,2 m).
-		#    O solo local vem do RELEVO (fonte única); em vias/calçadas é 0, mas
-		#    a base das árvores de canteiro/praça é elevada a CURB_H.
 		var local_ground := 0.0
 		if _builder.terrain != null:
 			local_ground = _builder.terrain.height_at(p)
-		# Canteiro/praça de encerramento ficam sobre laje elevada (CURB_H).
 		if ScenarioPlan.ground_y(p) > 0.01:
 			local_ground = ScenarioPlan.ground_y(p)
 		if ground_y > local_ground + 0.25:
 			floating += 1
-		# 4) Enterrada: base do tronco bem abaixo do solo (não deveria ocorrer).
 		if ground_y < local_ground - 0.2:
 			buried += 1
-		# 5) Sanidade geométrica: altura e copa positivas.
-		if trunk_h <= 0.5 or crown_r <= 0.3:
-			buried += 1
-
 	_check(in_building == 0, "48. Nenhuma árvore dentro de casas/edifícios (%d)" % in_building)
 	_check(on_pavement == 0, "49. Nenhuma árvore sobre pista/calçada (%d)" % on_pavement)
 	_check(floating == 0, "50. Nenhuma árvore flutuando (%d)" % floating)
-	_check(buried == 0, "51. Nenhuma árvore enterrada/degenerada (%d)" % buried)
+	_check(buried == 0, "51. Nenhuma árvore enterrada (%d)" % buried)
 
-	# Variedade visual: espécies, escalas e fases distintas.
+	# --- 52–53: espécies e floradas -------------------------------------------
 	var species := {}
-	var scales := {}
 	for spec in specs:
-		species[String(spec["species"])] = true
-		scales[roundi(float(spec["scale"]) * 10.0)] = true
-	_check(species.size() >= 3, "52. Vegetação com variedade de espécies (%d)" % species.size())
-	_check(scales.size() >= 4, "53. Vegetação com variação de tamanho (%d faixas)" % scales.size())
+		var sp := String(spec["species"])
+		species[sp] = int(species.get(sp, 0)) + 1
+	var all_present := true
+	for sp in TreeGenerator.SPECIES:
+		if not species.has(sp):
+			all_present = false
+	_check(all_present, "52. As cinco espécies presentes %s" % str(species))
+	_check(int(species.get(TreeGenerator.PINK, 0)) >= 2
+			and int(species.get(TreeGenerator.YELLOW, 0)) >= 2,
+		"53. Pelo menos dois ipês-rosa e duas de cachos amarelos (%d / %d)" % [
+			int(species.get(TreeGenerator.PINK, 0)), int(species.get(TreeGenerator.YELLOW, 0))])
 
-	# As copas estão agrupadas em malhas por variante de cor (poucas draw calls).
+	var per_area := {}
+	for spec in specs:
+		var ctx0 := String(spec["context"])
+		per_area[ctx0] = int(per_area.get(ctx0, 0)) + 1
+	_check(int(per_area.get("median", 0)) >= 8 and int(per_area.get("plaza", 0)) >= 2
+			and int(per_area.get("yard", 0)) >= 6 and int(per_area.get("park", 0)) >= 8,
+		"53a. Árvores em todas as áreas (canteiro ≥ 8, praças ≥ 2, quintais ≥ 6, parques ≥ 8) %s"
+			% str(per_area))
+
+	# --- 54–55: malhas ---------------------------------------------------------
 	var veg := _world.get_node_or_null("Scenario/Vegetation")
 	_check(veg != null, "54. Vegetação agrupada em nó dedicado")
+	var tree_meshes := 0
+	var crown_nodes := 0
+	var real_tris := 0
+	var indexed := 0
 	if veg != null:
-		var crown_nodes := 0
 		for c in veg.get_children():
-			if c is MeshInstance3D and String(c.name).begins_with("Trees_Crowns"):
-				crown_nodes += 1
+			if c is MeshInstance3D:
+				var mi := c as MeshInstance3D
+				tree_meshes += 1
+				real_tris += mi.mesh.get_faces().size() / 3
+				var arr := (mi.mesh as ArrayMesh).surface_get_arrays(0)
+				if arr[Mesh.ARRAY_INDEX] != null and (arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size() > 0:
+					indexed += 1
+				if String(c.name).begins_with("Trees_Crowns"):
+					crown_nodes += 1
 		_check(crown_nodes >= 2 and crown_nodes <= 4,
-			"55. Copas agrupadas por variante de cor (%d malhas)" % crown_nodes)
+			"55. Copas agrupadas por tom (%d malhas)" % crown_nodes)
+
+	# --- 55a–55c: forma --------------------------------------------------------
+	var leaf_shader: String = _builder.kit.tree_leaves[0].shader.code
+	var tex_img := TextureFactory.leaf_cluster().get_image()
+	var holes := 0
+	for y in range(0, tex_img.get_height(), 4):
+		for x in range(0, tex_img.get_width(), 4):
+			if tex_img.get_pixel(x, y).a < 0.1:
+				holes += 1
+	var hole_frac := float(holes) / float((tex_img.get_height() / 4) * (tex_img.get_width() / 4))
+	var few_clusters := 0
+	var few_branches := 0
+	var palm_bad := 0
+	for i in specs.size():
+		var info: Dictionary = gens[i]["info"]
+		if TreeGenerator.is_palm(String(specs[i]["species"])):
+			if int(info["fronds"]) < 12 or int(info["primaries"]) != 0:
+				palm_bad += 1
+		else:
+			if int(info["clusters"]) < 40:
+				few_clusters += 1
+			if int(info["primaries"]) < 3:
+				few_branches += 1
+	_check(few_clusters == 0 and hole_frac > 0.2 and leaf_shader.contains("ALPHA_SCISSOR_THRESHOLD"),
+		"55a. Copas de cachos recortados (cachos<40: %d; textura %.0f%% vazada)" % [
+			few_clusters, hole_frac * 100.0])
+	_check(few_branches == 0, "55b. Árvores de copa com ≥ 3 galhos (%d sem)" % few_branches)
+	_check(palm_bad == 0, "55c. Palmeiras sem galhos e com ≥ 12 frondes (%d fora)" % palm_bad)
+
+	# --- 55d: vizinhas diferentes ---------------------------------------------
+	var twins := 0
+	for i in specs.size():
+		for j in range(i + 1, specs.size()):
+			var a: Dictionary = specs[i]
+			var b: Dictionary = specs[j]
+			if String(a["species"]) != String(b["species"]):
+				continue
+			if (a["pos"] as Vector2).distance_to(b["pos"] as Vector2) > 15.0:
+				continue
+			if absf(float(a["height"]) - float(b["height"])) < 0.1 \
+					and absf(float(a["yaw"]) - float(b["yaw"])) < 0.1 \
+					and int(a["shade"]) == int(b["shade"]):
+				twins += 1
+	_check(twins == 0, "55d. Vizinhas da mesma espécie diferem (%d gêmeas)" % twins)
+
+	# --- 55e–55f: alturas ------------------------------------------------------
+	var out_of_range: Array[String] = []
+	var short_trees: Array[String] = []
+	for i in specs.size():
+		var spec: Dictionary = specs[i]
+		var info2: Dictionary = gens[i]["info"]
+		var hh := float(info2["top_y"]) - float(spec["ground_y"])
+		var ctx := String(spec["context"])
+		var lo := 6.8
+		var hi := 13.8
+		if String(spec["species"]) == TreeGenerator.PALM_SHORT:
+			lo = 4.7
+			hi = 7.5
+		elif ctx == "median":
+			lo = 6.0
+			hi = 10.4
+		elif ctx == "yard":
+			lo = 4.2
+			hi = 8.1
+		if hh < lo or hh > hi:
+			out_of_range.append("%s/%s %.1f" % [ctx, spec["species"], hh])
+		if hh < 3.0 * TREE_PLAYER_H:
+			short_trees.append("%s/%s %.2f" % [ctx, spec["species"], hh])
+	_check(out_of_range.is_empty(), "55e. Alturas por área %s" % str(out_of_range))
+	_check(short_trees.is_empty(), "55f. Toda árvore ≥ 3× a altura do jogador %s" % str(short_trees))
+
+	# --- 55g–55h, 55j–55k: copa sobre passeio, pista e entradas -----------------
+	var low_over_walk := 0
+	var over_carriage := 0
+	var over_entrance_low := 0
+	for i in specs.size():
+		var leaves: Array[TreeGenerator.Surf] = [gens[i]["leaves"], gens[i]["flowers"]]
+		for surf in leaves:
+			for v in surf.pos:
+				var q := Vector2(v.x, v.z)
+				var g := ScenarioPlan.ground_y(q)
+				if _builder.terrain != null:
+					g = maxf(g, _builder.terrain.height_at(q))
+				if _builder._is_paved(q) and v.y - g < TREE_WALK_CLEAR:
+					low_over_walk += 1
+				if _over_carriageway(q):
+					over_carriage += 1
+				if _in_entrance_corridor(q) and v.y - g < TREE_WALK_CLEAR:
+					over_entrance_low += 1
+	_check(low_over_walk == 0,
+		"55g. Folhas sobre calçada/ciclovia a ≥ 2,4 m (%d vértices baixos)" % low_over_walk)
+	_check(over_carriage == 0, "55h. Nenhuma folha sobre a pista (%d vértices)" % over_carriage)
+
+	# --- 55i: colisão do tronco -------------------------------------------------
+	var boxes: Array[CollisionShape3D] = []
+	for c in _world.scenario_root.get_node("ScenarioCollision").get_children():
+		if c is CollisionShape3D and (c as CollisionShape3D).shape is BoxShape3D:
+			boxes.append(c)
+	var no_collision := 0
+	for spec in specs:
+		var p2: Vector2 = spec["pos"]
+		var rb := TreeGenerator.base_radius(String(spec["species"]), float(spec["height"]))
+		var ok := false
+		for bx in boxes:
+			var sz := (bx.shape as BoxShape3D).size
+			var bp := bx.global_position
+			if Vector2(bp.x, bp.z).distance_to(p2) > 0.05:
+				continue
+			var top := bp.y + sz.y * 0.5
+			if top - float(spec["ground_y"]) >= 2.5 and maxf(sz.x, sz.z) <= 2.0 * rb + 0.6 \
+					and maxf(sz.x, sz.z) >= 2.0 * rb - 0.01:
+				ok = true
+				break
+		if not ok:
+			no_collision += 1
+	_check(no_collision == 0, "55i. Toda árvore tem colisão no tronco até ≥ 2,5 m (%d sem)" % no_collision)
+
+	# --- 55j–55m: quintais -------------------------------------------------------
+	var near_door := 0
+	var near_garage := 0
+	var per_yard := {}
+	var house_lots := 0
+	var missing_entrances := 0
+	for lot in ScenarioPlan.lot_layout():
+		if String(lot["kind"]) != "house":
+			continue
+		house_lots += 1
+		var idx := int(lot["index"])
+		if not _builder._lot_entrances.has(idx):
+			missing_entrances += 1
+			continue
+		var e: Dictionary = _builder._lot_entrances[idx]
+		var half_lot := (float(e["width"]) + 1.6) * 0.5
+		var d := float(e["depth"])
+		for spec in specs:
+			var lp := _builder.lot_world_to_local(idx, spec["pos"])
+			if lp.y < -d * 0.5 - ScenarioPlan.FRONT_YARD or lp.y > -d * 0.5 or absf(lp.x) > half_lot:
+				continue
+			per_yard[idx] = int(per_yard.get(idx, 0)) + 1
+			var rb2 := TreeGenerator.base_radius(String(spec["species"]), float(spec["height"]))
+			for cor in _builder.lot_entrance_corridors(idx):
+				var dx := maxf(maxf(float(cor["x0"]) - lp.x, 0.0), lp.x - float(cor["x1"]))
+				if dx < 1.0 + rb2:
+					if String(cor["kind"]) == "door":
+						near_door += 1
+					else:
+						near_garage += 1
+	_check(near_door == 0 and over_entrance_low == 0,
+		"55j. Corredor da porta livre (troncos perto: %d; folhas baixas: %d)" % [near_door, over_entrance_low])
+	_check(near_garage == 0, "55k. Garagem e rampa livres (troncos perto: %d)" % near_garage)
+	var crowded := 0
+	for k in per_yard:
+		if int(per_yard[k]) > 1:
+			crowded += 1
+	_check(crowded == 0 and per_yard.size() >= 6,
+		"55l. No máximo uma árvore por quintal (%d quintais com árvore, %d cheios)" % [
+			per_yard.size(), crowded])
+	_check(missing_entrances == 0 and house_lots > 0,
+		"55m. Porta e garagem registradas em todas as %d casas" % house_lots)
+
+	# --- 55n–55p: mobiliário, prédios e espaçamento --------------------------
+	var fpoints := _tree_furniture_points()
+	var touching := 0
+	var in_buildings := 0
+	var post_close := 0
+	for i in specs.size():
+		var spec: Dictionary = specs[i]
+		var info3: Dictionary = gens[i]["info"]
+		var p3: Vector2 = spec["pos"]
+		var rr := float(info3["leaf_max_r"])
+		var y0 := float(info3["leaf_min_y"])
+		var y1 := float(info3["top_y"])
+		for fp in fpoints:
+			var q: Vector3 = fp
+			if q.y < y0 - 0.5 or q.y > y1 + 0.5:
+				continue
+			if Vector2(q.x - p3.x, q.z - p3.y).length() < rr + 0.5:
+				touching += 1
+		for surf in [gens[i]["leaves"], gens[i]["flowers"]]:
+			for v in (surf as TreeGenerator.Surf).pos:
+				if _point_in_any_building(Vector2(v.x, v.z), 0.0):
+					in_buildings += 1
+		for ls in ScenarioPlan.lamp_specs():
+			if p3.distance_to(ls["pos"] as Vector2) < 1.6:
+				post_close += 1
+		for ss in ScenarioPlan.signal_specs():
+			if p3.distance_to(ss["pole"] as Vector2) < 1.6:
+				post_close += 1
+	_check(in_buildings == 0, "55n. Nenhuma folha dentro de prédios (%d vértices)" % in_buildings)
+	_check(touching == 0,
+		"55o. Luminárias, cabeças e braços de semáforo a ≥ 0,5 m das copas (%d)" % touching)
+	_check(post_close == 0, "55p. Troncos a ≥ 1,6 m dos postes (%d perto)" % post_close)
+	var merged := 0
+	for i in specs.size():
+		for j in range(i + 1, specs.size()):
+			var dist := (specs[i]["pos"] as Vector2).distance_to(specs[j]["pos"] as Vector2)
+			var rsum := float(gens[i]["info"]["leaf_max_r"]) + float(gens[j]["info"]["leaf_max_r"])
+			if dist < 0.7 * rsum:
+				merged += 1
+	_check(merged == 0, "55q. Troncos a ≥ 70%% da soma dos raios das copas (%d pares)" % merged)
+
+	# --- 55r–55u: vento -----------------------------------------------------------
+	var base_moves := 0
+	var no_flutter := 0
+	var bark_flutter := 0
+	var calm_bad: Array[String] = []
+	var storm_bad: Array[String] = []
+	for i in specs.size():
+		var gy := float(specs[i]["ground_y"])
+		var bark: TreeGenerator.Surf = gens[i]["bark"]
+		for k in bark.pos.size():
+			if bark.pos[k].y <= gy + 0.01 and TreeGenerator.max_offset(bark.col[k], 1.0) > 0.0001:
+				base_moves += 1
+			if bark.col[k].b > 0.0:
+				bark_flutter += 1
+		var top_c := Color(0, 0, 0, 0)
+		var top_y := -INF
+		for surf2 in [gens[i]["leaves"], gens[i]["flowers"]]:
+			var sf := surf2 as TreeGenerator.Surf
+			for k in sf.pos.size():
+				if sf.col[k].b <= 0.0:
+					no_flutter += 1
+				if sf.pos[k].y > top_y:
+					top_y = sf.pos[k].y
+					top_c = sf.col[k]
+		var calm := TreeGenerator.max_offset(top_c, 0.0)
+		var storm := TreeGenerator.max_offset(top_c, 0.8)
+		if calm < 0.01 or calm > 0.055:
+			calm_bad.append("%.3f" % calm)
+		if storm > 0.30 or storm < 3.0 * calm:
+			storm_bad.append("%.3f" % storm)
+	_check(base_moves == 0 and bark_flutter == 0,
+		"55r. Base do tronco parada e casca sem tremor (%d / %d vértices)" % [base_moves, bark_flutter])
+	_check(no_flutter == 0, "55s. Folhas e frondes tremem (%d vértices sem peso)" % no_flutter)
+	_check(calm_bad.is_empty() and storm_bad.is_empty(),
+		"55t. Topo: brisa 1–5 cm, tempestade ≥ 3× e ≤ 30 cm (fora: %s %s)" % [calm_bad, storm_bad])
+	var in_step := 0
+	for i in specs.size():
+		for j in range(i + 1, specs.size()):
+			if (specs[i]["pos"] as Vector2).distance_to(specs[j]["pos"] as Vector2) > 15.0:
+				continue
+			var dph := absf(float(specs[i]["phase"]) - float(specs[j]["phase"]))
+			if minf(dph, 1.0 - dph) < 0.03:
+				in_step += 1
+	var inc := FileAccess.get_file_as_string("res://shaders/tree_wind.gdshaderinc")
+	var consts_ok := true
+	for pair in [["WIND_BREEZE", TreeGenerator.WIND_BREEZE], ["WIND_STORM", TreeGenerator.WIND_STORM],
+			["WIND_REF_HEIGHT", TreeGenerator.WIND_REF_HEIGHT],
+			["WIND_COLOR_SCALE", TreeGenerator.WIND_COLOR_SCALE],
+			["WIND_SWAY_CAP", TreeGenerator.WIND_SWAY_CAP], ["WIND_SIDE", TreeGenerator.WIND_SIDE],
+			["WIND_FLUTTER_CALM", TreeGenerator.WIND_FLUTTER_CALM],
+			["WIND_FLUTTER_STORM", TreeGenerator.WIND_FLUTTER_STORM],
+			["WIND_CALM", TreeGenerator.WIND_CALM], ["WIND_FULL", TreeGenerator.WIND_FULL]]:
+		var rx := RegEx.new()
+		rx.compile("const float " + String(pair[0]) + " = ([0-9.]+);")
+		var m := rx.search(inc)
+		if m == null or not is_equal_approx(float(m.get_string(1)), float(pair[1])):
+			consts_ok = false
+	_check(in_step == 0 and consts_ok,
+		"55u. Vizinhas fora de fase (%d pares) e shader igual ao TreeGenerator (%s)" % [
+			in_step, "ok" if consts_ok else "DIVERGE"])
+
+	# --- 55v–55x: custo, determinismo, preset baixo -----------------------------
+	_check(tree_meshes <= 5 and indexed == 0 and real_tris <= int(TREE_BASE_TRIS * 1.1),
+		"55v. Árvores em ≤ 5 malhas não indexadas, %d tri reais ≤ %d (110%% de %d)" % [
+			real_tris, int(TREE_BASE_TRIS * 1.1), TREE_BASE_TRIS])
+	var same := true
+	if specs.size() > 0:
+		var again := TreeGenerator.generate(specs[0], 1)
+		same = (again["leaves"] as TreeGenerator.Surf).pos == (gens[0]["leaves"] as TreeGenerator.Surf).pos \
+			and (again["bark"] as TreeGenerator.Surf).pos == (gens[0]["bark"] as TreeGenerator.Surf).pos
+	_check(same, "55w. Mesma semente gera os mesmos vértices")
+	var positions_before: Array[Vector2] = []
+	for spec in specs:
+		positions_before.append(spec["pos"])
+	_builder.set_tree_detail(0)
+	var low_tris := 0
+	var veg_low := _world.get_node_or_null("Scenario/Vegetation")
+	if veg_low != null:
+		for c in veg_low.get_children():
+			if c is MeshInstance3D:
+				low_tris += (c as MeshInstance3D).mesh.get_faces().size() / 3
+	var positions_same := _builder._tree_specs.size() == positions_before.size()
+	if positions_same:
+		for i in positions_before.size():
+			if (_builder._tree_specs[i]["pos"] as Vector2) != positions_before[i]:
+				positions_same = false
+	_builder.set_tree_detail(1)
+	_check(positions_same and low_tris > 0 and low_tris < real_tris,
+		"55x. Preset baixo: mesmas árvores, menos triângulos (%d < %d)" % [low_tris, real_tris])
+
+
+## Folha sobre uma pista (avenida ou rua)?
+func _over_carriageway(q: Vector2) -> bool:
+	var ax := absf(q.x)
+	var az := absf(q.y)
+	if az >= ScenarioPlan.AVE_CARRIAGE_INNER and az <= ScenarioPlan.AVE_CARRIAGE_OUTER:
+		return true
+	return ax <= ScenarioPlan.STREET_ASPHALT_HALF and az <= ScenarioPlan.STREET_ASPHALT_END
+
+
+## Ponto dentro de algum corredor de porta ou garagem (do construtor)?
+func _in_entrance_corridor(q: Vector2) -> bool:
+	for idx in _builder._lot_entrances:
+		var lp := _builder.lot_world_to_local(int(idx), q)
+		for cor in _builder.lot_entrance_corridors(int(idx)):
+			if lp.x >= float(cor["x0"]) and lp.x <= float(cor["x1"]) \
+					and lp.y >= float(cor["z0"]) and lp.y <= float(cor["z1"]):
+				return true
+	return false
+
+
+## Luminárias (da `lamp_specs`) e cabeças e braços de semáforo (da junção
+## construída no cenário).
+func _tree_furniture_points() -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	for ls in ScenarioPlan.lamp_specs():
+		var p: Vector2 = ls["pos"]
+		var dir: Vector2 = (ls["dir"] as Vector2).normalized()
+		var gy := ScenarioPlan.ground_y(p)
+		var lum := p + dir * 2.62
+		out.append(Vector3(lum.x, gy + 7.30, lum.y))
+	var junction := _world.scenario_root.get_node_or_null("TrafficSignals/Junction") as TrafficSignalJunction
+	if junction != null:
+		var heads := junction.head_transforms()
+		var poles := junction.pole_positions()
+		for i in heads.size():
+			var o := heads[i].origin
+			out.append(o)
+			out.append(o + Vector3(0, TrafficSignalGeometry.HOUSING_TOP, 0))
+			out.append(o + Vector3(0, -1.0, 0))
+			if i < poles.size():
+				var pp := poles[i]
+				for k in 6:
+					var a := Vector3(pp.x, o.y + TrafficSignalGeometry.ARM_Y, pp.z).lerp(
+						Vector3(o.x, o.y + TrafficSignalGeometry.ARM_Y, o.z), float(k) / 5.0)
+					out.append(a)
+	return out
 
 
 ## Ponto dentro de alguma edificação (retângulo girado), com margem.

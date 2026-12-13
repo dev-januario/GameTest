@@ -38,6 +38,14 @@ var _wetness: float = 0.0
 signal wetness_changed(value: float)
 ## Último valor emitido (para histerese).
 var _wetness_emitted: float = -1.0
+## Vento das árvores (0..1), suavizado a partir do `wind` do clima
+## (improve-urban-trees, D4). Emitido com histerese para não reescrever os
+## uniforms a cada frame quando o clima está estável.
+signal wind_changed(value: float)
+## Variação máxima do vento das árvores por segundo (sem trancos nas trocas).
+const WIND_RATE := 0.35
+var _wind: float = -1.0
+var _wind_emitted: float = -1.0
 var _manual: bool = false
 
 ## Base values of the materials we darken when wet (key -> {mat, albedo, rough, metal}).
@@ -414,6 +422,7 @@ func _apply_all(delta: float) -> void:
 	_apply_lights(day_factor, wp)
 	_apply_environment(day_factor, wp)
 	_apply_wetness(wp, delta)
+	_apply_wind(wp, delta)
 	_apply_rain(wp)
 
 	# 5) Color grading cinematográfico (acompanha hora e clima).
@@ -764,6 +773,22 @@ func _apply_wetness(wp: Dictionary, delta: float) -> void:
 	if absf(_wetness - _wetness_emitted) > 0.02:
 		_wetness_emitted = _wetness
 		wetness_changed.emit(_wetness)
+
+
+func _apply_wind(wp: Dictionary, delta: float) -> void:
+	var target := clampf(float(wp.get("wind", 0.0)), 0.0, 1.0)
+	if _wind < 0.0:
+		_wind = target
+	else:
+		_wind = move_toward(_wind, target, delta * WIND_RATE)
+	if absf(_wind - _wind_emitted) > 0.005:
+		_wind_emitted = _wind
+		wind_changed.emit(_wind)
+
+
+## Vento atual das árvores (0..1), já suavizado.
+func wind() -> float:
+	return maxf(_wind, 0.0)
 
 
 ## Nível de molhagem atual (0..1), após a suavização de

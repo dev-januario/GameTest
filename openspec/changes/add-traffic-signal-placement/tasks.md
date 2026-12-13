@@ -41,7 +41,7 @@
 
 ## 9. Verificação final
 
-- [ ] 9.1 Rodar `./run_tests.sh` e verificar que as 8 suítes estão verdes.
+- [x] 9.1 Rodar `./run_tests.sh` e verificar que as 8 suítes estão verdes.
 - [x] 9.2 Rodar `openspec validate add-traffic-signal-placement --strict` e verificar que passa sem avisos.
 
 ## Workflow follow-up

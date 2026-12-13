@@ -88,6 +88,11 @@ func generate() -> void:
 	# até as bocas de lobo. Ligado por sinal para não custar nada em tempo
 	# seco.
 	atmosphere.wetness_changed.connect(_on_wetness_changed)
+	# As árvores balançam com o vento do clima (o shader faz o movimento; aqui
+	# só repassamos o valor quando ele muda).
+	atmosphere.wind_changed.connect(_on_wind_changed)
+	if builder != null:
+		builder.set_tree_wind(atmosphere.wind())
 	day_night.bind_atmosphere(atmosphere)
 
 	# 4b) Iluminação dos postes (relé fotoelétrico global + pool de luz real).
@@ -140,6 +145,13 @@ func _on_wetness_changed(value: float) -> void:
 	if builder == null:
 		return
 	builder.update_gutter_flow(value)
+
+
+## Repassa o vento atual às árvores.
+func _on_wind_changed(value: float) -> void:
+	if builder == null:
+		return
+	builder.set_tree_wind(value)
 
 
 ## Detalhe da vegetação no build. O jogo roda SEMPRE em ULTRA, então a

@@ -790,6 +790,30 @@ func _test_visual_refinement() -> void:
 				variants += 1
 	_check(variants >= 2, "60b. Copas com variação de tonalidade (%d variantes)" % variants)
 
+	# Vento das árvores (improve-urban-trees, D4): acompanha o clima, sem
+	# trancos, e chega aos materiais das copas.
+	_atmo.set_weather(WeatherTypes.CLEAR, true)
+	for i in 40:
+		_atmo._apply_all(0.1)
+	var calm_w := _world.builder.tree_wind()
+	_atmo.set_weather(WeatherTypes.STORM, true)
+	var max_step := 0.0
+	var prev_w := calm_w
+	for i in 60:
+		_atmo._apply_all(0.1)
+		var w_now := _world.builder.tree_wind()
+		max_step = maxf(max_step, absf(w_now - prev_w))
+		prev_w = w_now
+	var storm_w := _world.builder.tree_wind()
+	var mat_w := float(_world.builder.kit.tree_leaves[0].get_shader_parameter("wind"))
+	_check(storm_w > calm_w + 0.5 and max_step <= AtmosphereController.WIND_RATE * 0.1 + 0.006
+			and absf(mat_w - storm_w) < 0.01,
+		"60c. Vento das árvores sobe com a tempestade sem trancos (%.2f → %.2f, passo máx %.3f)"
+			% [calm_w, storm_w, max_step])
+	_atmo.set_weather(WeatherTypes.CLEAR, true)
+	for i in 40:
+		_atmo._apply_all(0.1)
+
 	# ---- Iluminação pública: pool de luzes reais + sombras desligadas ----
 	# As sombras de poste ficam DESLIGADAS por padrão (`LAMP_SHADOWS_ENABLED`):
 	# nesta build do renderer Compatibility, ligá-las deixa o chão mais claro

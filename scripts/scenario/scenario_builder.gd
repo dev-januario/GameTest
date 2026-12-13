@@ -1354,9 +1354,23 @@ func _build_house(frame: Dictionary, idx: int) -> void:
 			metal.box(Vector3(bx + float(sx3) * 0.9, by + 0.55,
 				-d * 0.5 - 0.55), Vector3(0.04, 1.0, 0.9))
 
-	# Garagem (algumas casas) com porta de garagem.
-	if _rng.randf() < 0.55:
-		var gx := (w * 0.5 - 1.8) if door_x < 0.0 else (-w * 0.5 + 1.8)
+	# Garagem (algumas casas) com porta de garagem. O sorteio é o MESMO de
+	# antes (um randf), só guardado numa variável para registrar a entrada.
+	var has_garage := _rng.randf() < 0.55
+	var garage_x := (w * 0.5 - 1.8) if door_x < 0.0 else (-w * 0.5 + 1.8)
+	# Entradas da casa (improve-urban-trees, D6): a árvore do quintal usa isto
+	# para não ficar na frente da porta, da garagem ou da rampa.
+	_lot_entrances[idx] = {
+		"center": Vector2(center.x, center.z),
+		"yaw": yaw,
+		"width": w,
+		"depth": d,
+		"door_x": door_x,
+		"has_garage": has_garage,
+		"garage_x": garage_x,
+	}
+	if has_garage:
+		var gx := garage_x
 		garage.box(Vector3(gx, base + 1.15, -d * 0.5 - 0.04), Vector3(2.7, 2.3, 0.1))
 		# Moldura da garagem (ombreiras salientes).
 		trim.box(Vector3(gx - 1.42, base + 1.15, -d * 0.5 - 0.10), Vector3(0.12, 2.4, 0.18))
@@ -1457,110 +1471,434 @@ func _build_small_building(frame: Dictionary, idx: int) -> void:
 
 
 # --------------------------------------------------------- Vegetação ------
+#
+# Árvores urbanas (change `improve-urban-trees`). A geometria vem de
+# `TreeGenerator`; aqui ficam o POSICIONAMENTO (D6), a colisão do tronco (D5),
+# a montagem nas 5 malhas fixas (D3) e o vento repassado aos materiais (D4).
 
 ## Nível de detalhe da vegetação (0 = econômico/equilibrado, 1 = alto).
 ## Definido pelo preset gráfico ANTES do build (ver `ScenarioWorld`); pode ser
-## alterado em runtime via `set_tree_detail()` (reconstrói só a vegetação).
+## alterado em runtime via `set_tree_detail()` (reconstrói só a vegetação, com
+## as mesmas árvores nos mesmos lugares).
 var tree_detail: int = 1
 
-## Especificações determinísticas das árvores (posição, espécie, escala…).
+## Árvores posicionadas (determinísticas). Cada uma tem: pos, ground_y,
+## context ("median", "plaza", "yard", "park"), species, height,
+## crown_nominal, crown_radius (já ajustado ao entorno), clear (folha mais
+## baixa acima da base), seed, yaw, phase (0..1), shade (0..2: tom verde das
+## folhas e frondes; as flores vão sempre para a malha 3) e lot (índice do
+## lote, só nos quintais; senão -1).
 var _tree_specs: Array[Dictionary] = []
 ## Nó que agrupa as malhas da vegetação (recriado ao trocar o detalhe).
 var _vegetation_root: Node3D
+## Entradas das casas, gravadas em `_build_house`: índice do lote →
+## {center, yaw, width, depth, door_x, has_garage, garage_x}.
+var _lot_entrances: Dictionary = {}
+## Pontos de mobiliário que a copa não pode tocar: {"pos": Vector3, "pad": float}.
+var _furniture_points: Array[Dictionary] = []
+## Vento atual das árvores (0..1), repassado aos materiais.
+var _tree_wind: float = 0.12
 
-## Raio da copa (m) usado na checagem de colisão com edificações. Margem extra
-## para garantir que NENHUMA parte da copa invada uma parede.
+## Copa a pelo menos isto (m) de qualquer edificação.
 const TREE_CROWN_MARGIN := 0.45
-## Distância mínima do tronco ao centro de um poste/semáforo/placa.
+## Distância mínima do tronco ao centro de um poste de luz ou de semáforo.
 const TREE_CLEARANCE_POST := 1.6
+## Copa a pelo menos isto de luminárias e de cabeças e braços de semáforo.
+const TREE_FURNITURE_CLEAR := 0.5
+## Copa a pelo menos isto do bordo da pista.
+const TREE_CARRIAGE_CLEAR := 0.2
+## Tronco da árvore do quintal a pelo menos isto (além do raio) dos corredores
+## da porta e da garagem.
+const TREE_ENTRANCE_CLEAR := 1.0
+## Meia largura dos corredores de entrada: degrau da porta (1,4 m) e rampa da
+## garagem (2,6 m).
+const DOOR_CORRIDOR_HALF := 0.7
+const GARAGE_CORRIDOR_HALF := 1.3
+## Troncos vizinhos a pelo menos esta fração da soma dos raios das copas.
+const TREE_SPACING := 0.7
+## Quando o entorno pede copa menor, ela encolhe até esta fração do nominal;
+## abaixo disso a árvore é descartada (não é deslocada para outro lugar).
+const TREE_MIN_CROWN_FRACTION := 0.8
+## Altura da colisão do tronco acima da base (spec: ≥ 2,5 m).
+const TREE_COLLISION_H := 2.6
+## Mínimo de árvores de cada florada (rosa e amarela).
+const TREE_MIN_BLOOM := 2
 
 
 func _build_vegetation() -> void:
 	_tree_specs.clear()
 	_rng.seed = 77113
+	_furniture_points = _collect_furniture_points()
 
-	# 1) Posições candidatas, cada uma com o solo correto e o contexto.
-	#    O "contexto" decide o porte e a espécie (canteiro ≠ praça ≠ quintal).
-	# --- Canteiro central da avenida (grama, |z| ≈ 2,1) ---
+	# Ordem de prioridade: canteiro, praças, quintais e, por último, parques
+	# (que se acomodam ao que já existe).
+	# Canteiro: jerivás e árvores verdes alternados.
+	var mi := 0
 	for p in ScenarioPlan.median_tree_positions():
-		_add_tree_candidate(p, ScenarioPlan.CURB_H, 1.0, "median")
-	# --- Praças de encerramento (extremidades da rua) ---
+		var sp := TreeGenerator.PALM_TALL if mi % 2 == 0 else TreeGenerator.ROUNDED
+		_fit_tree(_new_tree("median", p, ScenarioPlan.CURB_H, sp), INF)
+		mi += 1
 	for p in ScenarioPlan.plaza_tree_positions():
-		_add_tree_candidate(p, ScenarioPlan.CURB_H, 1.05, "plaza")
-	# --- Quintais frontais das casas (ENTRE a fachada e a calçada) ---
-	#
-	# A casa ocupa ±HOUSE_DEPTH/2 em torno do centro. O quintal frontal vai da
-	# fachada (centro + front*HOUSE_DEPTH/2) até a calçada. Antes a árvore era
-	# posicionada a apenas 0.55·FRONT_YARD do centro — DENTRO da casa. Agora o
-	# centro do quintal é calculado explicitamente e a checagem de colisão
-	# abaixo rejeita qualquer posição que ainda toque a construção.
+		_fit_tree(_new_tree("plaza", p, ScenarioPlan.CURB_H), INF)
 	for lot in ScenarioPlan.lot_layout():
-		if String(lot["kind"]) != "house":
-			continue
-		var frame := ScenarioPlan.house_frame(lot)
-		var center := frame["center"] as Vector3
-		var front := (lot["front"] as Vector2).normalized()
-		var side := Vector2(-front.y, front.x)
-		# Centro do quintal frontal: metade do caminho entre fachada e calçada.
-		var yard_depth := ScenarioPlan.FRONT_YARD
-		var facade_offset := ScenarioPlan.HOUSE_DEPTH * 0.5
-		var yard_center := Vector2(center.x, center.z) + front * (facade_offset + yard_depth * 0.68)
-		var offset := side * (_rng.randf_range(2.6, 3.6) * (1.0 if _rng.randf() < 0.5 else -1.0))
-		var yard_pos := yard_center + offset
-		# Quintal está no bloco (com relevo): base da árvore acompanha o terreno.
-		var yard_gy := terrain.height_at(yard_pos) if terrain != null else 0.0
-		_add_tree_candidate(yard_pos, yard_gy, _rng.randf_range(0.70, 0.90), "yard")
-	# --- Praças verdes dos quadrantes (áreas livres, sem casas) ---
+		if String(lot["kind"]) == "house":
+			_yard_tree(lot)
 	for pr in ScenarioPlan.park_rects():
 		for i in 6:
 			var p := Vector2(
 				_rng.randf_range(pr.position.x + 3.0, pr.end.x - 3.0),
 				_rng.randf_range(pr.position.y + 3.0, pr.end.y - 3.0))
-			# Sobre o relevo da praça: a base da árvore acompanha a colina.
 			var gy := terrain.height_at(p) if terrain != null else 0.0
-			_add_tree_candidate(p, gy, _rng.randf_range(0.85, 1.20), "park")
+			_fit_tree(_new_tree("park", p, gy), INF)
+
+	# Floradas: se o sorteio deixou menos de duas árvores rosa ou amarelas,
+	# árvores verdes de quintal ou parque viram a florada que falta (a copa já
+	# ajustada ao entorno não muda).
+	for want in [TreeGenerator.PINK, TreeGenerator.YELLOW]:
+		var count := 0
+		for t in _tree_specs:
+			if String(t["species"]) == want:
+				count += 1
+		for t in _tree_specs:
+			if count >= TREE_MIN_BLOOM:
+				break
+			if String(t["species"]) == TreeGenerator.ROUNDED and String(t["context"]) != "median":
+				t["species"] = want
+				count += 1
+
+	# Fase do vento (D4): cada árvore pega, entre 16 fases, a mais distante das
+	# fases das vizinhas já definidas (até 15 m). Assim árvores lado a lado
+	# nunca balançam em sincronia, o que um sorteio puro não garante.
+	for i in _tree_specs.size():
+		var ti := _tree_specs[i]
+		var best_ph := 0.0
+		var best_gap := -1.0
+		for k in 16:
+			var ph := (float(k) + 0.5) / 16.0
+			var gap := 1.0
+			for j in i:
+				var tj := _tree_specs[j]
+				if (ti["pos"] as Vector2).distance_to(tj["pos"] as Vector2) < 15.0:
+					var dph := absf(ph - float(tj["phase"]))
+					gap = minf(gap, minf(dph, 1.0 - dph))
+			if gap > best_gap + 0.0001:
+				best_gap = gap
+				best_ph = ph
+		ti["phase"] = best_ph
+
+	# Colisão do tronco (D5): caixa do diâmetro da base, do chão até 2,6 m.
+	for t in _tree_specs:
+		var side := maxf(0.30, 2.0 * TreeGenerator.base_radius(String(t["species"]),
+			float(t["height"])))
+		var gy2 := float(t["ground_y"])
+		_add_collision_box(t["pos"], Vector2(side, side), gy2 + TREE_COLLISION_H, gy2)
 
 	_commit_vegetation()
 
 
-## Registra uma árvore candidata, DESCARTANDO posições inválidas.
-##
-## Regras (item 6.2 do pedido):
-##  • não pode intersectar o retângulo girado de nenhuma casa/edifício;
-##  • não pode ficar sobre a pista, ciclovia ou dentro do cruzamento;
-##  • não pode ficar em cima de poste/semáforo/placa;
-##  • não pode estar fora dos limites do mapa.
-## A checagem usa o RAIO DA COPA (não só o tronco), porque é a copa que invade
-## as fachadas visualmente.
-func _add_tree_candidate(p: Vector2, ground_y: float, scale_f: float, context: String) -> void:
-	# Fora do mapa? (margem interna)
-	if absf(p.x) > ScenarioPlan.HALF - 2.0 or absf(p.y) > ScenarioPlan.HALF - 2.0:
-		return
-	# Sobre a pista/calçada/ciclovia? Árvores só em grama, canteiro ou quintal.
-	if _is_paved(p):
-		return
-	# Espécie e porte determinísticos.
-	var species := _pick_species(context)
-	var params := _tree_params(species, scale_f)
-	# Checagem de oclusão contra edificações (usa raio da copa + margem).
-	if _overlaps_building(p, params["crown_radius"] + TREE_CROWN_MARGIN):
-		return
-	# Checagem contra mobiliário urbano (postes, semáforos, placas).
-	if _near_urban_furniture(p):
-		return
-	_tree_specs.append({
+## Sorteia espécie, porte e variação de uma árvore no contexto dado (D2).
+## `forced` fixa a espécie (canteiro alternado).
+func _new_tree(context: String, p: Vector2, ground_y: float, forced: String = "") -> Dictionary:
+	var species := TreeGenerator.ROUNDED
+	var roll := _rng.randf()
+	var hroll := _rng.randf()
+	match context:
+		"median":
+			species = forced
+		"plaza":
+			species = TreeGenerator.PALM_TALL
+		"yard":
+			if roll < 0.45:
+				species = TreeGenerator.ROUNDED
+			elif roll < 0.72:
+				species = TreeGenerator.PINK
+			else:
+				species = TreeGenerator.YELLOW
+		_:
+			if roll < 0.30:
+				species = TreeGenerator.ROUNDED
+			elif roll < 0.50:
+				species = TreeGenerator.PINK
+			elif roll < 0.70:
+				species = TreeGenerator.YELLOW
+			elif roll < 0.88:
+				species = TreeGenerator.PALM_SHORT
+			else:
+				species = TreeGenerator.PALM_TALL
+	var h := 0.0
+	if species == TreeGenerator.PALM_SHORT:
+		h = lerpf(5.5, 6.5, hroll)
+	elif species == TreeGenerator.PALM_TALL:
+		h = lerpf(8.5, 10.0, hroll) if context == "median" else lerpf(9.0, 12.0, hroll)
+	elif context == "median":
+		h = lerpf(7.0, 9.0, hroll)
+	elif context == "yard":
+		h = lerpf(5.6, 7.0, hroll)
+	else:
+		h = lerpf(8.0, 12.0, hroll)
+	var nominal := float(TreeGenerator.shape(species)["radius"]) * h \
+		* _rng.randf_range(0.92, 1.08)
+	if context == "median" or context == "plaza":
+		# Canteiro de 6 m e praças (a 2,4 m do fim do asfalto): copa estreita e
+		# alta, que não alcança a pista.
+		nominal = _rng.randf_range(2.3, 2.6)
+	return {
 		"pos": p,
 		"ground_y": ground_y,
+		"context": context,
 		"species": species,
-		"scale": scale_f,
-		# Os PARÂMETROS geométricos NÃO são guardados: eles dependem do nível de
-		# detalhe e são recalculados em `_add_tree_mesh()`. Guardar aqui faria a
-		# reconstrução ao trocar de preset reaproveitar a geometria antiga.
-		"phase": _rng.randf_range(0.0, TAU),
-		"tilt": _rng.randf_range(-0.035, 0.035),
+		"height": h,
+		"crown_nominal": nominal,
+		"crown_radius": nominal,
+		"clear": TreeGenerator.nominal_clear(species, h),
+		"seed": _rng.randi(),
 		"yaw": _rng.randf_range(0.0, TAU),
-		"variant": _rng.randi_range(0, 3),
-	})
+		"phase": _rng.randf(),
+		"shade": _rng.randi_range(0, 2),
+		"lot": -1,
+	}
+
+
+## Árvore do quintal (D6): no máximo uma por lote, perto da calçada, fora dos
+## corredores da porta e da garagem; se não couber, o lote fica sem árvore.
+func _yard_tree(lot: Dictionary) -> void:
+	var idx := int(lot["index"])
+	var t := _new_tree("yard", Vector2.ZERO, 0.0)
+	var from_walk := _rng.randf_range(1.0, 1.3)
+	var jitter := _rng.randf_range(-0.25, 0.25)
+	if not _lot_entrances.has(idx):
+		return
+	var e: Dictionary = _lot_entrances[idx]
+	var rt := TreeGenerator.base_radius(String(t["species"]), float(t["height"]))
+	var w := float(e["width"])
+	var d := float(e["depth"])
+	var half_lot := (w + 1.6) * 0.5
+	var free: Array[Vector2] = [Vector2(-half_lot + 0.8, half_lot - 0.8)]
+	for c in lot_entrance_corridors(idx):
+		var grow := TREE_ENTRANCE_CLEAR + rt
+		free = _subtract_interval(free, float(c["x0"]) - grow, float(c["x1"]) + grow)
+	var best := Vector2.ZERO
+	var best_w := -1.0
+	for iv in free:
+		if iv.y - iv.x > best_w:
+			best_w = iv.y - iv.x
+			best = iv
+	if best_w < 0.0:
+		return
+	var lx := (best.x + best.y) * 0.5 + jitter * best_w
+	var lz := -d * 0.5 - ScenarioPlan.FRONT_YARD + from_walk
+	var p := lot_local_to_world(idx, Vector2(lx, lz))
+	t["pos"] = p
+	t["ground_y"] = terrain.height_at(p) if terrain != null else 0.0
+	t["lot"] = idx
+	# A copa não pode chegar à fachada da própria casa.
+	_fit_tree(t, ScenarioPlan.FRONT_YARD - from_walk - TREE_CROWN_MARGIN)
+
+
+## Corredores de entrada do lote em coordenadas LOCAIS da casa (frente em -Z):
+## [{kind, x0, x1, z0, z1}], da fachada até a borda da calçada.
+func lot_entrance_corridors(idx: int) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if not _lot_entrances.has(idx):
+		return out
+	var e: Dictionary = _lot_entrances[idx]
+	var d := float(e["depth"])
+	var z_facade := -d * 0.5
+	var z_walk := -d * 0.5 - ScenarioPlan.FRONT_YARD
+	var dx := float(e["door_x"])
+	out.append({"kind": "door", "x0": dx - DOOR_CORRIDOR_HALF, "x1": dx + DOOR_CORRIDOR_HALF,
+		"z0": z_walk, "z1": z_facade})
+	if bool(e["has_garage"]):
+		var gx := float(e["garage_x"])
+		out.append({"kind": "garage", "x0": gx - GARAGE_CORRIDOR_HALF,
+			"x1": gx + GARAGE_CORRIDOR_HALF, "z0": z_walk, "z1": z_facade})
+	return out
+
+
+## Ponto local da casa do lote `idx` → mundo (XZ).
+func lot_local_to_world(idx: int, local: Vector2) -> Vector2:
+	var e: Dictionary = _lot_entrances[idx]
+	var v := Basis(Vector3.UP, float(e["yaw"])) * Vector3(local.x, 0.0, local.y)
+	var c: Vector2 = e["center"]
+	return Vector2(c.x + v.x, c.y + v.z)
+
+
+## Mundo (XZ) → ponto local da casa do lote `idx`.
+func lot_world_to_local(idx: int, world: Vector2) -> Vector2:
+	var e: Dictionary = _lot_entrances[idx]
+	var c: Vector2 = e["center"]
+	var v := Basis(Vector3.UP, float(e["yaw"])).inverse() \
+		* Vector3(world.x - c.x, 0.0, world.y - c.y)
+	return Vector2(v.x, v.z)
+
+
+static func _subtract_interval(ivs: Array[Vector2], a: float, b: float) -> Array[Vector2]:
+	var out: Array[Vector2] = []
+	for iv in ivs:
+		if b <= iv.x or a >= iv.y:
+			out.append(iv)
+			continue
+		if a > iv.x:
+			out.append(Vector2(iv.x, a))
+		if b < iv.y:
+			out.append(Vector2(b, iv.y))
+	return out
+
+
+## Aceita a árvore se ela couber; encolhe a copa até 80% do nominal para
+## respeitar o entorno e descarta se nem assim couber.
+func _fit_tree(t: Dictionary, cap: float) -> bool:
+	var p: Vector2 = t["pos"]
+	var h := float(t["height"])
+	var gy := float(t["ground_y"])
+	# Tronco a ≥ 1,2 m do paredão do perímetro (as palmeiras das praças ficam
+	# a 1,6 m dele; a copa pode passar por cima do muro).
+	if absf(p.x) > ScenarioPlan.HALF - 1.2 or absf(p.y) > ScenarioPlan.HALF - 1.2:
+		return false
+	if _is_paved(p) or _near_urban_furniture(p):
+		return false
+	var species := String(t["species"])
+	# A palmeira baixa tem frondes abaixo de 2,4 m: só onde a copa não alcança
+	# nenhuma superfície de passeio (na prática, dentro dos parques).
+	if species == TreeGenerator.PALM_SHORT \
+			and _paved_distance(p) < float(t["crown_nominal"]) + 0.3:
+		return false
+	var rt := TreeGenerator.base_radius(species, h)
+	var bdist := _building_distance(p)
+	if bdist < rt + 0.3:
+		return false
+	var r := minf(float(t["crown_nominal"]), cap)
+	r = minf(r, _carriage_distance(p) - TREE_CARRIAGE_CLEAR)
+	r = minf(r, bdist - TREE_CROWN_MARGIN)
+	r = minf(r, _furniture_crown_limit(p, gy + float(t["clear"]) - 0.5, gy + h + 0.6))
+	for o in _tree_specs:
+		var od := p.distance_to(o["pos"] as Vector2)
+		if od < rt + TreeGenerator.base_radius(String(o["species"]), float(o["height"])) + 0.8:
+			return false
+		r = minf(r, od / TREE_SPACING - float(o["crown_radius"]))
+	if r < float(t["crown_nominal"]) * TREE_MIN_CROWN_FRACTION:
+		return false
+	t["crown_radius"] = r
+	_tree_specs.append(t)
+	return true
+
+
+## Distância (XZ) aproximada do ponto à superfície de passeio mais próxima:
+## varre um anel de pontos e testa `_is_paved`.
+func _paved_distance(p: Vector2) -> float:
+	if _is_paved(p):
+		return 0.0
+	for ring in range(1, 13):
+		var rr := float(ring) * 0.5
+		for k in 16:
+			var a := TAU * float(k) / 16.0
+			if _is_paved(p + Vector2(cos(a), sin(a)) * rr):
+				return rr
+	return INF
+
+
+## Distância (XZ) do ponto à pista mais próxima (avenida e rua).
+func _carriage_distance(p: Vector2) -> float:
+	var rects: Array[Rect2] = [
+		Rect2(-ScenarioPlan.HALF, ScenarioPlan.AVE_CARRIAGE_INNER,
+			ScenarioPlan.SIZE, ScenarioPlan.AVE_CARRIAGE_W),
+		Rect2(-ScenarioPlan.HALF, -ScenarioPlan.AVE_CARRIAGE_OUTER,
+			ScenarioPlan.SIZE, ScenarioPlan.AVE_CARRIAGE_W),
+		Rect2(-ScenarioPlan.STREET_ASPHALT_HALF, -ScenarioPlan.STREET_ASPHALT_END,
+			ScenarioPlan.STREET_ASPHALT_W, ScenarioPlan.STREET_ASPHALT_END * 2.0),
+	]
+	var best := INF
+	for rc in rects:
+		var dx := maxf(maxf(rc.position.x - p.x, 0.0), p.x - rc.end.x)
+		var dz := maxf(maxf(rc.position.y - p.y, 0.0), p.y - rc.end.y)
+		best = minf(best, Vector2(dx, dz).length())
+	return best
+
+
+## Distância (XZ) do ponto à edificação mais próxima (0 se estiver dentro).
+## Usa o retângulo inteiro do lote construído (mais largo que o corpo dos
+## prédios pequenos), então é conservadora.
+func _building_distance(p: Vector2) -> float:
+	var best := INF
+	for lot in ScenarioPlan.lot_layout():
+		var frame := ScenarioPlan.house_frame(lot)
+		var c := frame["center"] as Vector3
+		var yaw := float(frame["yaw"])
+		var w := float(frame["width"])
+		var d := float(frame["depth"])
+		var rel := p - Vector2(c.x, c.z)
+		var ca := cos(-yaw)
+		var sa := sin(-yaw)
+		var lx := rel.x * ca - rel.y * sa
+		var lz := rel.x * sa + rel.y * ca
+		var dx := maxf(absf(lx) - w * 0.5, 0.0)
+		var dz := maxf(absf(lz) - d * 0.5, 0.0)
+		best = minf(best, Vector2(dx, dz).length())
+	return best
+
+
+## A posição do tronco (com raio de copa `radius`) intersecta alguma edificação?
+func _overlaps_building(p: Vector2, radius: float) -> bool:
+	return _building_distance(p) < radius
+
+
+## Perto de um poste de iluminação ou de semáforo (evita árvore atravessando
+## o mastro).
+func _near_urban_furniture(p: Vector2) -> bool:
+	for spec in ScenarioPlan.lamp_specs():
+		if p.distance_to(spec["pos"] as Vector2) < TREE_CLEARANCE_POST:
+			return true
+	for spec in ScenarioPlan.signal_specs():
+		if p.distance_to(spec["pole"] as Vector2) < TREE_CLEARANCE_POST:
+			return true
+	return false
+
+
+## Pontos de luminárias, braços e postes de luz e de cabeças, braços e postes
+## de semáforo. `pad` é o meio-tamanho da peça em torno do ponto.
+func _collect_furniture_points() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for spec in ScenarioPlan.lamp_specs():
+		var p: Vector2 = spec["pos"]
+		var dir: Vector2 = (spec["dir"] as Vector2).normalized()
+		var gy := ScenarioPlan.ground_y(p)
+		var lum := p + dir * 2.62
+		out.append({"pos": Vector3(lum.x, gy + 7.30, lum.y), "pad": 0.35, "kind": "luminaire"})
+		for k in [0.3, 0.9, 1.5, 2.1]:
+			var a := p + dir * float(k)
+			out.append({"pos": Vector3(a.x, gy + 7.25, a.y), "pad": 0.08, "kind": "lamp_arm"})
+		for y in [2.5, 3.5, 4.5, 5.5, 6.5]:
+			out.append({"pos": Vector3(p.x, gy + float(y), p.y), "pad": 0.12, "kind": "lamp_pole"})
+	for spec in ScenarioPlan.signal_specs():
+		var xf := TrafficSignalJunction.head_transform(spec, ScenarioPlan.ROAD_Y)
+		var o := xf.origin
+		var v := int(spec["variant"])
+		for y in [o.y + TrafficSignalGeometry.housing_bottom(v), o.y,
+				o.y + TrafficSignalGeometry.HOUSING_TOP]:
+			out.append({"pos": Vector3(o.x, float(y), o.z), "pad": 0.45, "kind": "signal_head"})
+		var pole: Vector2 = spec["pole"]
+		var arm_y := o.y + TrafficSignalGeometry.ARM_Y
+		for k in 6:
+			var a2 := pole.lerp(Vector2(o.x, o.z), float(k) / 5.0)
+			out.append({"pos": Vector3(a2.x, arm_y, a2.y), "pad": 0.1, "kind": "signal_arm"})
+		var gy2 := float(spec["ground_y"])
+		for y in [2.5, 3.5, 4.5, 5.5]:
+			out.append({"pos": Vector3(pole.x, gy2 + float(y), pole.y), "pad": 0.12,
+				"kind": "signal_pole"})
+	return out
+
+
+## Maior raio de copa que mantém a copa (entre `y_lo` e `y_hi`) a
+## `TREE_FURNITURE_CLEAR` do mobiliário.
+func _furniture_crown_limit(p: Vector2, y_lo: float, y_hi: float) -> float:
+	var r := INF
+	for fp in _furniture_points:
+		var q: Vector3 = fp["pos"]
+		if q.y < y_lo or q.y > y_hi:
+			continue
+		var d := Vector2(q.x - p.x, q.z - p.y).length()
+		r = minf(r, d - TREE_FURNITURE_CLEAR - float(fp["pad"]))
+	return r
 
 
 ## Ponto sobre superfície pavimentada (pista, ciclovia, passarela, calçada)?
@@ -1594,114 +1932,8 @@ func _is_paved(p: Vector2) -> bool:
 	return false
 
 
-## A posição do tronco (com raio de copa `radius`) intersecta alguma edificação?
-##
-## Cada casa é um retângulo girado (yaw). Testamos no referencial LOCAL da casa:
-## giramos o ponto para o espaço local e comparamos com a meia-largura/profundidade
-## acrescidas do raio da copa. É a mesma matemática usada para a colisão.
-func _overlaps_building(p: Vector2, radius: float) -> bool:
-	for lot in ScenarioPlan.lot_layout():
-		var frame := ScenarioPlan.house_frame(lot)
-		var c := frame["center"] as Vector3
-		var yaw := float(frame["yaw"])
-		var w := float(frame["width"])
-		var d := float(frame["depth"])
-		if String(lot["kind"]) == "building":
-			w *= 0.92
-			d *= 0.92
-		# Ponto no referencial local da casa (inverso do yaw).
-		var rel := p - Vector2(c.x, c.z)
-		var ca := cos(-yaw)
-		var sa := sin(-yaw)
-		var lx := rel.x * ca - rel.y * sa
-		var lz := rel.x * sa + rel.y * ca
-		if absf(lx) <= w * 0.5 + radius and absf(lz) <= d * 0.5 + radius:
-			return true
-	return false
-
-
-## Perto de um poste de iluminação ou de semáforo (evita árvore atravessando
-## o mastro).
-func _near_urban_furniture(p: Vector2) -> bool:
-	for spec in ScenarioPlan.lamp_specs():
-		if p.distance_to(spec["pos"] as Vector2) < TREE_CLEARANCE_POST:
-			return true
-	for spec in ScenarioPlan.signal_specs():
-		if p.distance_to(spec["pole"] as Vector2) < TREE_CLEARANCE_POST:
-			return true
-	return false
-
-
-## Espécie por contexto (variedade controlada, identidade coerente).
-func _pick_species(context: String) -> String:
-	match context:
-		"median":
-			# Canteiro (só 6 m de largura): árvore esguia, copa estreita, para
-			# não avançar sobre a pista nem sobre a ciclovia.
-			return "slim" if _rng.randf() < 0.75 else "ornamental"
-		"plaza":
-			return "round" if _rng.randf() < 0.6 else "tall"
-		"yard":
-			return "ornamental" if _rng.randf() < 0.75 else "round"
-		_:
-			return ["round", "tall", "ornamental"][_rng.randi_range(0, 2)]
-
-
-## Parâmetros geométricos da espécie (altura, copa, nº de lobos, segmentos).
-##
-## O nível de detalhe (`tree_detail`) escolhe a contagem de segmentos: o preset
-## ALTO usa mais segmentos e mais lobos (silhueta mais rica); os presets
-## inferiores mantêm a geometria anterior, mais leve.
-func _tree_params(species: String, scale_f: float) -> Dictionary:
-	var high := tree_detail >= 1
-	# Presets baixos: geometria PRÓXIMA da anterior (custosa o bastante para
-	# preservar o comportamento/custo de antes desta atualização).
-	var seg_scale := 1.0 if high else 0.55
-	var lobes_scale := 1.0 if high else 0.55
-	var p := {
-		"height": 2.6 * scale_f,
-		"trunk_radius": 0.15 * scale_f,
-		"crown_radius": 1.95 * scale_f,
-		"crown_height": 1.35 * scale_f,
-		"lobes": 4,
-		"segments": 20,
-		"rings": 11,
-		"irregularity": 0.30,
-	}
-	match species:
-		"tall":
-			p["height"] = 4.1 * scale_f
-			p["crown_radius"] = 1.55 * scale_f
-			p["crown_height"] = 2.15 * scale_f
-			p["lobes"] = 3
-		"slim":
-			# Copa estreita (cabe nos 3 m de grama do canteiro, com folga).
-			p["height"] = 4.3 * scale_f
-			p["crown_radius"] = 1.15 * scale_f
-			p["crown_height"] = 2.35 * scale_f
-			p["lobes"] = 3
-			p["segments"] = 10
-		"round":
-			p["height"] = 2.9 * scale_f
-			p["crown_radius"] = 2.15 * scale_f
-			p["crown_height"] = 1.75 * scale_f
-			p["lobes"] = 4
-		"ornamental":
-			p["height"] = 2.1 * scale_f
-			p["crown_radius"] = 1.35 * scale_f
-			p["crown_height"] = 1.25 * scale_f
-			p["lobes"] = 3
-	p["segments"] = maxi(6, int(round(float(p["segments"]) * seg_scale)))
-	p["rings"] = maxi(4, int(round(float(p["rings"]) * seg_scale)))
-	p["lobes"] = maxi(2, int(round(float(p["lobes"]) * lobes_scale)))
-	return p
-
-
-## Constrói as malhas da vegetação a partir de `_tree_specs`.
-##
-## Troncos e copas usam acumuladores separados por VARIANTE DE COR (poucos
-## materiais compartilhados → poucas draw calls). As copas são commitadas com
-## normais suavizadas para silhueta orgânica.
+## Constrói as malhas da vegetação a partir de `_tree_specs`: uma malha de
+## casca e uma de folhas por tom (D3), todas não indexadas.
 func _commit_vegetation() -> void:
 	if _vegetation_root != null and is_instance_valid(_vegetation_root):
 		# Remove IMEDIATAMENTE da árvore antes do queue_free: caso contrário o
@@ -1713,123 +1945,38 @@ func _commit_vegetation() -> void:
 	_vegetation_root = Node3D.new()
 	_vegetation_root.name = "Vegetation"
 	root.add_child(_vegetation_root)
-	# Semente própria e determinística: alternar o preset gráfico reconstrói a
-	# vegetação EXATAMENTE com as mesmas formas (só muda a densidade).
-	_rng.seed = 551_337
 
-	var trunk_acc := ScenarioMesh.new()
-	var crown_accs := {
-		0: ScenarioMesh.new(), 1: ScenarioMesh.new(),
-		2: ScenarioMesh.new(), 3: ScenarioMesh.new(),
-	}
-	for spec in _tree_specs:
-		_add_tree_mesh(trunk_acc, crown_accs, spec)
+	var bark := TreeGenerator.Surf.new()
+	var crowns: Array = []
+	for v in 4:
+		crowns.append(TreeGenerator.Surf.new())
+	for t in _tree_specs:
+		var g := TreeGenerator.generate(t, tree_detail)
+		bark.append(g["bark"])
+		(crowns[int(t["shade"])] as TreeGenerator.Surf).append(g["leaves"])
+		(crowns[3] as TreeGenerator.Surf).append(g["flowers"])
+		stats["trees"] += 1
 
-	# Troncos: normais planas (estrutura com arestas).
-	var trunk_mesh := trunk_acc.commit()
-	if trunk_mesh != null and trunk_mesh.get_surface_count() > 0:
+	if not bark.is_empty():
 		var mi := MeshInstance3D.new()
 		mi.name = "Trees_Trunks"
-		mi.mesh = trunk_mesh
-		mi.material_override = kit.trunk
+		mi.mesh = bark.to_mesh()
+		mi.material_override = kit.tree_bark
 		_vegetation_root.add_child(mi)
 		stats["draw_nodes"] += 1
-		stats["triangles"] += trunk_mesh.get_faces().size() / 3
-
-	# Copas: uma malha suavizada por variante de cor.
-	var crown_mats := [kit.foliage_light, kit.foliage_mid, kit.foliage_dark, kit.foliage_olive]
+		stats["triangles"] += bark.tri_count()
 	for v in 4:
-		var acc: ScenarioMesh = crown_accs[v]
+		var acc: TreeGenerator.Surf = crowns[v]
 		if acc.is_empty():
 			continue
-		var mesh := acc.commit_smooth()
-		var mi := MeshInstance3D.new()
-		mi.name = "Trees_Crowns_%d" % v
-		mi.mesh = mesh
-		mi.material_override = crown_mats[v]
-		_vegetation_root.add_child(mi)
+		var mi2 := MeshInstance3D.new()
+		mi2.name = "Trees_Crowns_%d" % v
+		mi2.mesh = acc.to_mesh()
+		mi2.material_override = kit.tree_leaves[v]
+		_vegetation_root.add_child(mi2)
 		stats["draw_nodes"] += 1
-		stats["triangles"] += mesh.get_faces().size() / 3
-
-
-## Constrói a geometria de UMA árvore (tronco + copa de lobos orgânicos).
-func _add_tree_mesh(trunk: ScenarioMesh, crowns: Dictionary, spec: Dictionary) -> void:
-	var p: Vector2 = spec["pos"]
-	var ground_y := float(spec["ground_y"])
-	# Parâmetros geométricos recalculados com o nível de detalhe ATUAL.
-	var params := _tree_params(String(spec["species"]), float(spec["scale"]))
-	var phase := float(spec["phase"])
-	var tilt := float(spec["tilt"])
-	var yaw := float(spec["yaw"])
-	var variant := int(spec["variant"])
-	var h := float(params["height"])
-	var cr := float(params["crown_radius"])
-	var ch := float(params["crown_height"])
-	var seg := int(params["segments"])
-	var rings := int(params["rings"])
-	var lobes := int(params["lobes"])
-	var irregularity := float(params["irregularity"])
-
-	# --- Tronco afunilado (base mais larga) ---
-	var base := ground_y
-	var trunk_r := float(params["trunk_radius"])
-	# Inclinação discreta: desloca o topo do tronco um pouco (nunca "torto").
-	var tilt_off := Vector3(cos(yaw) * tilt * h, 0.0, sin(yaw) * tilt * h)
-	var trunk_top := Vector3(p.x, base + h, p.y) + tilt_off
-	trunk.cylinder(Vector3(p.x, base + h * 0.5, p.y), trunk_r, h, 8 if tree_detail >= 1 else 6,
-		trunk_r * 0.72)
-	# Galhos: dois pequenos tubos saindo do topo do tronco (só no detalhe alto).
-	if tree_detail >= 1:
-		for b in 2:
-			var ang := yaw + PI * float(b) + 0.6
-			var tip := trunk_top + Vector3(cos(ang) * cr * 0.45, ch * 0.35, sin(ang) * cr * 0.45)
-			var mid := trunk_top.lerp(tip, 0.5) + Vector3(0, 0.15, 0)
-			trunk.tube(PackedVector3Array([trunk_top - Vector3(0, 0.5, 0), mid, tip]),
-				func(t: float) -> float: return lerpf(trunk_r * 0.55, trunk_r * 0.22, t), 5)
-
-	# --- Copa: CLUSTER de lobos orgânicos (nunca uma bola só) -------------
-	#
-	# A copa é montada como um aglomerado de N esferas deformadas de tamanhos
-	# diferentes, distribuídas num padrão de "cacho" (mais juntas no topo).
-	# A soma das silhuetas gera contorno irregular e "clumps" visíveis, em vez
-	# de uma esfera lisa. Os lobos usam a MESMA malha por variante de cor.
-	var crown_acc: ScenarioMesh = crowns[variant]
-	var crown_base := Vector3(trunk_top.x, base + h * 0.78, trunk_top.z)
-	var lob_r := cr * 0.60          # raio típico de cada lobo
-	var lob_y := ch * 0.30          # espalhamento vertical dos lobos
-	# Lobo central (o maior, define a massa principal).
-	crown_acc.blob_organic(
-		crown_base + Vector3(0, ch * 0.34, 0),
-		lob_r * 1.16, Vector3(1.0, ch / cr * 0.92, 1.0), seg, rings,
-		phase, irregularity, 0.6)
-	# Lobos ao redor: anel inferior + anel superior, com jitter.
-	var ring_count := maxi(3, lobes)
-	for i in ring_count:
-		var a := yaw + TAU * float(i) / float(ring_count) + _rng.randf_range(-0.25, 0.25)
-		# Anel inferior: mais largo e mais baixo.
-		var rr_low := cr * _rng.randf_range(0.58, 0.80)
-		var off_low := Vector3(cos(a) * rr_low, _rng.randf_range(-0.25, 0.10) * lob_y,
-			sin(a) * rr_low)
-		crown_acc.blob_organic(
-			crown_base + off_low + Vector3(0, ch * 0.16, 0),
-			lob_r * _rng.randf_range(0.72, 0.94),
-			Vector3(_rng.randf_range(0.95, 1.15), _rng.randf_range(0.80, 0.98),
-				_rng.randf_range(0.95, 1.15)),
-			maxi(8, int(seg * 0.55)), maxi(5, int(rings * 0.55)),
-			phase + float(i) * 1.9, irregularity * 1.05, 0.5)
-		# Anel superior (só alguns, para não virar "cogumelo").
-		if i % 2 == 0:
-			var rr_high := cr * _rng.randf_range(0.30, 0.48)
-			var off_high := Vector3(cos(a + 0.7) * rr_high,
-				ch * _rng.randf_range(0.48, 0.62), sin(a + 0.7) * rr_high)
-			crown_acc.blob_organic(
-				crown_base + off_high,
-				lob_r * _rng.randf_range(0.62, 0.82),
-				Vector3(1.0, 0.86, 1.0), maxi(8, int(seg * 0.5)),
-				maxi(5, int(rings * 0.5)), phase + float(i) * 2.7,
-				irregularity * 1.15, 0.45)
-
-	stats["trees"] += 1
+		stats["triangles"] += acc.tri_count()
+	set_tree_wind(_tree_wind)
 
 
 ## Define o nível de detalhe da vegetação; reconstrói se mudou.
@@ -1841,6 +1988,21 @@ func set_tree_detail(detail: int) -> void:
 	# Zera a contagem de árvores antes de reconstruir (as specs não mudam).
 	stats["trees"] = 0
 	_commit_vegetation()
+
+
+## Vento das árvores (0..1, mesma escala do `wind` do clima). Só escreve o
+## uniform dos 5 materiais; o balanço é calculado no shader.
+func set_tree_wind(value: float) -> void:
+	_tree_wind = clampf(value, 0.0, 1.0)
+	if kit == null or kit.tree_bark == null:
+		return
+	kit.tree_bark.set_shader_parameter("wind", _tree_wind)
+	for m in kit.tree_leaves:
+		m.set_shader_parameter("wind", _tree_wind)
+
+
+func tree_wind() -> float:
+	return _tree_wind
 
 
 # --------------------------------------------------------- Iluminação -----

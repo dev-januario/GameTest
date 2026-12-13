@@ -34,12 +34,17 @@ var metal: StandardMaterial3D
 var metal_dark: StandardMaterial3D
 var trunk: StandardMaterial3D
 var foliage: StandardMaterial3D
-## Variantes de folhagem (variação de tonalidade controlada, sem custo de
-## materiais únicos por árvore): três verdes + um verde-amarelado.
-var foliage_light: StandardMaterial3D
-var foliage_mid: StandardMaterial3D
-var foliage_dark: StandardMaterial3D
-var foliage_olive: StandardMaterial3D
+## Árvores (`improve-urban-trees`, D3): casca/estipe e quatro malhas de copa
+## (três verdes, com cachos e frondes, e uma de flores rosa e amarelas), todos com o vento de `tree_wind.gdshaderinc`.
+## O vento é escrito pelo construtor (`ScenarioBuilder.set_tree_wind`).
+var tree_bark: ShaderMaterial
+var tree_leaves: Array[ShaderMaterial] = []
+const TREE_LEAF_TINTS: Array[Color] = [
+	Color(0.360, 0.560, 0.250),   # verde claro
+	Color(0.275, 0.465, 0.205),   # verde médio
+	Color(0.205, 0.370, 0.170),   # verde escuro
+	Color(0.960, 0.760, 0.160),   # malha das flores (o tom vem de UV2: amarelo/rosa)
+]
 var roof_tile: StandardMaterial3D
 var roof_dark: StandardMaterial3D
 var glass: StandardMaterial3D
@@ -91,11 +96,20 @@ func ensure_built() -> void:
 	metal_dark = _tex(Color(0.280, 0.290, 0.310), 0.60, TextureFactory.metal(), 0.7, 0.5, "metal")
 	trunk = _tex(Color(0.400, 0.300, 0.210), 0.96, TextureFactory.wood(), 1.6, 0.0, "wood")
 	foliage = _foliage_mat(Color(0.300, 0.490, 0.235))
-	# Variações de copa: mesma textura, tons diferentes (identidade coerente).
-	foliage_light = _foliage_mat(Color(0.380, 0.575, 0.265))
-	foliage_mid = _foliage_mat(Color(0.300, 0.480, 0.230))
-	foliage_dark = _foliage_mat(Color(0.225, 0.385, 0.195))
-	foliage_olive = _foliage_mat(Color(0.375, 0.450, 0.205))
+	# Árvores: casca e copas com shader de vento (mesma textura, quatro tons).
+	tree_bark = ShaderMaterial.new()
+	tree_bark.shader = load("res://shaders/tree_bark.gdshader")
+	tree_bark.set_shader_parameter("bark_tex", TextureFactory.bark())
+	tree_bark.set_shader_parameter("palm_tex", TextureFactory.palm_trunk())
+	tree_leaves.clear()
+	var leaf_shader := load("res://shaders/tree_leaves.gdshader") as Shader
+	for tint in TREE_LEAF_TINTS:
+		var lm := ShaderMaterial.new()
+		lm.shader = leaf_shader
+		lm.set_shader_parameter("leaf_tex", TextureFactory.leaf_cluster())
+		lm.set_shader_parameter("frond_tex", TextureFactory.palm_frond())
+		lm.set_shader_parameter("tint", Vector3(tint.r, tint.g, tint.b))
+		tree_leaves.append(lm)
 
 	roof_tile = _tex(Color(0.520, 0.290, 0.220), 0.92, TextureFactory.roof_tile(), 0.5, 0.0, "roof_tile")
 	roof_dark = _tex(Color(0.300, 0.300, 0.315), 0.90, TextureFactory.roof_tile(), 0.5, 0.0, "roof_tile")

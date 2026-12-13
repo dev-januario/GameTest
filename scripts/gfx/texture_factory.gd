@@ -425,6 +425,203 @@ static func _gen_wood(size: int) -> PackedByteArray:
 	return data
 
 
+## Cacho de folhas RECORTADO (RGBA): ~90 folhas pontudas espalhadas num disco,
+## com nervura central, bordas mais escuras e leve variação de tom; fundo com
+## alfa 0. Usado nos cartões das copas (`improve-urban-trees`, D3). O fundo
+## transparente tem RGB médio para o mipmap não escurecer as bordas.
+static func leaf_cluster() -> ImageTexture:
+	return _cached("leaf_cluster", 256, _gen_leaf_cluster)
+
+
+## Casca de árvore: fissuras verticais irregulares, contínua nos dois eixos.
+static func bark() -> ImageTexture:
+	return _cached("bark", 256, _gen_bark)
+
+
+## Fronde de palmeira RECORTADA (RGBA): raque no centro (u = 0,5, ao longo de v)
+## e folíolos finos e pontudos saindo para os dois lados, inclinados para a
+## ponta, mais curtos perto da base e da ponta. Fundo com alfa 0.
+static func palm_frond() -> ImageTexture:
+	return _cached("palm_frond", 256, _gen_palm_frond)
+
+
+## Estipe de palmeira: anéis horizontais (cicatrizes das folhas) com leve ruído.
+static func palm_trunk() -> ImageTexture:
+	return _cached("palm_trunk", 256, _gen_palm_trunk)
+
+
+static func _gen_palm_frond(size: int) -> PackedByteArray:
+	var data := PackedByteArray()
+	data.resize(size * size * 4)
+	for i in range(0, data.size(), 4):
+		data[i] = 165
+		data[i + 1] = 180
+		data[i + 2] = 140
+		data[i + 3] = 0
+	var fs := float(size)
+	var cx := fs * 0.5
+	# Folíolos: a cada ~5 px ao longo da raque, um de cada lado.
+	var n := 48
+	for side in [-1.0, 1.0]:
+		for l in n:
+			var v0 := (float(l) + 0.5 + 0.35 * (_hash(l, int(side) + 3, 6101) - 0.5)) / float(n)
+			var reach := sin(PI * clampf(v0 * 1.05, 0.0, 1.0))
+			reach = 0.12 + 0.88 * pow(maxf(reach, 0.0), 0.6)
+			var length := reach * fs * 0.49
+			# Inclinação para a ponta da fronde (v crescente).
+			var ang := deg_to_rad(38.0 + 14.0 * _hash(l, int(side) + 7, 6103))
+			var dir := Vector2(side * sin(ang), cos(ang))
+			var lum0 := 0.62 + 0.34 * _hash(l, int(side) + 11, 6107)
+			var start := Vector2(cx, v0 * fs)
+			var steps := int(length)
+			for k in steps:
+				var t := float(k) / maxf(1.0, float(steps))
+				var p := start + dir * float(k)
+				var half_w := maxf(0.6, 2.2 * sin(PI * pow(t, 0.7)))
+				for o in range(-2, 3):
+					if absf(float(o)) > half_w:
+						continue
+					var xx := int(p.x + float(o) * absf(dir.y))
+					var yy := int(p.y - float(o) * absf(dir.x) * side)
+					if xx < 0 or yy < 0 or xx >= size or yy >= size:
+						continue
+					var lum := lum0 * (0.82 + 0.18 * t)
+					if o == 0:
+						lum *= 0.88
+					var idx := (yy * size + xx) * 4
+					data[idx] = _byte(lum * 0.95)
+					data[idx + 1] = _byte(lum)
+					data[idx + 2] = _byte(lum * 0.85)
+					data[idx + 3] = 255
+	# Raque (nervura central), mais clara e amarelada.
+	for y in size:
+		for o in range(-2, 2):
+			var x := int(cx) + o
+			var idx2 := (y * size + x) * 4
+			data[idx2] = 190
+			data[idx2 + 1] = 186
+			data[idx2 + 2] = 120
+			data[idx2 + 3] = 255
+	return data
+
+
+static func _gen_palm_trunk(size: int) -> PackedByteArray:
+	var data := PackedByteArray()
+	data.resize(size * size * 4)
+	var idx := 0
+	for y in size:
+		var v := float(y) / float(size)
+		for x in size:
+			var u := float(x) / float(size)
+			var warp := _fbm(u, v, 4, 2, 6201)
+			# 6 anéis por repetição, irregulares, cortados por cicatrizes
+			# diagonais suaves (as bases das folhas antigas).
+			var ring := absf(sin((v * 6.0 + (warp - 0.5) * 0.6 + 0.12 * sin(u * TAU * 3.0)) * PI))
+			var diag := minf(absf(sin((v * 6.0 + u * 4.0) * PI)), absf(sin((v * 6.0 - u * 4.0) * PI)))
+			var grain := _fbm(u, v, 16, 3, 6203)
+			var lum := 0.55 + 0.3 * pow(ring, 0.3) * (0.75 + 0.25 * grain)
+			lum -= 0.18 * (1.0 - smoothstep(0.0, 0.18, ring))
+			lum -= 0.10 * (1.0 - smoothstep(0.0, 0.25, diag))
+			var c := _byte(clampf(lum, 0.1, 1.0))
+			data[idx] = c
+			data[idx + 1] = _byte(clampf(lum * 0.97, 0.1, 1.0))
+			data[idx + 2] = _byte(clampf(lum * 0.92, 0.1, 1.0))
+			data[idx + 3] = 255
+			idx += 4
+	return data
+
+
+static func _gen_leaf_cluster(size: int) -> PackedByteArray:
+	var data := PackedByteArray()
+	data.resize(size * size * 4)
+	for i in range(0, data.size(), 4):
+		data[i] = 170
+		data[i + 1] = 180
+		data[i + 2] = 150
+		data[i + 3] = 0
+	var fs := float(size)
+	# Raminhos (escuros) saindo do centro: aparecem nas frestas entre folhas.
+	for t in 9:
+		var ang := _hash(t, 3, 4401) * TAU
+		var len := (0.22 + 0.16 * _hash(t, 5, 4402)) * fs
+		var cx := fs * 0.5
+		var cy := fs * 0.5
+		for k in int(len):
+			var px := int(cx + cos(ang) * float(k))
+			var py := int(cy + sin(ang) * float(k))
+			for oy in 2:
+				for ox in 2:
+					var xx := px + ox
+					var yy := py + oy
+					if xx < 0 or yy < 0 or xx >= size or yy >= size:
+						continue
+					var o := (yy * size + xx) * 4
+					data[o] = 92
+					data[o + 1] = 78
+					data[o + 2] = 60
+					data[o + 3] = 255
+	# Folhas (pintor: as últimas ficam por cima).
+	for l in 92:
+		var ang := _hash(l, 11, 4403) * TAU
+		var dist := 0.40 * sqrt(_hash(l, 13, 4404)) * fs
+		var lc := Vector2(fs * 0.5 + cos(ang) * dist, fs * 0.5 + sin(ang) * dist)
+		var axis_a := ang + (_hash(l, 17, 4405) - 0.5) * 1.1
+		var dir := Vector2(cos(axis_a), sin(axis_a))
+		var perp := Vector2(-dir.y, dir.x)
+		var length := (0.085 + 0.055 * _hash(l, 19, 4406)) * fs
+		var width := length * 0.42
+		var lum0 := 0.64 + 0.36 * _hash(l, 23, 4407)
+		var warm := 0.12 * _hash(l, 29, 4408)
+		var ext := length * 0.6
+		var x0 := maxi(0, int(lc.x - ext))
+		var x1 := mini(size - 1, int(lc.x + ext))
+		var y0 := maxi(0, int(lc.y - ext))
+		var y1 := mini(size - 1, int(lc.y + ext))
+		for yy in range(y0, y1 + 1):
+			for xx in range(x0, x1 + 1):
+				var rel := Vector2(float(xx) + 0.5, float(yy) + 0.5) - lc
+				var along := rel.dot(dir) / length
+				if along < -0.5 or along > 0.5:
+					continue
+				var across := rel.dot(perp) / (width * 0.5)
+				var prof := pow(sin(PI * (along + 0.5)), 0.75)
+				if absf(across) >= prof:
+					continue
+				var lum := lum0 * (0.86 + 0.14 * (along + 0.5))
+				if absf(across) < 0.09:
+					lum *= 0.82
+				lum *= 1.0 - 0.2 * pow(absf(across) / maxf(prof, 0.01), 3.0)
+				var o2 := (yy * size + xx) * 4
+				data[o2] = _byte(lum * (1.0 + warm * 0.6))
+				data[o2 + 1] = _byte(lum)
+				data[o2 + 2] = _byte(lum * (1.0 - warm))
+				data[o2 + 3] = 255
+	return data
+
+
+static func _gen_bark(size: int) -> PackedByteArray:
+	var data := PackedByteArray()
+	data.resize(size * size * 4)
+	var idx := 0
+	for y in size:
+		var v := float(y) / float(size)
+		for x in size:
+			var u := float(x) / float(size)
+			var warp := _fbm(u, v, 4, 3, 5101)
+			# Fissuras verticais (12 por volta), deslocadas pelo ruído.
+			var ridge := absf(sin((u * 12.0 + (warp - 0.5) * 1.6) * PI))
+			var grain := _fbm(u, v, 16, 3, 5107)
+			var lum := 0.32 + 0.55 * pow(ridge, 0.45) * (0.72 + 0.28 * grain)
+			lum *= 0.9 + 0.2 * _fbm(u, v, 2, 2, 5113)
+			var c := _byte(clampf(lum, 0.1, 1.0))
+			data[idx] = c
+			data[idx + 1] = _byte(clampf(lum * 0.96, 0.1, 1.0))
+			data[idx + 2] = _byte(clampf(lum * 0.9, 0.1, 1.0))
+			data[idx + 3] = 255
+			idx += 4
+	return data
+
+
 static func _gen_foliage(size: int) -> PackedByteArray:
 	var data := PackedByteArray()
 	data.resize(size * size * 4)

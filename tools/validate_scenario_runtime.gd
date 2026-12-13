@@ -45,6 +45,7 @@ func _initialize() -> void:
 	await _test_boundary_containment()
 	await _test_crosswalk_crossing()
 	await _test_median_walkable()
+	await _test_tree_trunk_collision()
 	await _test_median_end_collision()
 	await _test_no_fall_through()
 	await _test_hud_integration()
@@ -159,6 +160,35 @@ func _test_median_walkable() -> void:
 	_check(_player.is_on_floor(), "11. Canteiro central é caminhável")
 	_check(absf(_player.global_position.y - 0.15) < 0.6,
 		"12. Jogador sobe no canteiro (y=%.2f)" % _player.global_position.y)
+
+
+## Tronco de árvore bloqueia o jogador (improve-urban-trees, spec "Tree trunks
+## block the player"): o jogador anda pela calçada central do canteiro, de
+## frente para o tronco de uma árvore na faixa de grama, e para no tronco.
+func _test_tree_trunk_collision() -> void:
+	var tree: Dictionary = {}
+	for t in _world.builder._tree_specs:
+		if String(t["context"]) == "median" and (t["pos"] as Vector2).y < 0.0:
+			tree = t
+			break
+	_check(not tree.is_empty(), "12a. Há árvore no canteiro para o teste de colisão")
+	if tree.is_empty():
+		return
+	var tp: Vector2 = tree["pos"]
+	_player.global_position = Vector3(tp.x, 0.9, tp.y + 3.2)
+	for i in 30:
+		await physics_frame
+	Input.action_press("move_forward")   # -Z, na direção do tronco
+	for i in 120:
+		await physics_frame
+	Input.action_release("move_forward")
+	for i in 10:
+		await physics_frame
+	var pz := _player.global_position.z
+	var px := _player.global_position.x
+	_check(pz > tp.y + 0.2 and absf(px - tp.x) < 0.6,
+		"12b. Tronco bloqueia o jogador (z=%.2f > tronco %.2f, desvio x=%.2f)"
+			% [pz, tp.y, absf(px - tp.x)])
 
 
 ## Colisão da PONTA do canteiro (mudança fix-avenue-median-and-corner-pavement):
