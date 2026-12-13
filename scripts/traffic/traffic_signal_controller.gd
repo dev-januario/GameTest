@@ -18,6 +18,13 @@ signal countdown_changed(group: int, value: int)
 @export var amber_seconds: float = TrafficSignalPlan.DEFAULT_AMBER
 @export var all_red_seconds: float = TrafficSignalPlan.DEFAULT_ALL_RED
 @export_range(2, 4) var group_count: int = 2
+## Verde de cada grupo, na ordem dos estágios (ex.: `[30, 20, 20]` = avenida,
+## rua norte, rua sul). Quando definido, substitui `green_seconds × group_count`.
+@export var group_greens: PackedFloat64Array = PackedFloat64Array():
+	set(value):
+		group_greens = value
+		if plan != null:
+			configure(_build_plan())
 ## Multiplicador do tempo (vitrine: 1×, 5×, 20×).
 @export var speed: float = 1.0
 @export var paused: bool = false
@@ -99,7 +106,7 @@ func cycle_time() -> float:
 	return fposmod(time - plan.offset, plan.cycle_length())
 
 
-func register_head(head: Node, group: int) -> void:
+func register_head(head: Object, group: int) -> void:
 	_ensure_plan()
 	group = clampi(group, 0, plan.group_count() - 1)
 	if not _heads[group].has(head):
@@ -114,7 +121,7 @@ func countdown_material(group: int) -> ShaderMaterial:
 	return _countdown[group]
 
 
-func unregister_head(head: Node) -> void:
+func unregister_head(head: Object) -> void:
 	for list in _heads:
 		list.erase(head)
 
@@ -126,12 +133,20 @@ func heads_in_group(group: int) -> Array:
 
 func _ensure_plan() -> void:
 	if plan == null:
-		var greens := []
-		for g in group_count:
-			greens.append(green_seconds)
-		plan = TrafficSignalPlan.new().configure(greens, amber_seconds, all_red_seconds)
+		plan = _build_plan()
 		_resize_groups()
 		_refresh(true)
+
+
+func _build_plan() -> TrafficSignalPlan:
+	var greens := []
+	if group_greens.size() >= 2:
+		for g in group_greens:
+			greens.append(g)
+	else:
+		for g in group_count:
+			greens.append(green_seconds)
+	return TrafficSignalPlan.new().configure(greens, amber_seconds, all_red_seconds)
 
 
 func _resize_groups() -> void:

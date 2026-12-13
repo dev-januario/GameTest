@@ -199,15 +199,15 @@ func _test_markings() -> void:
 
 ## Onde a tinta branca/amarela (`M_paint_*`) pode estar: dentro da faixa da
 ## ciclovia (de `bike_paint_inner()` a `AVE_BIKE_OUTER`, dos dois lados), numa
-## faixa de pedestre ou num retângulo da área de conflito (tabelas D1 e D2 de
-## `add-crosswalks-and-box-junction`, escritas aqui de propósito).
+## faixa de pedestre (tabela D1 de `add-crosswalks-and-box-junction`, escrita
+## aqui de propósito) ou na sinalização dos braços. A área de conflito amarela
+## foi removida a pedido do usuário.
 func _paint_allowed_at(p: Vector2) -> bool:
 	var az := absf(p.y)
 	if az >= ScenarioPlan.bike_paint_inner() - 1e-4 \
 			and az <= ScenarioPlan.AVE_BIKE_OUTER + 1e-4:
 		return true
-	for r in _expected_crosswalk_rects() + _expected_box_rects() \
-			+ _expected_street_class_rects():
+	for r in _expected_crosswalk_rects() + _expected_street_class_rects():
 		if r.grow(1e-4).has_point(p):
 			return true
 	return false
@@ -233,7 +233,7 @@ func _expected_crosswalk_rects() -> Array[Rect2]:
 	]
 
 
-## Retângulos esperados da área de conflito (D2).
+## Retângulos onde ficava a área de conflito (D2), hoje sem tinta.
 func _expected_box_rects() -> Array[Rect2]:
 	return [Rect2(-5.45, -3.15, 10.9, 6.3), Rect2(-5.45, 4.8, 10.9, 8.8),
 		Rect2(-5.45, -13.6, 10.9, 8.8)]
@@ -417,101 +417,40 @@ func _test_intersection_paint() -> void:
 	_check(gutter_hits == 0 and drain_hits == 0,
 		"45c. Tinta fora de sarjetas e bocas de lobo (%d na sarjeta, %d na boca)"
 		% [gutter_hits, drain_hits])
-	# --- 45d: borda amarela contínua; 45e: diagonais e células. ---
-	var step := 1.5 * sqrt(2.0)
-	var bad_border := 0
-	var n_border := 0
-	var bad_diag := 0
-	var n_diag := 0
-	var bad_cell := 0
-	var n_cell := 0
-	for r in _expected_box_rects():
-		var e := r.grow(-0.1)
-		var t := 0.0013
-		while t < 1.0:
-			for p in [Vector2(lerpf(e.position.x, e.end.x, t), e.position.y),
-					Vector2(lerpf(e.position.x, e.end.x, t), e.end.y),
-					Vector2(e.position.x, lerpf(e.position.y, e.end.y, t)),
-					Vector2(e.end.x, lerpf(e.position.y, e.end.y, t))]:
-				n_border += 1
-				if not check_paint.call(p, "paint_yellow"):
-					bad_border += 1
-			t += 0.005
-		var inner := r.grow(-0.20 - 0.08)
-		for fam in [1.0, -1.0]:
-			for k in range(-12, 13):
-				var c := k * step
-				var x := inner.position.x + 0.0013
-				while x < inner.end.x:
-					# x − fam·z = c  →  z = (x − c) / fam
-					var z: float = (x - c) / fam
-					if z > inner.position.y and z < inner.end.y:
-						n_diag += 1
-						if not check_paint.call(Vector2(x, z), "paint_yellow"):
-							bad_diag += 1
-					x += 0.1
-		for a in range(-12, 13):
-			for b in range(-12, 13):
-				# Centro da célula: x − z = (a + ½)·step, x + z = (b + ½)·step.
-				var u := (a + 0.5) * step
-				var w := (b + 0.5) * step
-				var p := Vector2((u + w) * 0.5, (w - u) * 0.5)
-				if inner.grow(-0.3).has_point(p):
-					n_cell += 1
-					var key := String(_top_in(tris, p, true).get("key", ""))
-					if not key.begins_with("asphalt"):
-						bad_cell += 1
-	_check(n_border > 0 and bad_border == 0,
-		"45d. Borda amarela contínua nos três retângulos (%d/%d fora)" % [bad_border, n_border])
-	_check(n_diag > 0 and bad_diag == 0 and n_cell > 0 and bad_cell == 0,
-		"45e. Diagonais a 45° a cada 1,5 m e células de asfalto (%d/%d linhas, %d/%d células)"
-		% [bad_diag, n_diag, bad_cell, n_cell])
-	# --- 45f: nada da área de conflito na ciclovia. ---
-	var on_bike := 0
+	# --- 45d: sem área de conflito (removida a pedido do usuário). ---
 	var ymi := _world.scenario_root.get_node_or_null("M_paint_yellow") as MeshInstance3D
+	var box_tris := 0
+	var on_bike := 0
 	if ymi != null:
-		for v in _mesh_all_vertices(ymi):
+		var verts := _mesh_all_vertices(ymi)
+		for i in range(0, verts.size() - 2, 3):
+			var cen: Vector3 = (verts[i] + verts[i + 1] + verts[i + 2]) / 3.0
+			for r in _expected_box_rects():
+				if r.has_point(Vector2(cen.x, cen.z)):
+					box_tris += 1
+					break
+		for v in verts:
 			var az := absf(v.z)
 			if absf(v.x) <= 5.45 + 1e-4 and az > 3.15 + 1e-4 and az < 4.8 - 1e-4 \
 					and not (az >= 3.925 - 1e-4 and az <= 4.025 + 1e-4):
 				on_bike += 1
-	_check(on_bike == 0,
-		"45f. Área de conflito não invade a ciclovia (%d vértices)" % on_bike)
-	# --- 45g: cruzamentos do quadriculado e junções com a borda. ---
-	var bad_x := 0
-	var n_x := 0
+	var cell_bad := 0
 	for r in _expected_box_rects():
-		var inner := r.grow(-0.20)
-		var pts: Array[Vector2] = []
-		for a in range(-12, 13):
-			for b in range(-12, 13):
-				var u := a * step
-				var w := b * step
-				pts.append(Vector2((u + w) * 0.5, (w - u) * 0.5) + Vector2(0.0131, 0.0071))
-		for k in range(-12, 13):
-			var c := k * step
-			# Junção diagonal × borda: 2 cm para DENTRO do interior da borda (um
-			# ponto exatamente sobre a aresta comum toca as duas peças sem haver
-			# área sobreposta).
-			for zb in [inner.position.y + 0.02, inner.end.y - 0.02]:
-				pts.append(Vector2(c + zb, zb) + Vector2(0.0131, 0.0))
-				pts.append(Vector2(c - zb, zb) + Vector2(0.0131, 0.0))
-		for p in pts:
-			if not r.grow(-0.02).has_point(p):
-				continue
-			var layers := _surfaces_in(tris, p, true)
-			if layers.is_empty() or String(layers[0]["key"]) != "paint_yellow":
-				continue
-			n_x += 1
-			var paint_layers := 0
-			for l in layers:
-				if String(l["key"]) in PAINT_KEYS:
-					paint_layers += 1
-			if paint_layers != 1:
-				bad_x += 1
-	_check(n_x > 0 and bad_x == 0,
-		"45g. Cruzamentos do quadriculado com uma superfície de tinta (%d/%d com sobreposição)"
-		% [bad_x, n_x])
+		var inner := r.grow(-0.3)
+		var x := inner.position.x + 0.0131
+		while x < inner.end.x:
+			var z := inner.position.y + 0.0071
+			while z < inner.end.y:
+				var key := String(_top_in(tris, Vector2(x, z), true).get("key", ""))
+				if not key.begins_with("asphalt"):
+					cell_bad += 1
+				z += 0.5
+			x += 0.5
+	_check(box_tris == 0 and cell_bad == 0,
+		"45d. Sem área de conflito: centro do cruzamento só com asfalto (%d triângulos amarelos, %d pontos sem asfalto)"
+		% [box_tris, cell_bad])
+	_check(on_bike == 0,
+		"45f. Tinta amarela não invade a ciclovia no cruzamento (%d vértices)" % on_bike)
 	_check(int(hc["n"]) > 0 and int(hc["bad"]) == 0,
 		"45h. Tinta do cruzamento em ROAD_Y+0,006 sobre asfalto (%d/%d fora)"
 		% [int(hc["bad"]), int(hc["n"])])
@@ -983,22 +922,114 @@ func _test_avenue_class_markings() -> void:
 
 
 func _test_signals_and_signs() -> void:
-	# Semáforos e placas foram REMOVIDOS: só restam os postes de iluminação.
+	# Semáforos do cruzamento avenida × rua (add-traffic-signal-placement);
+	# placas continuam fora do cenário.
 	var s := _builder.stats
-	_check(not s.has("signals") and not s.has("signs"),
-		"20. Sem contadores de semáforo/placa (removidos)")
-	# Nenhuma malha de semáforo (lentes/body) nem de placa no cenário.
-	var signal_meshes := 0
+	_check(int(s.get("signals", 0)) == 4 and not s.has("signs"),
+		"20. 4 semáforos no cenário e nenhum contador de placa (%d)" % int(s.get("signals", 0)))
+	var node := _world.scenario_root.get_node_or_null("TrafficSignals")
+	var ctl: TrafficSignalController = node.get_node_or_null("Controller") if node != null else null
+	var junction: TrafficSignalJunction = node.get_node_or_null("Junction") if node != null else null
+	var junction_meshes := 0
+	if junction != null:
+		for c in junction.get_children():
+			if c is MeshInstance3D and String(c.name).begins_with("Signal"):
+				junction_meshes += 1
+	_check(ctl != null and junction != null and junction_meshes == 14
+		and ctl.get_plan().group_count() == 3 and absf(ctl.get_plan().cycle_length() - 91.0) < 0.001,
+		"21. Nó TrafficSignals: controlador [30, 20, 20] (ciclo 91 s) e cruzamento com 14 malhas (%d)"
+		% junction_meshes)
+	var specs: Array = junction.placements if junction != null else []
+	var ave_n := 0
+	var groups := []
+	for sp in specs:
+		if int(sp["variant"]) == TrafficSignalGeometry.AVENUE and int(sp["group"]) == 0:
+			ave_n += 1
+		elif int(sp["variant"]) == TrafficSignalGeometry.STREET:
+			groups.append(int(sp["group"]))
+	groups.sort()
+	_check(specs.size() == 4 and ave_n == 2 and groups == [1, 2],
+		"21a. 2 cabeças AVENUE no grupo A; STREET nos grupos B e C")
+
+	var ave_center := (ScenarioPlan.AVE_CARRIAGE_INNER + ScenarioPlan.AVE_CARRIAGE_OUTER) * 0.5
+	var lane_center := ScenarioPlan.STREET_LANE_W * 0.5
+	var centred := 0
+	var facing_ok := 0
+	var beyond_ok := 0
+	for sp in specs:
+		var h: Vector2 = sp["head"]
+		var f: Vector3 = sp["facing"]
+		var travel: Vector3
+		if int(sp["variant"]) == TrafficSignalGeometry.AVENUE:
+			if absf(absf(h.y) - ave_center) <= 0.05:
+				centred += 1
+			travel = Vector3(signf(h.y), 0.0, 0.0)  # mão direita: z > 0 anda em +X
+			if h.x * travel.x > 0.0 and absf(h.x) >= ScenarioPlan.STREET_ASPHALT_HALF \
+					+ ScenarioPlan.CORNER_RADIUS + ScenarioPlan.CROSSWALK_SETBACK + ScenarioPlan.CROSSWALK_LEN:
+				beyond_ok += 1
+		else:
+			if absf(absf(h.x) - lane_center) <= 0.05:
+				centred += 1
+			travel = Vector3(0.0, 0.0, -signf(h.x))  # x > 0 anda em −Z
+			if absf(h.y) <= 0.05:
+				beyond_ok += 1
+		if f.normalized().dot(travel) < -0.99:
+			facing_ok += 1
+	_check(centred == 4, "21b. Centro a ≤ 0,05 m de %.1f (avenida) e %.1f (rua) (%d/4)"
+		% [ave_center, lane_center, centred])
+	var dark: MeshInstance3D = junction.get_node_or_null("SignalDark") if junction != null else null
+	var bottom := (dark.transform * dark.mesh.get_aabb()).position.y if dark != null else -1.0
+	_check(absf(bottom - ScenarioPlan.ROAD_Y - 5.50) <= 0.01,
+		"21c. Base das cabeças a 5,50 m do asfalto (%.3f)" % (bottom - ScenarioPlan.ROAD_Y))
+	_check(facing_ok == 4, "21d. Cada cabeça olha para quem chega (%d/4)" % facing_ok)
+	_check(beyond_ok == 4, "21e. Avenida além da faixa de pedestre; rua sobre o eixo do canteiro (%d/4)" % beyond_ok)
+
+	var pole_bad := []
+	for sp in specs:
+		var pole: Vector2 = sp["pole"]
+		var why := ""
+		if absf(ScenarioPlan.ground_y(pole) - ScenarioPlan.CURB_H) > 0.001:
+			why += " fora da calçada/canteiro;"
+		var curb_gap := absf(pole.y) - ScenarioPlan.AVE_CARRIAGE_OUTER \
+				if int(sp["variant"]) == TrafficSignalGeometry.AVENUE \
+				else absf(pole.x) - ScenarioPlan.median_end_x()
+		if curb_gap < 0.3:
+			why += " a %.2f m da guia;" % curb_gap
+		for cw in ScenarioPlan.crosswalk_areas():
+			if (cw["rect"] as Rect2).grow(0.3).has_point(pole):
+				why += " na faixa de pedestre;"
+		for d in ScenarioPlan.drain_specs():
+			if pole.distance_to(d["pos"] as Vector2) < 1.0:
+				why += " na boca de lobo;"
+		for lamp in ScenarioPlan.lamp_specs():
+			if pole.distance_to(lamp["pos"] as Vector2) < 1.5:
+				why += " junto a poste de luz;"
+		for t in _builder._tree_specs:
+			if pole.distance_to(t["pos"] as Vector2) < ScenarioBuilder.TREE_CLEARANCE_POST:
+				why += " árvore perto;"
+		if not _builder._near_urban_furniture(pole):
+			why += " fora de _near_urban_furniture;"
+		if why != "":
+			pole_bad.append("%s:%s" % [str(pole), why])
+	_check(specs.size() == 4 and pole_bad.is_empty(),
+		"21f. Postes em calçada/canteiro, longe de guia, faixas, bocas de lobo, postes de luz e árvores %s"
+		% str(pole_bad))
+	var collided := 0
+	for sp in specs:
+		var pole: Vector2 = sp["pole"]
+		for c in _builder.collision.get_children():
+			if c is CollisionShape3D and c.shape is BoxShape3D \
+					and Vector2(c.position.x, c.position.z).distance_to(pole) < 0.01 \
+					and c.position.y + (c.shape as BoxShape3D).size.y * 0.5 > 5.0:
+				collided += 1
+				break
+	_check(collided == 4, "21g. Postes de semáforo com colisão (%d/4)" % collided)
+	_check(_world.scenario_summary().contains("4 semáforos"),
+		"21h. Resumo do cenário cita os 4 semáforos (%s)" % _world.scenario_summary())
 	var sign_meshes := 0
 	for c in _world.scenario_root.get_children():
-		if not (c is MeshInstance3D):
-			continue
-		var nm := String(c.name)
-		if nm.contains("sig_") or nm.contains("signal_"):
-			signal_meshes += 1
-		if nm.begins_with("M_sign_") or nm == "M_sign_pole":
+		if c is MeshInstance3D and String(c.name).begins_with("M_sign_"):
 			sign_meshes += 1
-	_check(signal_meshes == 0, "21. Nenhum semáforo presente (%d)" % signal_meshes)
 	_check(sign_meshes == 0, "22. Nenhuma placa presente (%d)" % sign_meshes)
 	# Os POSTES continuam: malha de mastro e de difusor presentes, e a
 	# contagem de postes bate com a especificação.

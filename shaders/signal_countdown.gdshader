@@ -51,6 +51,12 @@ void fragment() {
 	vec2 c = (cell + 0.5) / dots;
 	vec2 f = fract(uv * dots) - 0.5;
 	float led = 1.0 - smoothstep(0.28, 0.42, length(f));
+	// De longe (ponto de LED com menos de ~2 px na tela) o pixel cairia no vão
+	// entre os pontos e o número sumiria. Como o olho faz com o painel real,
+	// os pontos se fundem num segmento cheio conforme encolhem.
+	vec2 cells_per_px = fwidth(uv * dots);
+	float far = smoothstep(0.3, 0.8, max(cells_per_px.x, cells_per_px.y));
+	led = mix(led, 1.0, far);
 
 	float on = 0.0;
 	if (lit) {

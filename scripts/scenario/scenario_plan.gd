@@ -333,6 +333,43 @@ static func lamp_specs() -> Array[Dictionary]:
 	return out
 
 
+## Semáforos do cruzamento avenida × rua (add-traffic-signal-placement, D1).
+##
+## Cada cabeça fica DEPOIS do cruzamento, de frente para quem chega, com o poste
+## à direita de quem chega (o braço sai sobre a via):
+##   - avenida: centro da pista de 3 faixas (|z| = 9,1), logo depois da faixa de
+##     pedestre do outro lado (|x| = 12,0); poste na calçada, 0,8 m além da guia;
+##   - rua: centro da faixa de circulação rumo à avenida (|x| = 1,5), sobre o
+##     eixo do canteiro (z = 0); poste na ponta do canteiro, 0,5 m além da guia.
+## Grupos: 0 = A (avenida, os dois sentidos), 1 = B (rua norte), 2 = C (rua sul).
+##
+## Devolve `{variant, group, head: Vector2, facing: Vector3, pole: Vector2,
+## ground_y}` (variant: 0 = AVENUE, 1 = STREET, como `TrafficSignalGeometry`).
+static func signal_specs() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var ave_z := (AVE_CARRIAGE_INNER + AVE_CARRIAGE_OUTER) * 0.5            # 9,1
+	var ave_x := STREET_ASPHALT_HALF + CORNER_RADIUS + CROSSWALK_SETBACK \
+			+ CROSSWALK_LEN + SIGNAL_PAST_CROSSWALK                          # 12,0
+	var ave_pole_z := AVE_CARRIAGE_OUTER + SIGNAL_AVE_POLE_SETBACK           # 14,4
+	var lane_x := STREET_LANE_W * 0.5                                       # 1,5
+	var nose_pole_x := median_end_x() + CURB_W + SIGNAL_NOSE_POLE_SETBACK    # 6,7
+	# Avenida sentido oeste (pista z < 0, anda em −X): cabeça a oeste, olha +X.
+	out.append({"variant": 0, "group": 0, "head": Vector2(-ave_x, -ave_z),
+		"facing": Vector3(1, 0, 0), "pole": Vector2(-ave_x, -ave_pole_z)})
+	# Avenida sentido leste (pista z > 0, anda em +X): cabeça a leste, olha −X.
+	out.append({"variant": 0, "group": 0, "head": Vector2(ave_x, ave_z),
+		"facing": Vector3(-1, 0, 0), "pole": Vector2(ave_x, ave_pole_z)})
+	# Rua norte (vem em +Z pela faixa x < 0): olha −Z.
+	out.append({"variant": 1, "group": 1, "head": Vector2(-lane_x, 0.0),
+		"facing": Vector3(0, 0, -1), "pole": Vector2(-nose_pole_x, 0.0)})
+	# Rua sul (vem em −Z pela faixa x > 0): olha +Z.
+	out.append({"variant": 1, "group": 2, "head": Vector2(lane_x, 0.0),
+		"facing": Vector3(0, 0, 1), "pole": Vector2(nose_pole_x, 0.0)})
+	for spec in out:
+		spec["ground_y"] = ground_y(spec["pole"])
+	return out
+
+
 ## Quadrantes como retângulos (para os "blocos" do mapa e validação).
 static func quadrant_rects() -> Array[Rect2]:
 	var out: Array[Rect2] = []
@@ -443,9 +480,11 @@ const CROSSWALK_GAP := 0.60      # espaço entre listras
 const CROSSWALK_LEN := 4.0       # comprimento da faixa no sentido do tráfego
 const CROSSWALK_SETBACK := 0.2   # depois do fim do arco da esquina
 const PAINT_CLEAR := 0.2         # folga da tinta até sarjeta e ciclovia
-const BOX_BORDER := 0.20         # borda da área de conflito
-const BOX_LINE := 0.15           # diagonais da área de conflito
-const BOX_SPACING := 1.5         # distância perpendicular entre diagonais
+
+# --- Semáforos (add-traffic-signal-placement) ---
+const SIGNAL_PAST_CROSSWALK := 0.6    # cabeça da avenida depois da faixa de pedestre
+const SIGNAL_AVE_POLE_SETBACK := 0.8  # poste da avenida: da face da guia para a calçada
+const SIGNAL_NOSE_POLE_SETBACK := 0.5 # poste da rua: além da guia da ponta do canteiro
 
 
 ## Áreas das 6 faixas de pedestre. `{"rect": Rect2 (XZ), "across": "x"|"z"}`:
@@ -495,27 +534,6 @@ static func crosswalk_stripes() -> Array[Rect2]:
 			else:
 				out.append(Rect2(rc.position.x, s0, rc.size.x, CROSSWALK_STRIPE))
 	return out
-
-
-## Os três retângulos da área de conflito (XZ): central entre as ciclovias e um
-## em cada pista da avenida, até a linha da guia da avenida. A ciclovia passa
-## entre eles, inteira.
-static func box_junction_rects() -> Array[Rect2]:
-	var xa := street_asphalt_edge() - PAINT_CLEAR
-	var zc := bike_paint_inner() - PAINT_CLEAR
-	var zi := AVE_BIKE_OUTER + PAINT_CLEAR
-	var zo := AVE_CARRIAGE_OUTER
-	return [
-		Rect2(-xa, -zc, xa * 2.0, zc * 2.0),
-		Rect2(-xa, zi, xa * 2.0, zo - zi),
-		Rect2(-xa, -zo, xa * 2.0, zo - zi),
-	]
-
-
-## Passo, ao longo de x, entre diagonais vizinhas de uma mesma família
-## (`x ∓ z = k · passo`), para a distância PERPENDICULAR ser `BOX_SPACING`.
-static func box_diagonal_step() -> float:
-	return BOX_SPACING * sqrt(2.0)
 
 
 ## BRAÇOS DA RUA (change `add-avenue-street-class-markings`): cada lado da rua

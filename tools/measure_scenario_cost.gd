@@ -18,11 +18,17 @@ extends SceneTree
 ## `M_paint_yellow`), compartilhadas pela ciclovia, faixas de pedestre e área
 ## de conflito. Os triângulos continuam medidos contra a mesma base.
 ##
+## Teto 188 -> 202 malhas e base 34153 -> 35493 triangulos (change
+## `add-traffic-signal-placement`): os 4 semaforos do cruzamento entram como um
+## `TrafficSignalJunction` de 14 malhas fixas (SignalDark, SignalMetal, 9 de
+## lente e 3 de tela). Medido: +14 malhas e +1340 triangulos (37517 -> 38857).
+## A base de triangulos sobe exatamente esse custo; a tolerancia de 10% continua.
+##
 ## Uso:
 ##   godot --path . --headless --script tools/measure_scenario_cost.gd
 
-const BASE_MESHES := 188
-const BASE_PRIMS := 34153
+const BASE_MESHES := 202
+const BASE_PRIMS := 35493
 const PRIM_TOLERANCE := 0.10
 
 

@@ -19,6 +19,8 @@ const PLAN_PATH := "res://scripts/traffic/traffic_signal_plan.gd"
 const CONTROLLER_PATH := "res://scripts/traffic/traffic_signal_controller.gd"
 const HEAD_PATH := "res://scripts/traffic/traffic_signal_head.gd"
 const KIT_PATH := "res://scripts/traffic/traffic_signal_kit.gd"
+const GEOMETRY_PATH := "res://scripts/traffic/traffic_signal_geometry.gd"
+const JUNCTION_PATH := "res://scripts/traffic/traffic_signal_junction.gd"
 const COUNTDOWN_SHADER := "res://shaders/signal_countdown.gdshader"
 const SHOWCASE_SCENE := "res://scenes/testing/TrafficSignalShowcase.tscn"
 
@@ -42,7 +44,10 @@ func _initialize() -> void:
 	print("== Validação dos semáforos ==")
 	_test_plan()
 	_test_controller()
+	_test_three_stage()
 	_test_models()
+	_test_mount()
+	_test_junction()
 	await _test_showcase()
 	print("")
 	print("Verificações: %d · Falhas: %d" % [_checks, _failures])
@@ -82,34 +87,49 @@ func _new_plan(green: float = 30.0, amber: float = 5.0, all_red: float = 2.0) ->
 ## Mede, amostrando o plano, as durações contínuas de cada aspecto do grupo e
 ## se há conflito / vermelho geral. Devolve um resumo.
 func _sample_plan(plan: RefCounted, cycles: int) -> Dictionary:
+	var n: int = plan.group_count()
 	var cycle: float = plan.cycle_length()
 	var total := cycle * float(cycles)
 	var conflicts := 0
 	var all_red_time := 0.0
 	var bad_order := 0
-	var durations := [{}, {}]  # grupo -> aspecto -> Array[float]
-	var run_start := [0.0, 0.0]
-	var prev := [-1, -1]
+	var durations := []  # grupo -> aspecto -> Array[float]
+	var run_start := []
+	var prev := []
+	var green_starts := []  # grupo -> instantes (no 1º ciclo) em que abre
+	for g in n:
+		durations.append({})
+		run_start.append(0.0)
+		prev.append(-1)
+		green_starts.append([])
+	var expected := {GREEN: AMBER, AMBER: RED, RED: GREEN}
 	var t := 0.0
 	while t <= total + EPS:
-		var a0: int = plan.state_at(t, 0)["aspect"]
-		var a1: int = plan.state_at(t, 1)["aspect"]
-		if a0 != RED and a1 != RED:
+		var open_count := 0
+		var now := []
+		for g in n:
+			var a: int = plan.state_at(t, g)["aspect"]
+			now.append(a)
+			if a != RED:
+				open_count += 1
+		if open_count > 1:
 			conflicts += 1
-		if a0 == RED and a1 == RED:
+		if open_count == 0:
 			all_red_time += SAMPLE_STEP
-		var now := [a0, a1]
-		for g in 2:
+		for g in n:
 			if prev[g] != -1 and now[g] != prev[g]:
 				# Ordem válida: verde -> amarelo -> vermelho -> verde.
-				var expected := {GREEN: AMBER, AMBER: RED, RED: GREEN}
 				if expected[prev[g]] != now[g]:
 					bad_order += 1
+				if now[g] == GREEN and t < cycle:
+					green_starts[g].append(t)
 				if run_start[g] > EPS:  # descarta o primeiro trecho (parcial)
 					var list: Array = durations[g].get(prev[g], [])
 					list.append(t - run_start[g])
 					durations[g][prev[g]] = list
 				run_start[g] = t
+			elif prev[g] == -1 and now[g] == GREEN:
+				green_starts[g].append(t)
 			prev[g] = now[g]
 		t += SAMPLE_STEP
 	return {
@@ -117,6 +137,7 @@ func _sample_plan(plan: RefCounted, cycles: int) -> Dictionary:
 		"all_red_per_cycle": all_red_time / float(cycles),
 		"bad_order": bad_order,
 		"durations": durations,
+		"green_starts": green_starts,
 	}
 
 
@@ -188,6 +209,56 @@ func _test_plan() -> void:
 	_check(plan.state_at(-74.0 + 10.0, 0)["aspect"] == GREEN
 			and plan.state_at(74.0 * 1000.0 + 10.0, 0)["aspect"] == GREEN,
 			"P17 estado é periódico (t negativo e t grande)")
+
+
+# ------------------------------------------- T: plano de três estágios ----
+
+func _test_three_stage() -> void:
+	print("-- T: três estágios (avenida, rua norte, rua sul)")
+	var c := _new_controller()
+	if c == null:
+		_check(false, "T1  controlador existe")
+		return
+	var has_prop := false
+	for prop in c.get_property_list():
+		if prop["name"] == "group_greens":
+			has_prop = true
+	_check(has_prop, "T1  controlador tem group_greens")
+	if not has_prop:
+		c.queue_free()
+		return
+	c.group_greens = PackedFloat64Array([30.0, 20.0, 20.0])
+	var plan: RefCounted = c.get_plan()
+	_check(plan.group_count() == 3 and absf(plan.cycle_length() - 91.0) < EPS,
+			"T2  [30, 20, 20] + amarelo 5 + geral 2: 3 grupos, ciclo 91 s (%.2f)" % plan.cycle_length())
+	_check(absf(plan.red_length(0) - 56.0) < EPS and absf(plan.red_length(1) - 66.0) < EPS
+			and absf(plan.red_length(2) - 66.0) < EPS, "T3  vermelhos 56 / 66 / 66 s")
+	var s := _sample_plan(plan, 5)
+	_check(s["conflicts"] == 0, "T4  5 ciclos a cada 0,05 s: nunca dois grupos abertos (%d)" % s["conflicts"])
+	_check(absf(s["all_red_per_cycle"] - 6.0) < SAMPLE_STEP * 4.0,
+			"T5  vermelho geral de 2 s nas três trocas (%.2f s/ciclo, esperado 6)" % s["all_red_per_cycle"])
+	var starts: Array = s["green_starts"]
+	var order_ok: bool = s["bad_order"] == 0 and starts[0].size() == 1 and starts[1].size() == 1 \
+			and starts[2].size() == 1 and absf(starts[0][0]) < 0.06 \
+			and absf(starts[1][0] - 37.0) < 0.06 and absf(starts[2][0] - 64.0) < 0.06
+	_check(order_ok, "T6  ordem A (0 s) -> B (37 s) -> C (64 s) no ciclo")
+	var dur_ok := true
+	var greens := [30.0, 20.0, 20.0]
+	var reds := [56.0, 66.0, 66.0]
+	for g in 3:
+		var d: Dictionary = s["durations"][g]
+		dur_ok = dur_ok and _durations_close(d.get(GREEN, []), greens[g]) \
+				and _durations_close(d.get(AMBER, []), 5.0) and _durations_close(d.get(RED, []), reds[g])
+	_check(dur_ok, "T7  durações medidas: verdes 30/20/20, amarelos 5, vermelhos 56/66/66")
+	c.set_time(0.0)
+	_check(c.display_value(0) == 30 and c.display_value(1) == 37 and c.display_value(2) == 64,
+			"T8  t=0: A mostra 30, B mostra 37 e C mostra 64 (%d/%d/%d)"
+			% [c.display_value(0), c.display_value(1), c.display_value(2)])
+	c.queue_free()
+	var d2 := _new_controller()
+	_check(absf(d2.get_plan().cycle_length() - 74.0) < EPS and d2.get_plan().group_count() == 2,
+			"T9  sem group_greens o padrão continua 2 grupos de 74 s")
+	d2.queue_free()
 
 
 # ---------------------------------------------------- C: controlador ------
@@ -430,10 +501,18 @@ func _test_models() -> void:
 				"M14 %s: suporte liga a carcaça ao temporizador" % name)
 		_check(display != null and display.position.z > timer.end.z - 0.01,
 				"M15 %s: mostrador na frente do temporizador" % name)
-	var arm := _local_aabb(street, "ArmStub")
-	_check(arm.size != Vector3.ZERO and arm.position.x >= _local_aabb(street, "Timer").end.x - 0.01,
-			"M16 rua: toco de braço à direita do temporizador")
-	_check(ave.get_node_or_null("ArmStub") == null, "M17 avenida: sem toco de braço (desenho)")
+	_check(street.get_node_or_null("ArmStub") == null and ave.get_node_or_null("ArmStub") == null,
+			"M16 nenhuma cabeça tem toco de braço (o braço vem do conjunto do poste)")
+	_check(_script_has(_load_script(GEOMETRY_PATH), "emit_mount"),
+			"M17 o braço até o poste é desenhado por TrafficSignalGeometry.emit_mount()")
+
+	# Leitura de longe (D11): cabeça 2× e temporizador 3,5×; pontos de LED
+	# fundidos em segmento cheio quando ficam pequenos na tela.
+	var geo_scale := _load_script(GEOMETRY_PATH)
+	var shader_src: String = (load(COUNTDOWN_SHADER) as Shader).code if ResourceLoader.exists(COUNTDOWN_SHADER) else ""
+	_check(geo_scale != null and absf(geo_scale.LENS_RADIUS - 0.20) < EPS and absf(geo_scale.TIMER_SCREEN.x - 0.38 * 3.5) < EPS
+			and absf(geo_scale.TIMER_SCREEN.y - 0.30 * 3.5) < EPS and shader_src.contains("fwidth"),
+			"M25 cabeça 2× (lentes de 400 mm), tela do temporizador 3,5× (1,33 × 1,05 m) e LED fundido de longe")
 
 	# Lentes acesas conforme o aspecto.
 	var asp_ok := true
@@ -494,6 +573,214 @@ func _test_models() -> void:
 		n.queue_free()
 
 
+# ------------------------------------------- K: poste, braço e altura ----
+
+const ROAD_Y := 0.02
+const CLEARANCE := 5.50
+## Piso do poste no teste (topo de uma calçada qualquer).
+const POLE_GROUND_Y := 0.17
+
+
+func _script_has(script: Script, method: String) -> bool:
+	if script == null:
+		return false
+	for m in script.get_script_method_list():
+		if m["name"] == method:
+			return true
+	return false
+
+
+## Monta cabeça + conjunto com uma ScenarioMesh por peça e devolve as AABBs
+## (no espaço local da cabeça quando `yaw = 0`).
+func _mount_parts(geo: Script, variant: int, pole_offset: float, yaw: float = 0.0) -> Dictionary:
+	var head_y: float = geo.head_center_y(variant, ROAD_Y)
+	var xf := Transform3D(Basis(Vector3.UP, yaw), Vector3(0.0, head_y, 0.0))
+	var housing := ScenarioMesh.new()
+	var timer := ScenarioMesh.new()
+	var bracket := ScenarioMesh.new()
+	geo.emit_head(variant, xf, {"housing": housing, "timer": timer, "metal": bracket})
+	var parts := {"arm": ScenarioMesh.new(), "elbow": ScenarioMesh.new(),
+			"pole": ScenarioMesh.new(), "plate": ScenarioMesh.new()}
+	var sinks := parts.duplicate()
+	sinks["metal"] = ScenarioMesh.new()
+	var info: Dictionary = geo.emit_mount(variant, xf, pole_offset, POLE_GROUND_Y, sinks)
+	var out := {"xf": xf, "info": info,
+			"housing": housing.commit().get_aabb(), "timer": timer.commit().get_aabb()}
+	for k in parts:
+		out[k] = (parts[k] as ScenarioMesh).commit().get_aabb()
+	return out
+
+
+func _test_mount() -> void:
+	print("-- K: poste, braço e altura")
+	var geo := _load_script(GEOMETRY_PATH)
+	var has_mount := _script_has(geo, "emit_mount") and _script_has(geo, "head_center_y")
+	_check(has_mount, "K1  geometria tem emit_mount() e head_center_y()")
+	if not has_mount:
+		return
+	var tol := 0.006
+	for variant in [AVENUE, STREET]:
+		for offset in [3.0, 5.3]:
+			var tag := "%s %.1f m" % ["avenida" if variant == AVENUE else "rua", offset]
+			var p := _mount_parts(geo, variant, offset)
+			var housing: AABB = p["housing"]
+			var timer: AABB = p["timer"]
+			var arm: AABB = p["arm"]
+			var elbow: AABB = p["elbow"]
+			var pole: AABB = p["pole"]
+			var plate: AABB = p["plate"]
+			var arm_y := arm.get_center().y
+			_check(absf(housing.position.y - ROAD_Y - CLEARANCE) <= 0.01,
+					"K2  %s: base da cabeça a 5,50 m do asfalto (%.3f)" % [tag, housing.position.y - ROAD_Y])
+			_check(arm.size.y > 0.0 and arm.size.y <= 0.13 and absf(arm.size.z - arm.size.y) < 0.01
+					and arm_y > timer.position.y and arm_y < timer.end.y,
+					"K3  %s: braço nivelado na altura do temporizador" % tag)
+			_check(arm.position.x <= timer.end.x and arm.position.x >= timer.end.x - 0.02,
+					"K4  %s: braço sai do lado direito do temporizador (sem fresta)" % tag)
+			_check(elbow.size.x > 0.3 and arm.end.x >= elbow.position.x - tol
+					and absf(elbow.end.y - arm.end.y) < 0.03,
+					"K5  %s: braço encontra o cotovelo sem fresta" % tag)
+			_check(pole.size.y > 1.0 and elbow.position.y <= pole.end.y + tol
+					and absf(elbow.end.x - pole.end.x) < 0.03,
+					"K6  %s: cotovelo desce até o topo do poste" % tag)
+			_check(absf(pole.get_center().x - offset) <= 0.01 and absf(pole.get_center().z) <= 0.01,
+					"K7  %s: eixo do poste a %.1f m da cabeça, à direita dela" % [tag, offset])
+			_check(absf(pole.position.y - POLE_GROUND_Y) <= tol and absf(plate.position.y - POLE_GROUND_Y) <= tol
+					and plate.size.x >= 0.39,
+					"K8  %s: poste e placa de base no piso" % tag)
+			_check(absf(pole.end.y - (arm_y - geo.ELBOW_RADIUS)) <= tol and pole.end.y > housing.position.y,
+					"K9  %s: topo do poste = braço − raio do cotovelo, acima da base da cabeça" % tag)
+	# Girado: o poste continua no +X local da cabeça.
+	var yaw := -PI * 0.5
+	var r := _mount_parts(geo, STREET, 5.2, yaw)
+	var want: Vector3 = (r["xf"] as Transform3D) * Vector3(5.2, 0.0, 0.0)
+	var got: Vector3 = (r["pole"] as AABB).get_center()
+	_check(Vector2(got.x - want.x, got.z - want.z).length() <= 0.01,
+			"K10 cabeça girada: poste no +X local da cabeça (%.2f, %.2f)" % [got.x, got.z])
+	var info: Dictionary = r["info"]
+	_check(info.has("pole_top") and info.has("pole_base") and info.has("arm_length"),
+			"K11 emit_mount devolve pole_top, pole_base e arm_length")
+
+
+# ----------------------------------------------- J: cruzamento mesclado ----
+
+## Os 4 placements de D1 (cruzamento avenida × rua do cenário).
+func _d1_placements() -> Array:
+	return [
+		{"variant": AVENUE, "group": 0, "head": Vector2(-12.0, -9.1), "facing": Vector3.RIGHT,
+				"pole": Vector2(-12.0, -14.4), "ground_y": POLE_GROUND_Y},
+		{"variant": AVENUE, "group": 0, "head": Vector2(12.0, 9.1), "facing": Vector3.LEFT,
+				"pole": Vector2(12.0, 14.4), "ground_y": POLE_GROUND_Y},
+		{"variant": STREET, "group": 1, "head": Vector2(-1.5, 0.0), "facing": Vector3.FORWARD,
+				"pole": Vector2(-6.7, 0.0), "ground_y": POLE_GROUND_Y},
+		{"variant": STREET, "group": 2, "head": Vector2(1.5, 0.0), "facing": Vector3.BACK,
+				"pole": Vector2(6.7, 0.0), "ground_y": POLE_GROUND_Y},
+	]
+
+
+func _mesh_aabb(node: Node, child: String) -> AABB:
+	var mi := node.get_node_or_null(child) as MeshInstance3D
+	if mi == null or mi.mesh == null:
+		return AABB()
+	return mi.transform * mi.mesh.get_aabb()
+
+
+## Grupo/aspecto acesos pela malha mesclada (material aplicado).
+func _junction_lit(j: Node, kit: Script, groups: int) -> Array:
+	var names := ["red", "amber", "green"]
+	var out := []
+	for g in groups:
+		var lit := []
+		for a in 3:
+			var mi := j.get_node_or_null("SignalLens_g%d_%s" % [g, names[a]]) as MeshInstance3D
+			if mi != null and mi.material_override == kit.lens_material(a, true):
+				lit.append(a)
+		out.append(lit)
+	return out
+
+
+func _test_junction() -> void:
+	print("-- J: cruzamento mesclado")
+	var script := _load_script(JUNCTION_PATH)
+	_check(script != null, "J1  script do cruzamento existe (%s)" % JUNCTION_PATH)
+	if script == null:
+		return
+	var kit := _load_script(KIT_PATH)
+	var ctl := _new_controller()
+	ctl.group_greens = PackedFloat64Array([30.0, 20.0, 20.0])
+	var j: Node3D = script.new()
+	root.add_child(j)
+	j.build(_d1_placements(), ctl, ROAD_Y)
+
+	var meshes := []
+	for child in j.get_children():
+		if child is MeshInstance3D:
+			meshes.append(String(child.name))
+	var expected := ["SignalDark", "SignalMetal"]
+	for g in 3:
+		for a in ["red", "amber", "green"]:
+			expected.append("SignalLens_g%d_%s" % [g, a])
+		expected.append("SignalDisplay_g%d" % g)
+	var names_ok := meshes.size() == 14
+	for e in expected:
+		names_ok = names_ok and meshes.has(e)
+	_check(names_ok, "J2  exatamente 14 malhas: SignalDark, SignalMetal, 9 de lente, 3 de tela (%d)" % meshes.size())
+
+	var proxies_ok := true
+	for g in 3:
+		proxies_ok = proxies_ok and ctl.heads_in_group(g).size() == 1
+	_check(proxies_ok, "J3  um proxy registrado por grupo no controlador")
+
+	ctl.set_time(1.0)
+	var lit0 := _junction_lit(j, kit, 3)
+	_check(lit0 == [[GREEN], [RED], [RED]], "J4  t=1: A verde, B e C vermelhos nas malhas (%s)" % str(lit0))
+	ctl.set_time(40.0)
+	var lit1 := _junction_lit(j, kit, 3)
+	_check(lit1 == [[RED], [GREEN], [RED]], "J5  t=40: só as lentes de B mudam para verde (%s)" % str(lit1))
+	ctl.set_time(70.0)
+	var lit2 := _junction_lit(j, kit, 3)
+	_check(lit2 == [[RED], [RED], [GREEN]], "J6  t=70: C verde (%s)" % str(lit2))
+
+	var disp_ok := true
+	for g in 3:
+		var mi := j.get_node_or_null("SignalDisplay_g%d" % g) as MeshInstance3D
+		disp_ok = disp_ok and mi != null and mi.material_override == ctl.countdown_material(g)
+	_check(disp_ok, "J7  cada malha de tela usa o material do temporizador do seu grupo")
+
+	var green_a := _mesh_aabb(j, "SignalLens_g0_green")
+	_check(green_a.position.x < -11.5 and green_a.end.x > 11.5,
+			"J8  verde do grupo A cobre as duas cabeças da avenida (x %.1f a %.1f)" % [green_a.position.x, green_a.end.x])
+
+	var facing_ok := true
+	var checks := {"SignalLens_g1_red": Vector3.FORWARD, "SignalLens_g2_red": Vector3.BACK}
+	for n in checks:
+		var mi := j.get_node_or_null(n) as MeshInstance3D
+		if mi == null:
+			facing_ok = false
+			continue
+		var normals: PackedVector3Array = mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_NORMAL]
+		for nn in normals:
+			facing_ok = facing_ok and nn.dot(checks[n]) > 0.99
+	_check(facing_ok, "J9  lentes das ruas voltadas para quem chega (B para −Z, C para +Z)")
+
+	var dark := _mesh_aabb(j, "SignalDark")
+	_check(absf(dark.position.y - ROAD_Y - CLEARANCE) <= 0.01,
+			"J10 base das cabeças a 5,50 m do asfalto (%.3f)" % (dark.position.y - ROAD_Y))
+	var metal := _mesh_aabb(j, "SignalMetal")
+	_check(absf(metal.position.y - POLE_GROUND_Y) <= 0.006 and metal.position.z < -14.0 and metal.end.x > 6.7,
+			"J11 postes no piso, nas posições de D1")
+
+	var shadow_ok := true
+	for child in j.get_children():
+		if child is MeshInstance3D and (String(child.name).begins_with("SignalLens") or String(child.name).begins_with("SignalDisplay")):
+			shadow_ok = shadow_ok and child.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_check(shadow_ok, "J12 lentes e telas não projetam sombra")
+	var info: Array = j.pole_positions()
+	_check(info.size() == 4, "J13 pole_positions() lista os 4 postes (colisão no cenário)")
+	j.queue_free()
+	ctl.queue_free()
+
+
 # -------------------------------------------------------- V: vitrine ------
 
 func _test_showcase() -> void:
@@ -518,50 +805,58 @@ func _test_showcase() -> void:
 
 	var a: Array = show.heads_a
 	var b: Array = show.heads_b
-	var kinds_ok := a.size() == 3 and b.size() == 3
-	for h in a:
-		kinds_ok = kinds_ok and h.variant == AVENUE and h.group == 0
-	for h in b:
-		kinds_ok = kinds_ok and h.variant == STREET and h.group == 1
-	_check(kinds_ok, "V3  grupo A = 3 cabeças de avenida (modelo + 2 no cruzamento); grupo B = 3 de rua")
-	_check(show.camera_names().size() >= 3, "V4  câmeras: modelos, cruzamento e motorista")
+	var kinds_ok: bool = a.size() == 1 and b.size() == 1 and a[0].variant == AVENUE and a[0].group == 0 \
+			and b[0].variant == STREET and b[0].group == 1
+	_check(kinds_ok, "V3  modelos: cabeça de avenida no grupo A e de rua no grupo B")
+	var geo := _load_script(GEOMETRY_PATH)
+	var mount_ok := true
+	for h in [show.model_avenue, show.model_street]:
+		var bottom: float = h.global_position.y + geo.housing_bottom(h.variant)
+		mount_ok = mount_ok and absf(bottom - ROAD_Y - CLEARANCE) <= 0.01 \
+				and show.get_node_or_null(String(h.name) + "_Pole") != null
+	_check(mount_ok, "V4  modelos no poste com braço, base a 5,50 m do piso")
+	var j: Node = show.junction
+	var jm := 0
+	if j != null:
+		for c in j.get_children():
+			if c is MeshInstance3D:
+				jm += 1
+	_check(j != null and jm == 14 and j.placements.size() == 4 and ctl.get_plan().group_count() == 3,
+			"V5  cruzamento de teste: layout D1, 14 malhas, controlador de 3 grupos")
+	_check(show.camera_names().size() >= 5, "V6  câmeras: modelos, cruzamento e motoristas (avenida, rua norte, rua sul)")
 
 	# Um ciclo inteiro a 20× em frames de 1/60 s.
 	ctl.speed = 20.0
 	var hud_ok := true
 	var steps := 0
-	var seen_a := {}
-	var seen_b := {}
-	while ctl.time < 74.0 + 1.0:
+	var seen := [{}, {}, {}]
+	while ctl.time < 91.0 + 1.0:
 		ctl.advance(1.0 / 60.0)
 		show.sample()
 		steps += 1
-		var aa: int = ctl.aspect(0)
-		var ab: int = ctl.aspect(1)
-		seen_a[aa] = true
-		seen_b[ab] = true
 		var txt: String = show.hud_text()
-		if not txt.contains("Grupo A (avenida): %s  %02d s" % [_aspect_name(aa), ctl.display_value(0)]) \
-				or not txt.contains("Grupo B (rua):     %s  %02d s" % [_aspect_name(ab), ctl.display_value(1)]):
+		for g in 3:
+			var ag: int = ctl.aspect(g)
+			seen[g][ag] = true
+			if not txt.contains("%s %s  %02d s" % [show.GROUP_LABELS[g], _aspect_name(ag), ctl.display_value(g)]):
+				hud_ok = false
+			if j.group_proxy(g).aspect != ag:
+				hud_ok = false
+		if a[0].aspect != ctl.aspect(0) or b[0].aspect != ctl.aspect(1):
 			hud_ok = false
-		for h in a:
-			if h.aspect != aa:
-				hud_ok = false
-		for h in b:
-			if h.aspect != ab:
-				hud_ok = false
-	_check(show.conflicts == 0, "V5  ciclo inteiro a 20× (%d frames): zero conflitos entre A e B" % steps)
-	_check(seen_a.size() == 3 and seen_b.size() == 3, "V6  os dois grupos passaram por verde, amarelo e vermelho")
-	_check(hud_ok, "V7  HUD e lentes coerentes com o controlador em todos os frames")
+	_check(show.conflicts == 0, "V7  ciclo inteiro a 20× (%d frames): zero conflitos entre A, B e C" % steps)
+	_check(seen[0].size() == 3 and seen[1].size() == 3 and seen[2].size() == 3,
+			"V8  os três grupos passaram por verde, amarelo e vermelho")
+	_check(hud_ok, "V9  HUD, modelos e cruzamento coerentes com o controlador em todos os frames")
 
-	# O detector de conflito funciona: forçar uma cabeça de B no verde enquanto
+	# O detector de conflito funciona: forçar a cabeça de B no verde enquanto
 	# A está verde tem de ser acusado (e aparecer na HUD).
 	ctl.set_time(10.0)
 	show.conflicts = 0
 	b[0].apply_aspect(GREEN)
 	show.sample()
 	_check(show.conflicts == 1 and show.hud_text().contains("CONFLITO"),
-			"V8  detector de conflito acusa A e B abertos juntos (cabeça forçada)")
+			"V10 detector de conflito acusa dois grupos abertos juntos (cabeça forçada)")
 	show.queue_free()
 	await process_frame
 

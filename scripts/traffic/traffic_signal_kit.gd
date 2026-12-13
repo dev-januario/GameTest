@@ -11,8 +11,8 @@ class_name TrafficSignalKit
 
 const COUNTDOWN_SHADER := "res://shaders/signal_countdown.gdshader"
 
-## Raio e espessura da lente (foco de 200 mm).
-const LENS_RADIUS := 0.10
+## Raio e espessura da lente (escala da cabeça em TrafficSignalGeometry).
+const LENS_RADIUS := TrafficSignalGeometry.LENS_RADIUS
 const LENS_DEPTH := 0.02
 const LENS_SEGMENTS := 24
 ## Passo dos pontos de LED na lente (m). A textura tem 8×8 pontos por tile.

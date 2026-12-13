@@ -68,6 +68,7 @@ func build(parent: Node3D, scenario_kit: ScenarioKit, seed_value: int = 20261202
 	_build_houses()
 	_build_vegetation()
 	_build_lamps()
+	_build_traffic_signals()
 	_build_boundary()
 	_commit_meshes()
 
@@ -853,12 +854,11 @@ func _build_bike_lanes() -> void:
 ## `PAINT_CLEAR`), então não existe par coplanar com ela.
 func _build_intersection_paint() -> void:
 	var white := _m("paint_white", kit.road_paint_white)
-	var yellow := _m("paint_yellow", kit.road_paint_yellow)
 	var y := ScenarioPlan.ROAD_Y + 0.006
 	for r in ScenarioPlan.crosswalk_stripes():
 		white.quad_up(r.position.x, r.position.y, r.end.x, r.end.y, y)
-	for r in ScenarioPlan.box_junction_rects():
-		_box_junction(yellow, r, y)
+	# A área de conflito amarela (quadriculado no centro do cruzamento) foi
+	# removida a pedido do usuário: o cruzamento fica só com asfalto.
 
 
 ## Sinalização de cada braço de rua e de avenida, decidida pela classe dele
@@ -873,70 +873,6 @@ func _build_street_class_paint() -> void:
 	for arm in ScenarioPlan.street_arms() + ScenarioPlan.avenue_arms():
 		for piece in StreetClass.markings(arm):
 			(meshes[piece["color"]] as ScenarioMesh).polygon_up(piece["poly"], y)
-
-
-## Uma área de conflito: borda contínua por dentro de `r` e diagonais a 45°.
-##
-## Família A (`x − z = c`) sai inteira, recortada pelo interior da borda.
-## Família B (`x + z = c`) é recortada também pelas faixas da família A: cada
-## linha vira trechos entre os cruzamentos. Assim nenhum ponto tem duas peças
-## de tinta (cruzamento = uma superfície). Todos os pedaços são convexos.
-func _box_junction(m: ScenarioMesh, r: Rect2, y: float) -> void:
-	var b := ScenarioPlan.BOX_BORDER
-	# Borda: faixas de cima e de baixo inteiras; laterais entre elas.
-	m.quad_up(r.position.x, r.position.y, r.end.x, r.position.y + b, y)
-	m.quad_up(r.position.x, r.end.y - b, r.end.x, r.end.y, y)
-	m.quad_up(r.position.x, r.position.y + b, r.position.x + b, r.end.y - b, y)
-	m.quad_up(r.end.x - b, r.position.y + b, r.end.x, r.end.y - b, y)
-	var inner := r.grow(-b)
-	var inner_poly := PackedVector2Array([inner.position,
-		Vector2(inner.end.x, inner.position.y), inner.end,
-		Vector2(inner.position.x, inner.end.y)])
-	var a_strips := _box_diagonals(inner, 1.0)
-	for strip in a_strips:
-		for piece in Geometry2D.intersect_polygons(strip, inner_poly):
-			m.polygon_up(piece, y)
-	for strip in _box_diagonals(inner, -1.0):
-		var pieces: Array = Geometry2D.intersect_polygons(strip, inner_poly)
-		for a in a_strips:
-			var next: Array = []
-			for piece in pieces:
-				next.append_array(Geometry2D.clip_polygons(piece, a))
-			pieces = next
-		for piece in pieces:
-			m.polygon_up(piece, y)
-
-
-## Faixas (polígonos) das diagonais de uma família que tocam `rect`.
-## `fam = 1`: linhas `x − z = c`; `fam = −1`: linhas `x + z = c`; `c` é
-## múltiplo de `box_diagonal_step()` (o desenho passa pela origem e fica
-## simétrico em relação ao centro do cruzamento).
-func _box_diagonals(rect: Rect2, fam: float) -> Array[PackedVector2Array]:
-	var out: Array[PackedVector2Array] = []
-	var step := ScenarioPlan.box_diagonal_step()
-	var hw := ScenarioPlan.BOX_LINE * 0.5
-	# Direção da linha e normal unitárias.
-	var d := Vector2(1.0, fam).normalized()
-	var n := Vector2(1.0, -fam).normalized()
-	# Valores de c = x − fam·z nos cantos do retângulo.
-	var cs: Array[float] = []
-	for p in [rect.position, rect.end, Vector2(rect.position.x, rect.end.y),
-			Vector2(rect.end.x, rect.position.y)]:
-		cs.append(p.x - fam * p.y)
-	var c_lo: float = cs.min()
-	var c_hi: float = cs.max()
-	var reach := rect.size.length() + 1.0
-	var k0 := int(floor((c_lo - 1.0) / step))
-	var k1 := int(ceil((c_hi + 1.0) / step))
-	for k in range(k0, k1 + 1):
-		var c := k * step
-		# Ponto da linha x − fam·z = c mais perto do centro do retângulo.
-		var ctr := rect.get_center()
-		var base := ctr + n * ((c - (ctr.x - fam * ctr.y)) / (n.x - fam * n.y))
-		out.append(PackedVector2Array([
-			base - d * reach - n * hw, base + d * reach - n * hw,
-			base + d * reach + n * hw, base - d * reach + n * hw]))
-	return out
 
 
 ## Colisão do canteiro: segue o contorno arredondado da guia.
@@ -1684,10 +1620,14 @@ func _overlaps_building(p: Vector2, radius: float) -> bool:
 	return false
 
 
-## Perto de um poste de iluminação (evita árvore atravessando o mastro).
+## Perto de um poste de iluminação ou de semáforo (evita árvore atravessando
+## o mastro).
 func _near_urban_furniture(p: Vector2) -> bool:
 	for spec in ScenarioPlan.lamp_specs():
 		if p.distance_to(spec["pos"] as Vector2) < TREE_CLEARANCE_POST:
+			return true
+	for spec in ScenarioPlan.signal_specs():
+		if p.distance_to(spec["pole"] as Vector2) < TREE_CLEARANCE_POST:
 			return true
 	return false
 
@@ -1929,6 +1869,34 @@ func _build_lamps() -> void:
 		# Colisão do poste (só o mastro; a luminária fica alta).
 		_add_collision_box(Vector2(p.x, p.y), Vector2(0.34, 0.34), gy + 6.8, gy)
 		stats["lamps"] += 1
+
+
+## Semáforos do cruzamento (add-traffic-signal-placement): um controlador de
+## três estágios (avenida 30 s, rua norte 20 s, rua sul 20 s) e todas as cabeças,
+## braços e postes mesclados num `TrafficSignalJunction` (14 malhas fixas).
+## O controlador roda em segundos reais e para quando a árvore pausa.
+func _build_traffic_signals() -> void:
+	var node := Node3D.new()
+	node.name = "TrafficSignals"
+	root.add_child(node)
+	var ctl := TrafficSignalController.new()
+	ctl.name = "Controller"
+	ctl.group_greens = PackedFloat64Array([30.0, 20.0, 20.0])
+	node.add_child(ctl)
+	var junction := TrafficSignalJunction.new()
+	junction.name = "Junction"
+	node.add_child(junction)
+	var specs := ScenarioPlan.signal_specs()
+	junction.build(specs, ctl, ScenarioPlan.ROAD_Y)
+	# Colisão: só o poste, até o topo (braço e cabeça ficam fora do alcance).
+	for i in specs.size():
+		var gy: float = specs[i]["ground_y"]
+		_add_collision_box(specs[i]["pole"], Vector2(0.30, 0.30), junction.pole_top_y(i), gy)
+	for c in junction.get_children():
+		if c is MeshInstance3D:
+			stats["draw_nodes"] += 1
+			stats["triangles"] += (c as MeshInstance3D).mesh.get_faces().size() / 3
+	stats["signals"] = specs.size()
 
 
 ## Geometria do poste em espaço LOCAL (braço em -Z). Altura total ≈ 7,6 m.

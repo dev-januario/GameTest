@@ -5,7 +5,7 @@ class_name TrafficSignalHead
 ##   AVENUE  "T": dois vermelhos lado a lado em cima, amarelo e verde embaixo,
 ##           temporizador à direita num suporte curto.
 ##   STREET  vertical vermelho / amarelo / verde, temporizador à direita num
-##           suporte e um toco de braço continuando para a direita.
+##           suporte. O braço até o poste vem de `emit_mount()`.
 ##
 ## Espaço local: a cabeça olha para +Z (as lentes ficam na face +Z), +X é a
 ## DIREITA de quem olha o semáforo de frente, e a origem é o centro da carcaça
@@ -19,34 +19,23 @@ enum Variant { AVENUE, STREET }
 
 const Aspect := TrafficSignalPlan.Aspect
 
-# --- Medidas (D6), em metros --------------------------------------------------
-## Distância entre centros de lentes (módulo do foco de 200 mm).
-const LENS_PITCH := 0.30
-const HOUSING_DEPTH := 0.22
-const FRONT_Z := HOUSING_DEPTH * 0.5
-## Rua: carcaça única 0,30 × 0,90.
-const STREET_HOUSING := Vector3(0.30, 0.90, HOUSING_DEPTH)
-## Avenida: linha de cima 0,60 × 0,30 (dois vermelhos) e coluna 0,30 × 0,60.
-const AVENUE_TOP := Vector3(0.60, 0.30, HOUSING_DEPTH)
-const AVENUE_COLUMN := Vector3(0.30, 0.60, HOUSING_DEPTH)
-## Pala (visor): casca sobre a metade de cima da lente, mais funda no topo.
-const VISOR_RADIUS := 0.118
-const VISOR_DEPTH_TOP := 0.20
-const VISOR_DEPTH_SIDE := 0.10
-const VISOR_SEGMENTS := 12
-const VISOR_OVERHANG := 0.35  # rad abaixo da horizontal, de cada lado
-## Temporizador: caixa e tela.
-const TIMER_SIZE := Vector3(0.46, 0.40, 0.12)
-const TIMER_SCREEN := Vector2(0.38, 0.30)
-## Topo do temporizador alinhado ao topo da carcaça.
-const TIMER_CENTER_Y := 0.25
-## Vão entre a carcaça e o temporizador (comprimento visível do suporte).
-const BRACKET_GAP := 0.10
-const BRACKET_Y := 0.30
-const BRACKET_SECTION := Vector2(0.06, 0.06)
-## Toco de braço da rua (para fixar no poste depois).
-const ARM_LENGTH := 0.40
-const ARM_SECTION := Vector2(0.08, 0.08)
+# --- Medidas (vêm de TrafficSignalGeometry, a fonte única) -------------------
+const LENS_PITCH := TrafficSignalGeometry.LENS_PITCH
+const HOUSING_DEPTH := TrafficSignalGeometry.HOUSING_DEPTH
+const FRONT_Z := TrafficSignalGeometry.FRONT_Z
+const STREET_HOUSING := TrafficSignalGeometry.STREET_HOUSING
+const AVENUE_TOP := TrafficSignalGeometry.AVENUE_TOP
+const AVENUE_COLUMN := TrafficSignalGeometry.AVENUE_COLUMN
+const VISOR_RADIUS := TrafficSignalGeometry.VISOR_RADIUS
+const VISOR_DEPTH_TOP := TrafficSignalGeometry.VISOR_DEPTH_TOP
+const VISOR_DEPTH_SIDE := TrafficSignalGeometry.VISOR_DEPTH_SIDE
+const VISOR_SEGMENTS := TrafficSignalGeometry.VISOR_SEGMENTS
+const TIMER_SIZE := TrafficSignalGeometry.TIMER_SIZE
+const TIMER_SCREEN := TrafficSignalGeometry.TIMER_SCREEN
+const TIMER_CENTER_Y := TrafficSignalGeometry.TIMER_CENTER_Y
+const BRACKET_GAP := TrafficSignalGeometry.BRACKET_GAP
+const BRACKET_Y := TrafficSignalGeometry.BRACKET_Y
+const BRACKET_SECTION := TrafficSignalGeometry.BRACKET_SECTION
 
 @export var variant: Variant = Variant.STREET
 ## Grupo semafórico no controlador (0 = A, 1 = B, ...).
@@ -76,40 +65,14 @@ func build() -> void:
 		return
 	_built = true
 	var housing := ScenarioMesh.new()
-	var housing_right: float
-	if variant == Variant.AVENUE:
-		housing.box(Vector3(0.0, LENS_PITCH, 0.0), AVENUE_TOP)
-		housing.box(Vector3(0.0, -LENS_PITCH * 0.5, 0.0), AVENUE_COLUMN)
-		housing_right = AVENUE_TOP.x * 0.5
-		_add_lens(housing, Aspect.RED, Vector2(-LENS_PITCH * 0.5, LENS_PITCH))
-		_add_lens(housing, Aspect.RED, Vector2(LENS_PITCH * 0.5, LENS_PITCH))
-	else:
-		housing.box(Vector3.ZERO, STREET_HOUSING)
-		housing_right = STREET_HOUSING.x * 0.5
-		_add_lens(housing, Aspect.RED, Vector2(0.0, LENS_PITCH))
-	_add_lens(housing, Aspect.AMBER, Vector2(0.0, 0.0))
-	_add_lens(housing, Aspect.GREEN, Vector2(0.0, -LENS_PITCH))
-	_add_mesh("Housing", housing.commit(), TrafficSignalKit.housing_material())
-
-	# Temporizador à direita, preso por um suporte.
-	var timer_left := housing_right + BRACKET_GAP
-	var timer_center := Vector3(timer_left + TIMER_SIZE.x * 0.5, TIMER_CENTER_Y, 0.0)
 	var timer := ScenarioMesh.new()
-	timer.box(timer_center, TIMER_SIZE)
-	_add_mesh("Timer", timer.commit(), TrafficSignalKit.housing_material())
-
 	var bracket := ScenarioMesh.new()
-	# Entra 1 cm em cada caixa para não deixar fresta.
-	bracket.box(Vector3(housing_right + BRACKET_GAP * 0.5, BRACKET_Y, 0.0),
-			Vector3(BRACKET_GAP + 0.02, BRACKET_SECTION.x, BRACKET_SECTION.y))
+	_visors = TrafficSignalGeometry.emit_head(variant, Transform3D.IDENTITY, {
+		"housing": housing, "timer": timer, "metal": bracket, "lens": _add_lens,
+	})
+	_add_mesh("Housing", housing.commit(), TrafficSignalKit.housing_material())
+	_add_mesh("Timer", timer.commit(), TrafficSignalKit.housing_material())
 	_add_mesh("Bracket", bracket.commit(), TrafficSignalKit.metal_material())
-
-	if variant == Variant.STREET:
-		var arm := ScenarioMesh.new()
-		var arm_left := timer_left + TIMER_SIZE.x - 0.005
-		arm.box(Vector3(arm_left + ARM_LENGTH * 0.5, BRACKET_Y, 0.0),
-				Vector3(ARM_LENGTH, ARM_SECTION.x, ARM_SECTION.y))
-		_add_mesh("ArmStub", arm.commit(), TrafficSignalKit.metal_material())
 
 	# Tela do temporizador: quad na face frontal da caixa.
 	var quad := QuadMesh.new()
@@ -117,7 +80,7 @@ func build() -> void:
 	_display = MeshInstance3D.new()
 	_display.name = "TimerDisplay"
 	_display.mesh = quad
-	_display.position = Vector3(timer_center.x, timer_center.y, TIMER_SIZE.z * 0.5 + 0.003)
+	_display.position = TrafficSignalGeometry.screen_center(variant)
 	_display.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_display)
 	# Sem controlador, o mostrador fica apagado.
@@ -156,34 +119,14 @@ func countdown_display() -> MeshInstance3D:
 
 # ------------------------------------------------------------- Interno ----
 
-func _add_lens(housing: ScenarioMesh, lens_aspect: int, center: Vector2) -> void:
+func _add_lens(lens_aspect: int, face_center: Vector3) -> void:
 	var mi := MeshInstance3D.new()
 	mi.name = "Lens%d" % _lenses.size()
 	mi.mesh = TrafficSignalKit.lens_mesh()
-	# A face da lente fica 3 mm à frente da carcaça.
-	mi.position = Vector3(center.x, center.y, FRONT_Z + 0.003)
+	mi.position = face_center
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
 	_lenses.append({"aspect": lens_aspect, "position": mi.position, "node": mi})
-	_add_visor(housing, center)
-
-
-## Pala: casca em arco sobre a lente, do lado de cima, mais funda no topo
-## (protege do sol e dá a silhueta "de boné" das fotos de referência).
-func _add_visor(housing: ScenarioMesh, center: Vector2) -> void:
-	var a_start := -VISOR_OVERHANG
-	var a_end := PI + VISOR_OVERHANG
-	for i in VISOR_SEGMENTS:
-		var a0 := lerpf(a_start, a_end, float(i) / float(VISOR_SEGMENTS))
-		var a1 := lerpf(a_start, a_end, float(i + 1) / float(VISOR_SEGMENTS))
-		var p0 := center + Vector2(cos(a0), sin(a0)) * VISOR_RADIUS
-		var p1 := center + Vector2(cos(a1), sin(a1)) * VISOR_RADIUS
-		var d0 := lerpf(VISOR_DEPTH_SIDE, VISOR_DEPTH_TOP, maxf(sin(a0), 0.0))
-		var d1 := lerpf(VISOR_DEPTH_SIDE, VISOR_DEPTH_TOP, maxf(sin(a1), 0.0))
-		housing.quad(
-				Vector3(p0.x, p0.y, FRONT_Z), Vector3(p1.x, p1.y, FRONT_Z),
-				Vector3(p1.x, p1.y, FRONT_Z + d1), Vector3(p0.x, p0.y, FRONT_Z + d0))
-	_visors += 1
 
 
 func _add_mesh(node_name: String, mesh: ArrayMesh, material: Material) -> MeshInstance3D:
