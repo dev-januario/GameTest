@@ -55,8 +55,10 @@ func _initialize() -> void:
 	_check_gps_helpers()
 	if _minimap.has_method("map_camera"):
 		await _check_route_and_halo()
-		await _check_balloons_and_readout()
+		await _check_street_names_and_readout()
 	await _check_full_map()
+	await _check_detail_tweaks()
+	await _check_round_two()
 	_finish()
 
 
@@ -82,6 +84,11 @@ func _check_minimap_basics() -> void:
 # --------------------------------------------------------------- Estilo ----
 
 func _check_style() -> void:
+	_check(MapStyle.abbreviate_street("Avenida Principal") == "Av. Principal"
+			and MapStyle.abbreviate_street("Rua Residencial") == "R. Residencial"
+			and MapStyle.abbreviate_street("Travessa X") == "Tv. X"
+			and MapStyle.abbreviate_street("Beco") == "Beco",
+		"Siglas de via: Av., R., Tv.")
 	var rc := CityTypes.RoadClass
 	var w := func(c: int) -> float: return MapStyle.road_width(c)
 	_check(w.call(rc.HIGHWAY) >= w.call(rc.AVENUE) and w.call(rc.ARTERIAL) >= w.call(rc.AVENUE),
@@ -107,7 +114,7 @@ func _check_style() -> void:
 # ------------------------------------------- Mundo simplificado (proxy) ----
 
 const PROXY_ALLOWED := ["Sea", "Beach", "River", "IslandLand", "Blocks", "Parks",
-	"SeaWall", "Railways", "RoadOutline", "RoadFill"]
+	"SeaWall", "Railways", "RoadOutline", "RoadFill", "MedianOutline", "MedianFill"]
 
 
 func _check_proxy_world() -> void:
@@ -269,16 +276,25 @@ func _check_minimap_shape_and_camera() -> void:
 	var cam: Camera3D = _minimap.call("map_camera")
 	_check(cam.projection == Camera3D.PROJECTION_PERSPECTIVE, "Câmera do minimapa em perspectiva")
 	var pitch := rad_to_deg(-cam.global_rotation.x)
-	_check(pitch >= 45.0 and pitch <= 65.0, "Inclinação entre 45° e 65° (%.1f°)" % pitch)
+	var to_player := Vector3(_player.global_position.x, 0.0, _player.global_position.z) - cam.global_position
+	var view_angle := rad_to_deg(asin(-to_player.normalized().y))
+	_check(absf(view_angle - 35.0) <= 1.5 and pitch <= 30.0,
+		"Câmera de horizonte: jogador visto a %.1f° do chão (inclinação %.1f°)" % [view_angle, pitch])
 	var ps: Vector2 = _minimap.call("player_screen")
 	_check(ps.y > sz.y * 2.0 / 3.0 and absf(ps.x - sz.x * 0.5) <= 4.0,
 		"Jogador no terço inferior e centralizado (%.1f, %.1f)" % [ps.x, ps.y])
-	# Ruas convergem: largura projetada da avenida perto × longe.
-	var hw := MapStyle.road_width(CityTypes.RoadClass.AVENUE) * 0.5
-	var near_w := _screen_width(Vector3(-25.0, 0.0, -hw), Vector3(-25.0, 0.0, hw))
-	var far_w := _screen_width(Vector3(5.0, 0.0, -hw), Vector3(5.0, 0.0, hw))
-	_check(far_w > 0.0 and far_w < near_w * 0.85,
-		"Avenida converge à frente (%.1f px longe < %.1f px perto)" % [far_w, near_w])
+	# Ruas convergem: 10 m de chão no quinto superior do quadro aparecem com no
+	# máximo metade da largura dos mesmos 10 m na altura do jogador.
+	var near_w := _screen_width(Vector3(-25.0, 0.0, -5.0), Vector3(-25.0, 0.0, 5.0))
+	var far_x := -25.0
+	for i in 400:
+		var s: Vector2 = _minimap.call("world_to_screen", Vector3(far_x, 0.0, 0.0), false)
+		if s == Vector2.INF or s.y <= sz.y * 0.2:
+			break
+		far_x += 0.5
+	var far_w := _screen_width(Vector3(far_x, 0.0, -5.0), Vector3(far_x, 0.0, 5.0))
+	_check(far_w > 0.0 and far_w <= near_w * 0.5,
+		"Chão converge no horizonte (%.1f px no quinto superior ≤ metade de %.1f px)" % [far_w, near_w])
 	# Mais chão à frente do que atrás.
 	var depth := _ground_depths(cam)
 	_check(depth.x >= 2.0 * depth.y,
@@ -524,56 +540,81 @@ func _check_route_and_halo() -> void:
 	_check(not fill.visible, "Ao limpar a rota, a fita some")
 
 
-func _check_balloons_and_readout() -> void:
+func _check_street_names_and_readout() -> void:
 	var gps: GpsRouter = _hud.get("_gps")
 	gps.clear()
 	await _pose(Vector3(-16.0, 0.1, 6.0), -PI * 0.5)
 	await _settle()
-	var b0: Array = _minimap.get("balloons")
-	_check(b0.is_empty() and String(_minimap.call("distance_text")) == "",
-		"Sem rota: nenhum balão e nenhuma distância")
+	_check(String(_minimap.call("distance_text")) == "", "Sem rota: nenhuma distância")
+	_check(_minimap.get("balloons") == null and not _minimap.has_method("_draw_balloon"),
+		"Minimapa não usa balões para nomes de rua")
+	var labels: Array = _minimap.get("street_labels")
+	var texts: Array[String] = []
+	for l in labels:
+		texts.append(String(l["text"]))
+	_check(texts.has("Av. Principal") and texts.has("R. Residencial"),
+		"Nomes abreviados escritos no chão: %s" % ", ".join(texts))
+	var vp := _minimap.get_node("MinimapViewport")
+	var shown := 0
+	var flat := true
+	var styled := true
+	for child in vp.get_children():
+		var lbl := child as Label3D
+		if lbl == null or not lbl.visible:
+			continue
+		shown += 1
+		if lbl.global_transform.basis.z.normalized().dot(Vector3.UP) < 0.99:
+			flat = false
+		if lbl.modulate != MapStyle.STREET_LABEL or lbl.outline_size != 0 \
+				or lbl.billboard != BaseMaterial3D.BILLBOARD_DISABLED:
+			styled = false
+	_check(shown == labels.size() and shown > 0 and flat,
+		"Nomes deitados sobre a via (%d no chão)" % shown)
+	_check(styled, "Nomes em cinza bem clarinho, sem contorno nem balão")
+	var half_med := ScenarioPlan.AVE_MEDIAN_W * 0.5
+	var off_median := true
+	var on_road := true
+	for l in labels:
+		var p: Vector3 = l["pos"]
+		if String(l["text"]) == "Av. Principal":
+			if absf(p.z) < half_med + 1.0:
+				off_median = false
+			if absf(p.z) > ScenarioPlan.AVE_CARRIAGE_OUTER:
+				on_road = false
+	_check(off_median and on_road, "Nome da avenida numa pista, fora do canteiro central")
 	gps.set_destination(_player.global_position, _poi("Praça Norte"))
 	await _settle()
-	var balloons: Array = _minimap.get("balloons")
-	var texts: Array[String] = []
-	for b in balloons:
-		texts.append(String(b["text"]))
-	_check(texts.has("Avenida Principal") and texts.has("Rua Residencial"),
-		"Balões da rua atual e da próxima: %s" % ", ".join(texts))
 	var inner: Rect2 = _minimap.call("inner_rect")
-	var ps: Vector2 = _minimap.call("player_screen")
-	var player_r := Rect2(ps - Vector2(9, 9), Vector2(18, 18))
-	var ok_inside := true
-	var ok_overlap := true
-	for i in balloons.size():
-		var r: Rect2 = balloons[i]["rect"]
-		if not inner.encloses(r) or r.intersects(player_r):
-			ok_inside = false
-		for j in range(i + 1, balloons.size()):
-			if r.intersects(balloons[j]["rect"]):
-				ok_overlap = false
-	_check(ok_inside, "Balões dentro do quadro e fora do marcador do jogador")
-	_check(ok_overlap, "Balões não se sobrepõem")
 	var txt := String(_minimap.call("distance_text"))
 	var box: Rect2 = _minimap.call("readout_rect")
 	var expected := MapStyle.format_distance(gps.remaining_distance(_player.global_position))
 	_check(txt == expected and box.size != Vector2.ZERO and inner.encloses(box)
 			and box.position.x < inner.position.x + 8.0 and box.position.y < inner.position.y + 8.0,
 		"Distância no canto superior esquerdo (%s)" % txt)
-	# Girando a câmera, os balões continuam dentro e sem sobreposição.
+	# Girando a câmera, os nomes nunca ficam de cabeça para baixo na tela.
 	var all_ok := true
+	var flipped := false
+	var first_dir := {}
 	for k in 8:
 		await _pose(Vector3(-16.0, 0.1, 6.0), TAU * float(k) / 8.0)
 		await _settle(1)
-		var bs: Array = _minimap.get("balloons")
-		for i in bs.size():
-			var r: Rect2 = bs[i]["rect"]
-			if not inner.encloses(r):
+		_minimap.call("refresh_now")
+		for l in _minimap.get("street_labels"):
+			var p: Vector3 = l["pos"]
+			var dir: Vector2 = l["dir"]
+			var s0: Vector2 = _minimap.call("world_to_screen", p, false)
+			var s1: Vector2 = _minimap.call("world_to_screen", p + Vector3(dir.x, 0.0, dir.y), false)
+			if s0 == Vector2.INF or s1 == Vector2.INF:
+				continue
+			if (s1 - s0).normalized().x < -0.3:
 				all_ok = false
-			for j in range(i + 1, bs.size()):
-				if r.intersects(bs[j]["rect"]):
-					all_ok = false
-	_check(all_ok, "Girando o mapa, balões seguem legíveis (dentro e sem sobreposição)")
+			var key := String(l["text"])
+			if first_dir.has(key) and (first_dir[key] as Vector2).dot(dir) < -0.9:
+				flipped = true
+			elif not first_dir.has(key):
+				first_dir[key] = dir
+	_check(all_ok, "Girando o mapa, nenhum nome fica de cabeça para baixo")
+	_check(flipped, "O nome vira 180° quando a câmera dá a volta")
 	gps.clear()
 
 
@@ -612,8 +653,18 @@ func _check_full_map() -> void:
 			var ang := float(l["angle"])
 			if ang < -PI * 0.5 - 0.001 or ang > PI * 0.5 + 0.001:
 				upright = false
-		_check(texts.has("Avenida Principal") and texts.has("Rua Residencial"),
-			"Nomes das ruas escritos ao longo das vias: %s" % ", ".join(texts))
+		_check(texts.has("Av. Principal") and texts.has("R. Residencial"),
+			"Nomes das ruas abreviados ao longo das vias: %s" % ", ".join(texts))
+		var med: Dictionary = MinimapProxyBuilder.median_quads(_world.data)
+		var clear_med := true
+		for l in labels:
+			for quad in med["fill"]:
+				var sq := PackedVector2Array()
+				for pt in quad:
+					sq.append(fm.call("_world_to_screen", pt))
+				if not Geometry2D.intersect_polygons(l["poly"], sq).is_empty():
+					clear_med = false
+		_check(clear_med, "Nenhum nome sobre o canteiro central")
 		_check(upright, "Nenhum nome de rua de cabeça para baixo")
 		var no_overlap := true
 		var badges: Array = fm.call("poi_screen_rects")
@@ -642,7 +693,7 @@ func _check_full_map() -> void:
 		var lt: Array[String] = []
 		for l in lr:
 			lt.append(String(l["text"]))
-		_check(lt.has("Avenida Principal") and lt.has("Rua Residencial"),
+		_check(lt.has("Av. Principal") and lt.has("R. Residencial"),
 			"Com rota ativa, os nomes das ruas continuam visíveis (%s)" % ", ".join(lt))
 	fm.call("close")
 	for i in 3:
@@ -672,10 +723,196 @@ func _check_full_map() -> void:
 		var t2: Array[String] = []
 		for l in l2:
 			t2.append(String(l["text"]))
-		_check(t2.has("Avenida Longa") and not t2.has("Travessa Muito Curta"),
+		_check(t2.has("Av. Longa") and not t2.has("Tv. Muito Curta"),
 			"Via curta demais fica sem nome (%s)" % ", ".join(t2))
 		fm2.call("close")
 		fm2.queue_free()
+
+
+# ------------------------------------------ Ajustes após o teste em jogo ----
+
+func _check_detail_tweaks() -> void:
+	# 8.1 Canteiro central: duas faixas, uma de cada lado do cruzamento.
+	var segs := MinimapProxyBuilder.median_segments(_world.data)
+	var street_half := ScenarioPlan.STREET_ASPHALT_W * 0.5
+	var west := false
+	var east := false
+	var across := false
+	for sg in segs:
+		var xa := minf((sg["a"] as Vector2).x, (sg["b"] as Vector2).x)
+		var xb := maxf((sg["a"] as Vector2).x, (sg["b"] as Vector2).x)
+		if xb <= -street_half + 0.01 and xb >= -street_half - 0.5:
+			west = true
+		if xa >= street_half - 0.01 and xa <= street_half + 0.5:
+			east = true
+		if xa < street_half - 0.1 and xb > -street_half + 0.1:
+			across = true
+	_check(segs.size() == 2 and west and east and not across,
+		"Canteiro da avenida em duas faixas, aberto no cruzamento (%d faixas)" % segs.size())
+	var vp := _minimap.get_node("MinimapViewport")
+	_check(vp.get_node_or_null("MinimapWorld/MedianFill") != null,
+		"Minimapa desenha o canteiro central")
+
+	# 8.2 Aviãozinho do jogador.
+	var plane := MapStyle.plane_polygon(Vector2.ZERO, Vector2.RIGHT, Minimap.PLAYER_ICON_LENGTH)
+	var lo := plane[0]
+	var hi := plane[0]
+	for pt in plane:
+		lo = lo.min(pt)
+		hi = hi.max(pt)
+	var tpl := MapStyle.plane_template()
+	var mirrored := true
+	for pt in tpl:
+		var found := false
+		for other in tpl:
+			if (other as Vector2).is_equal_approx(Vector2(-(pt as Vector2).x, (pt as Vector2).y)):
+				found = true
+		mirrored = mirrored and found
+	_check(hi.x - lo.x >= 20.0 and is_equal_approx(plane[0].x, hi.x),
+		"Aviãozinho com %.0f px e nariz na frente" % (hi.x - lo.x))
+	_check(mirrored and is_zero_approx(tpl[0].x),
+		"Aviãozinho simétrico (asas espelhadas, nariz no eixo)")
+	# Deitado no chão: olhando para a frente, achata na vertical (perspectiva).
+	await _pose(Vector3(-25.0, 0.1, -6.0), 0.0, 0.0)
+	await _settle()
+	var gp: PackedVector2Array = _minimap.call("player_ground_polygon")
+	var glo := gp[0] if gp.size() > 0 else Vector2.ZERO
+	var ghi := glo
+	for pt in gp:
+		glo = glo.min(pt)
+		ghi = ghi.max(pt)
+	var gsize := ghi - glo
+	_check(gp.size() == 4 and gsize.x >= 18.0 and gsize.y < gsize.x * 0.95
+			and is_equal_approx(gp[0].y, glo.y),
+		"Aviãozinho deitado no chão, em perspectiva (%.0f × %.0f px)" % [gsize.x, gsize.y])
+	# Olhando para a frente, as asas (atrás do nariz) ficam mais perto da câmera.
+	var near_wing := absf(gp[1].x - gp[3].x) if gp.size() == 4 else 0.0
+	await _pose(Vector3(-25.0, 0.1, -6.0), 0.0, PI)
+	await _settle()
+	var gb: PackedVector2Array = _minimap.call("player_ground_polygon")
+	var far_wing := absf(gb[1].x - gb[3].x) if gb.size() == 4 else 0.0
+	_check(near_wing > far_wing, "Asas mais perto da câmera ficam maiores (%.1f > %.1f px)" % [near_wing, far_wing])
+	await _pose(Vector3(-25.0, 0.1, -6.0), 0.0, -PI * 0.5)
+	await _settle()
+	var pdir: Vector2 = _minimap.call("player_screen_dir")
+	_check(pdir.x > 0.95, "Corpo para leste com câmera ao norte: aviãozinho aponta para a direita")
+
+	# 8.3 Caminho desenhado a partir do jogador.
+	var gps: GpsRouter = _hud.get("_gps")
+	gps.clear()
+	await _pose(Vector3(-16.0, 0.1, 6.0), -PI * 0.5)
+	gps.set_destination(_player.global_position, _poi("Praça Norte"))
+	await _pose(Vector3(-12.0, 0.1, 6.0), -PI * 0.5)
+	var path := gps.display_path(_player.global_position)
+	print("         caminho desenhado: ", path)
+	var p0 := Vector2(_player.global_position.x, _player.global_position.z)
+	_check(path.size() >= 3 and path[0].distance_to(p0) < 0.01, "Rota desenhada começa no jogador")
+	_check(path.size() >= 2 and absf(path[1].y - path[0].y) < 0.5,
+		"Primeiro trecho segue paralelo à avenida (sem diagonal)")
+	var no_back := true
+	for i in range(1, path.size() - 1):
+		var u := (path[i] - path[i - 1]).normalized()
+		var v := (path[i + 1] - path[i]).normalized()
+		if u.dot(v) < -0.3:
+			no_back = false
+	_check(no_back, "Rota desenhada não volta para trás")
+	var rev := gps.revision
+	await _pose(Vector3(-35.0, 0.1, -25.0), -PI * 0.5)
+	var guard := 0
+	while guard < 240 and gps.revision == rev:
+		await process_frame
+		guard += 1
+	_check(gps.revision > rev and gps.is_active(), "Afastar-se > 20 m recalcula a rota")
+	gps.clear()
+
+	# 8.4 Pino maior.
+	var ph := MapStyle.pin_height(Minimap.PIN_RADIUS)
+	var pin := MapStyle.pin_polygon(Vector2.ZERO, Minimap.PIN_RADIUS)
+	var top := 0.0
+	for pt in pin:
+		top = minf(top, pt.y)
+	_check(ph >= 24.0 and absf(-top - ph) < 0.5, "Pino de destino com %.0f px de altura" % ph)
+
+	# 8.5 Opacidade da imagem do mapa.
+	var surface := _minimap.get_node("Surface") as CanvasItem
+	var overlay := _minimap.get_node("Overlay") as CanvasItem
+	var frame := _minimap.get_node("Frame") as CanvasItem
+	_check(is_equal_approx(surface.self_modulate.a * surface.modulate.a, 0.85)
+			and is_equal_approx(overlay.modulate.a * overlay.self_modulate.a, 1.0)
+			and is_equal_approx(frame.modulate.a * frame.self_modulate.a, 1.0)
+			and is_equal_approx(_minimap.modulate.a, 1.0),
+		"Imagem do mapa a 85%, marcadores e moldura opacos")
+
+
+# ------------------------------------------- Segunda rodada de ajustes ----
+
+func _check_round_two() -> void:
+	# 9.2 Vias terminam onde terminam: só estendem a ponta num cruzamento.
+	var q := MinimapProxyBuilder.road_quads(_world.data)
+	var fills: Array = q["fill"]
+	var ave_max := -INF
+	var street_max := -INF
+	for i in _world.data.roads.size():
+		var road: Dictionary = _world.data.roads[i]
+		for pt in fills[i]:
+			if String(road["name"]) == "Avenida Principal":
+				ave_max = maxf(ave_max, absf((pt as Vector2).x))
+			elif String(road["name"]) == "Rua Residencial":
+				street_max = maxf(street_max, absf((pt as Vector2).y))
+	_check(ave_max <= ScenarioPlan.HALF + 0.01,
+		"Avenida termina na borda do cenário (|x| máx %.1f m)" % ave_max)
+	_check(street_max <= ScenarioPlan.STREET_ASPHALT_END + 0.01,
+		"Rua termina onde o asfalto termina (|z| máx %.1f m)" % street_max)
+	var center_filled := 0
+	for poly in fills:
+		if Geometry2D.is_point_in_polygon(Vector2(1.0, 1.0), poly):
+			center_filled += 1
+	_check(center_filled >= 1, "Cruzamento continua preenchido")
+
+	# 9.3 GPS nas pistas, nunca no canteiro nem voltando.
+	var gps: GpsRouter = _hud.get("_gps")
+	var half_med := ScenarioPlan.AVE_MEDIAN_W * 0.5
+	gps.clear()
+	await _pose(Vector3(37.0, 0.1, -6.0), -PI * 0.5)
+	gps.set_destination(_player.global_position, _poi("Praça Norte"))
+	var path := gps.display_path(_player.global_position)
+	print("         rota perto do fim da avenida: ", path)
+	var max_x := -INF
+	for pt in path:
+		max_x = maxf(max_x, pt.x)
+	_check(max_x <= 38.0, "Perto do fim da avenida, a rota não vai até a ponta (x máx %.1f)" % max_x)
+	_check(not _route_on_median(path, half_med), "Rota não corre sobre o canteiro central")
+
+	gps.clear()
+	await _pose(Vector3(2.0, 0.1, 30.0), PI)
+	gps.set_destination(_player.global_position, {"name": "Teste", "pos": Vector3(-44.0, 0.2, -12.0)})
+	path = gps.display_path(_player.global_position)
+	print("         rota virando na avenida: ", path)
+	var along_z := _path_z_at(path, -20.0)
+	_check(not is_nan(along_z) and along_z <= -half_med,
+		"Depois da curva para oeste, a rota segue na pista da direita (z = %.1f em x = -20)" % along_z)
+	_check(not _route_on_median(path, half_med), "Rota após a curva não corre sobre o canteiro")
+	gps.clear()
+
+
+## z do caminho onde ele cruza x (NAN se não cruzar).
+func _path_z_at(path: PackedVector2Array, x: float) -> float:
+	for i in range(path.size() - 1):
+		var a := path[i]
+		var b := path[i + 1]
+		if (a.x - x) * (b.x - x) <= 0.0 and absf(b.x - a.x) > 0.01:
+			return lerpf(a.y, b.y, (x - a.x) / (b.x - a.x))
+	return NAN
+
+
+## Algum trecho corre ao longo da avenida (eixo x) dentro do canteiro central?
+func _route_on_median(path: PackedVector2Array, half_med: float) -> bool:
+	for i in range(path.size() - 1):
+		var a := path[i]
+		var b := path[i + 1]
+		if absf(b.y - a.y) < 0.5 and absf(b.x - a.x) > 2.0 and absf(a.y) < half_med:
+			return true
+	return false
 
 
 # ------------------------------------------------------------ Utilidades ----

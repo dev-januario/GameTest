@@ -620,7 +620,7 @@ func _draw_map() -> void:
 		# Só o trecho ainda à frente (como no minimapa): começa no jogador.
 		var points: PackedVector2Array = _gps.route["points"]
 		if _player != null and is_instance_valid(_player):
-			points = _gps.points_ahead(_player.global_position)
+			points = _gps.display_path(_player.global_position)
 		var screen_pts := PackedVector2Array()
 		for p in points:
 			screen_pts.append(_world_to_screen(p))
@@ -640,7 +640,7 @@ func _draw_map() -> void:
 	# Pino do destino (mesmo do minimapa), por cima do ícone do lugar.
 	if route_active:
 		var target: Vector3 = _gps.route["target_pos"]
-		MapStyle.draw_pin(_canvas, _world_to_screen(Vector2(target.x, target.z)), 9.0)
+		MapStyle.draw_pin(_canvas, _world_to_screen(Vector2(target.x, target.z)), 11.0)
 
 	# Marcador do jogador.
 	_draw_player_marker()
@@ -681,10 +681,10 @@ func _draw_player_marker() -> void:
 	var visual := _player.get_node_or_null("Visual")
 	if visual is Node3D:
 		heading = (visual as Node3D).global_rotation.y
-	# Mesmo marcador do minimapa: halo claro + ponto roxo com a seta da frente
-	# do personagem (norte para cima: frente = (−sin h, −cos h) no plano XZ).
-	_canvas.draw_circle(pp, 17.0, MapStyle.HALO)
-	MapStyle.draw_player(_canvas, pp, Vector2(0, -1).rotated(-heading), 8.0)
+	# Mesmo marcador do minimapa: halo claro + aviãozinho roxo apontando para a
+	# frente do personagem (norte para cima: frente = (−sin h, −cos h) no XZ).
+	_canvas.draw_circle(pp, 20.0, MapStyle.HALO)
+	MapStyle.draw_player(_canvas, pp, Vector2(0, -1).rotated(-heading), 28.0)
 
 
 func _draw_scale_bar() -> void:
@@ -745,19 +745,17 @@ func _draw_island() -> void:
 ## com o mínimo da classe) escalada pelo zoom, nunca abaixo do mínimo em tela.
 func _draw_roads() -> void:
 	var ppm := _px_per_m()
-	var fills: Array[PackedVector2Array] = []
-	var outlines: Array[PackedVector2Array] = []
-	for road in _data.roads:
-		var a: Vector2 = road["a"]
-		var b: Vector2 = road["b"]
-		var w := maxf(MapStyle.map_road_width(road), MapStyle.ROAD_MIN_SCREEN_PX / ppm)
-		var o := maxf(MapStyle.road_outline(w), 1.0 / ppm)
-		outlines.append(_screen_quad(MinimapProxyBuilder.segment_quad(a, b, w + o * 2.0, w * 0.5 + o)))
-		fills.append(_screen_quad(MinimapProxyBuilder.segment_quad(a, b, w, w * 0.5)))
-	for q in outlines:
-		_canvas.draw_colored_polygon(q, ROAD_OUTLINE_COLOR)
-	for q in fills:
-		_canvas.draw_colored_polygon(q, ROAD_COLOR)
+	var quads := MinimapProxyBuilder.road_quads(_data, MapStyle.ROAD_MIN_SCREEN_PX / ppm)
+	for q in quads["outline"]:
+		_canvas.draw_colored_polygon(_screen_quad(q), ROAD_OUTLINE_COLOR)
+	for q in quads["fill"]:
+		_canvas.draw_colored_polygon(_screen_quad(q), ROAD_COLOR)
+	# Canteiro central (mesmas faixas do minimapa).
+	var med := MinimapProxyBuilder.median_quads(_data)
+	for q in med["outline"]:
+		_canvas.draw_colored_polygon(_screen_quad(q), ROAD_OUTLINE_COLOR)
+	for q in med["fill"]:
+		_canvas.draw_colored_polygon(_screen_quad(q), MapStyle.MEDIAN_FILL)
 
 
 func _screen_quad(q: PackedVector2Array) -> PackedVector2Array:
@@ -821,7 +819,8 @@ func poi_screen_rects() -> Array[Rect2]:
 	return out
 
 
-## Posiciona os nomes ao longo das vias: só quando o trecho visível comporta o
+## Posiciona os nomes (abreviados: "Av.", "R.") ao longo das vias, em cinza
+## claro sobre o asfalto e fora do canteiro central: só quando o trecho visível comporta o
 ## texto, nunca de cabeça para baixo (vertical lê de baixo para cima), sem
 ## sobrepor outro nome, um ícone ou a rota (o nome pode correr para o lado,
 ## dentro da faixa da via). Vias mais largas escolhem primeiro.
@@ -842,13 +841,20 @@ func _layout_street_labels() -> void:
 			if a.distance_to(b) > 0.5:
 				taken.append(_label_poly((a + b) * 0.5, (b - a).angle(),
 					Vector2(a.distance_to(b) + 8.0, 10.0)))
+	# O canteiro central fica livre: o nome vai para uma das pistas.
+	var medians: Dictionary = MinimapProxyBuilder.median_quads(_data)
+	for quad in medians["outline"]:
+		var poly := PackedVector2Array()
+		for pt in quad:
+			poly.append(_world_to_screen(pt))
+		taken.append(poly)
 	var ppm := _px_per_m()
 	var roads := _data.roads.duplicate()
 	roads.sort_custom(func(x: Dictionary, y: Dictionary) -> bool:
 		return MapStyle.map_road_width(x) > MapStyle.map_road_width(y))
 	var area := _map_rect.grow(-6.0)
 	for road in roads:
-		var text := String(road.get("name", ""))
+		var text := MapStyle.abbreviate_street(String(road.get("name", "")))
 		if text == "":
 			continue
 		var seg := _clip_segment(_world_to_screen(road["a"]), _world_to_screen(road["b"]), area)
@@ -930,7 +936,7 @@ func _draw_street_labels() -> void:
 		_canvas.draw_string_outline(font, pos, String(l["text"]), HORIZONTAL_ALIGNMENT_LEFT,
 			-1, LABEL_FONT, 4, MapStyle.LABEL_HALO)
 		_canvas.draw_string(font, pos, String(l["text"]), HORIZONTAL_ALIGNMENT_LEFT,
-			-1, LABEL_FONT, MapStyle.LABEL_TEXT)
+			-1, LABEL_FONT, MapStyle.STREET_LABEL)
 	_canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 

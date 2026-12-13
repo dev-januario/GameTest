@@ -52,13 +52,13 @@ sidewalks, markings, trees, street furniture or buildings.
 ### Requirement: Street names are written along the roads
 
 The full map SHALL write each named road's name along the road, readable
-(never upside down), in a dark muted colour with a light halo, when the road is
-long enough on screen to hold the name. Names SHALL NOT overlap each other or
-POI badges.
+(never upside down), in the same very light grey and abbreviations as the
+minimap ("Av.", "R."), when the road is long enough on screen to hold the name.
+Names SHALL NOT overlap each other, POI badges, the route or a median.
 
 #### Scenario: Names of the scenario's roads
 - **WHEN** the full map is opened over the scenario at default zoom
-- **THEN** "Avenida Principal" is written along the avenue and "Rua Residencial"
+- **THEN** "Av. Principal" is written along the avenue and "R. Residencial"
   along the street, both readable left to right or bottom to top
 
 #### Scenario: Short roads unlabelled
@@ -68,9 +68,10 @@ POI badges.
 ### Requirement: The full map uses the minimap's route and markers
 
 The full map SHALL draw the active route as a purple band along the roads and
-the destination as the same pin used on the minimap. It SHALL draw the player as
-the minimap's purple dot with a white outline and a white heading arrow, the
-arrow pointing in the character's heading relative to north.
+the destination as the same teardrop pin used on the minimap. It SHALL draw the
+player as the minimap's purple paper plane with a white outline, its nose
+pointing in the character's heading relative to north. The route SHALL start at
+the player, like on the minimap.
 
 #### Scenario: Route and pin
 - **WHEN** a destination is set and the full map is opened
@@ -79,7 +80,17 @@ arrow pointing in the character's heading relative to north.
 
 #### Scenario: Player heading
 - **WHEN** the character faces east and the full map is opened
-- **THEN** the player's arrow points to the right of the map
+- **THEN** the player's paper plane points to the right of the map
+
+### Requirement: The full map shows avenue medians
+
+The full map SHALL draw a road's central median as a strip along its middle,
+interrupted where another road crosses, the same way as the minimap.
+
+#### Scenario: Median on the full map
+- **WHEN** the full map is opened over the scenario
+- **THEN** the avenue shows a median strip on both sides of the junction and none
+  across the residential street
 
 ### Requirement: Full map interaction is unchanged
 

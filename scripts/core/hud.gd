@@ -507,6 +507,8 @@ func _update_gps_label() -> void:
 	if not _gps.is_active():
 		_gps_label.text = "M — abrir mapa e definir destino"
 		return
+	# Afastou-se demais da rota: recalcula a partir de onde o jogador está.
+	_gps.reroute_if_needed(_player.global_position)
 	var remaining := _gps.remaining_distance(_player.global_position)
 	var instruction := _gps.next_instruction(_player.global_position)
 	_gps_label.text = "%s\n%s · %.0f m" % [

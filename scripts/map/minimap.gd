@@ -9,26 +9,30 @@ class_name Minimap
 ## Estrutura:
 ##  - SubViewport com mundo próprio (own_world_3d) e a maquete simplificada do
 ##    MinimapProxyBuilder, vista por uma câmera EM PERSPECTIVA, atrás e acima do
-##    jogador, olhando para a frente e para baixo (~52°). O jogador fica no terço
+##    jogador, olhando para a frente e só um pouco para baixo (~33°, visão de
+##    "horizonte", não aérea). O jogador fica no terço
 ##    inferior; o chão longe se dissolve na cor de fundo (horizonte suave);
 ##  - o mapa gira com a CÂMERA DO JOGO (estilo GTA): o que está à frente da
 ##    câmera aponta para cima. Girar só o corpo do personagem não gira o mapa;
 ##  - o que fica no chão entra na maquete (rota roxa e halo do jogador), então
 ##    a perspectiva encurta junto com as ruas;
 ##  - o que precisa ser lido fica numa camada 2D por cima (Overlay): lugares,
-##    pino do destino, ponto do jogador, balões com nomes de rua e a distância;
+##    pino do destino, aviãozinho do jogador (deitado no chão) e a
+##    distância; a imagem do mapa fica a 85% de opacidade, o resto opaco;
 ##  - moldura dupla (Frame) com o "N" deslizando sobre ela na direção do norte;
 ##  - zoom pela velocidade: correndo, o mapa mostra mais chão.
 
 const MAP_SIZE := Vector2(288.0, 180.0)
 ## Resolução interna do SubViewport em relação ao tamanho na tela.
 const OVERSAMPLE := 2.0
-const PITCH_DEG := 52.0
-const FOV_DEG := 40.0
+## Ângulo (acima do chão) da linha de visão da câmera até o jogador: ~35°, bem
+## "horizonte". A inclinação da câmera sai dele (camera_pitch_deg).
+const VIEW_ANGLE_DEG := 35.0
+const FOV_DEG := 34.0
 ## Altura (fração, de cima para baixo) em que o jogador aparece.
 const PLAYER_SCREEN_Y := 0.78
 ## Altura da câmera (m) no zoom 1,0 e zoom máximo pela velocidade.
-const BASE_HEIGHT := 70.0
+const BASE_HEIGHT := 50.0
 const ZOOM_MAX := 1.6
 const ZOOM_SPEED_LOW := 3.2
 const ZOOM_SPEED_HIGH := 6.5
@@ -41,16 +45,33 @@ const FRAME_INNER := 1.5
 const NORTH_RADIUS := 9.0
 const POI_RADIUS := 6.5
 const HALO_RADIUS_M := 5.0
-const BALLOON_FONT := 11
 const READOUT_FONT := 13
 const NORTH_DIST_M := 4.0
+## Comprimento do aviãozinho do jogador (px) e raio da cabeça do pino.
+const PLAYER_ICON_LENGTH := 24.0
+## Aviãozinho deitado no chão (m de comprimento no zoom 1,0): sofre a mesma
+## perspectiva do mapa.
+const PLAYER_ICON_M := 8.5
+const PIN_RADIUS := 9.0
+## Opacidade da IMAGEM do mapa (marcadores, textos e moldura ficam opacos).
+const MAP_OPACITY := 0.85
+## Nomes de rua no chão: altura das letras (m), quantos no máximo e quão à
+## frente do jogador procurar o ponto de cada nome.
+const LABEL_HEIGHT_M := 3.2
+const LABEL_FONT_SIZE := 64
+const LABEL_POOL := 8
+const LABEL_LOOKAHEAD_M := 22.0
+const LABEL_PRIORITY := 25
+const LABEL_PLAYER_CLEAR_M := 6.0
 
 ## Velocidade forçada (testes/capturas); < 0 usa a velocidade real do jogador.
 var speed_override: float = -1.0
 ## Quantas vezes a fita da rota foi reconstruída (diagnóstico/testes).
 var route_rebuilds: int = 0
 ## Balões calculados no último quadro: [{text, rect: Rect2, anchor: Vector2}].
-var balloons: Array[Dictionary] = []
+## Nomes de rua escritos no chão nesta atualização: {text, road, pos (Vector3),
+## dir (Vector2, sentido de leitura no mundo)}.
+var street_labels: Array[Dictionary] = []
 
 var _player: Node3D
 var _data: CityMapData
@@ -66,6 +87,7 @@ var _materials: Array[ShaderMaterial] = []
 var _route_fill: MeshInstance3D
 var _route_outline: MeshInstance3D
 var _halo: MeshInstance3D
+var _label_pool: Array[Label3D] = []
 
 var _zoom: float = 1.0
 var _accum: float = 0.0
@@ -144,6 +166,7 @@ func _build_ui() -> void:
 	_surface.position = Vector2.ZERO
 	_surface.size = MAP_SIZE
 	_surface.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_surface.self_modulate = Color(1.0, 1.0, 1.0, MAP_OPACITY)
 	add_child(_surface)
 
 	_overlay = Control.new()
@@ -175,6 +198,24 @@ func _build_world() -> void:
 	_route_fill = _make_layer_node("RouteFill")
 	_halo = _make_layer_node("Halo")
 	_halo.mesh = _disc_mesh(1.0, 28)
+	for i in LABEL_POOL:
+		var label := Label3D.new()
+		label.name = "StreetLabel%d" % i
+		label.font_size = LABEL_FONT_SIZE
+		label.pixel_size = LABEL_HEIGHT_M / LABEL_FONT_SIZE
+		label.modulate = MapStyle.STREET_LABEL
+		label.outline_size = 0
+		label.shaded = false
+		label.double_sided = true
+		label.no_depth_test = true
+		label.fixed_size = false
+		label.billboard = BaseMaterial3D.BILLBOARD_DISABLED
+		label.render_priority = LABEL_PRIORITY
+		label.alpha_cut = Label3D.ALPHA_CUT_DISABLED
+		label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		label.visible = false
+		_viewport.add_child(label)
+		_label_pool.append(label)
 
 
 func _make_layer_node(layer: String) -> MeshInstance3D:
@@ -207,6 +248,21 @@ func camera_yaw() -> float:
 
 func zoom_factor() -> float:
 	return _zoom
+
+
+## Distância (m, no chão, a partir do jogador) até onde o minimapa enxerga.
+func view_reach() -> float:
+	var h := BASE_HEIGHT * _zoom
+	var top := deg_to_rad(camera_pitch_deg() - FOV_DEG * 0.5)
+	return h / tan(maxf(0.05, top))
+
+
+## Inclinação da câmera (graus para baixo) que põe o jogador em
+## PLAYER_SCREEN_Y visto a VIEW_ANGLE_DEG do chão.
+static func camera_pitch_deg() -> float:
+	var half_fov := deg_to_rad(FOV_DEG) * 0.5
+	var delta := atan((PLAYER_SCREEN_Y - 0.5) * 2.0 * tan(half_fov))
+	return VIEW_ANGLE_DEG - rad_to_deg(delta)
 
 
 func distance_text() -> String:
@@ -245,6 +301,36 @@ func world_to_screen(world: Vector3, clip: bool = true) -> Vector2:
 
 func player_screen() -> Vector2:
 	return world_to_screen(Vector3(_player_pos.x, 0.0, _player_pos.z), false)
+
+
+## Direção na tela da frente do personagem (para onde o aviãozinho aponta).
+func player_screen_dir() -> Vector2:
+	var cy := _character_yaw()
+	var cf := Vector2(-sin(cy), -cos(cy))
+	var fwd := Vector2(-sin(_yaw), -cos(_yaw))
+	var right := Vector2(cos(_yaw), -sin(_yaw))
+	return _screen_dir(cf, Vector2(cf.dot(right), -cf.dot(fwd)))
+
+
+## Aviãozinho do jogador desenhado NO CHÃO: o molde em metros em volta do
+## jogador, virado para a frente do corpo e projetado pela câmera inclinada.
+## Vazio se algum vértice cair atrás da câmera.
+func player_ground_polygon() -> PackedVector2Array:
+	var out := PackedVector2Array()
+	if _camera == null:
+		return out
+	var cy := _character_yaw() if _player != null else _yaw
+	var cf := Vector2(-sin(cy), -cos(cy))
+	var right := Vector2(-cf.y, cf.x)
+	var length := PLAYER_ICON_M * _zoom
+	var center := Vector2(_player_pos.x, _player_pos.z)
+	for p in MapStyle.plane_template():
+		var w := center + (right * p.x - cf * p.y) * length
+		var s := world_to_screen(Vector3(w.x, 0.0, w.y), false)
+		if s == Vector2.INF:
+			return PackedVector2Array()
+		out.append(s)
+	return out
 
 
 ## Atualiza câmera, rota e layouts agora (testes chamam sem esperar 20 Hz).
@@ -320,11 +406,11 @@ func _update_speed(delta: float) -> void:
 
 
 ## Câmera atrás e acima do jogador, olhando na direção da câmera do jogo e
-## inclinada PITCH_DEG para baixo; o jogador cai em PLAYER_SCREEN_Y.
+## inclinada camera_pitch_deg() para baixo; o jogador cai em PLAYER_SCREEN_Y.
 func _update_camera() -> void:
 	if _camera == null:
 		return
-	var pitch := deg_to_rad(PITCH_DEG)
+	var pitch := deg_to_rad(camera_pitch_deg())
 	var half_fov := deg_to_rad(FOV_DEG) * 0.5
 	var delta := atan((PLAYER_SCREEN_Y - 0.5) * 2.0 * tan(half_fov))
 	var dep := pitch + delta
@@ -337,8 +423,8 @@ func _update_camera() -> void:
 	# jogador e a borda de cima e termina logo além dela.
 	var d_player := h / sin(dep)
 	var d_top := h / sin(pitch - half_fov)
-	var fade_start := lerpf(d_player, d_top, 0.5)
-	var fade_end := d_top * 1.06
+	var fade_start := lerpf(d_player, d_top, 0.4)
+	var fade_end := d_top * 0.98
 	for m in _materials:
 		m.set_shader_parameter("fade_start", fade_start)
 		m.set_shader_parameter("fade_end", fade_end)
@@ -352,15 +438,16 @@ func _update_camera() -> void:
 func _update_slow() -> void:
 	_nearby_pois.clear()
 	if _registry != null:
-		var reach := BASE_HEIGHT * _zoom * 2.2
-		for poi in _registry.near(_player_pos, reach):
+		for poi in _registry.near(_player_pos, view_reach()):
 			_nearby_pois.append(poi)
 	var active := _gps != null and _gps.is_active()
 	_distance_text = MapStyle.format_distance(_gps.remaining_distance(_player_pos)) if active else ""
 	_update_route_mesh()
+	_update_street_labels()
 
 
-## Reconstrói a fita da rota só quando a rota muda ou o jogador avança nela.
+## Reconstrói a fita da rota só quando a rota muda ou o jogador se move: ela
+## sempre começa embaixo do jogador (caminho desenhado do GPS).
 func _update_route_mesh() -> void:
 	if _route_fill == null:
 		return
@@ -368,7 +455,7 @@ func _update_route_mesh() -> void:
 	var key := ""
 	var ahead := PackedVector2Array()
 	if active:
-		ahead = _gps.points_ahead(_player_pos)
+		ahead = _gps.display_path(_player_pos)
 		var q := ahead[0] if ahead.size() > 0 else Vector2.ZERO
 		key = "%d|%d|%d|%d" % [_gps.revision, ahead.size(), roundi(q.x * 2.0), roundi(q.y * 2.0)]
 	if key == _route_key:
@@ -438,10 +525,9 @@ static func _disc_mesh(radius: float, segments: int) -> ArrayMesh:
 
 # ------------------------------------------------------------ Layout ----
 
-## Posições que dependem da câmera (a cada quadro): "N" e balões.
+## Posições que dependem da câmera (a cada quadro): o "N".
 func _update_layout() -> void:
 	_layout_north()
-	_layout_balloons()
 
 
 ## Direção na tela de um deslocamento no chão a partir do jogador.
@@ -513,92 +599,144 @@ func _layout_north() -> void:
 	_north_edge = edge
 
 
-## Balões roxos com o nome da rua atual e da próxima da rota, apontando para
-## um ponto visível de cada rua, dentro do quadro e sem se sobrepor.
-func _layout_balloons() -> void:
-	balloons.clear()
-	if _gps == null or not _gps.is_active():
+## Nomes das ruas escritos NO CHÃO, deitados ao longo da via (como no Google
+## Maps): abreviados ("Av.", "R."), cinza bem clarinho, numa pista (nunca no
+## canteiro central), longe dos cruzamentos e sempre legíveis — giram 180°
+## quando ficariam de cabeça para baixo para a câmera.
+func _update_street_labels() -> void:
+	street_labels.clear()
+	if _data == null or _label_pool.is_empty():
 		return
-	var runs := _gps.road_runs_ahead(_player_pos, 2)
-	var font := ThemeDB.fallback_font
-	var frame_r := inner_rect().grow(-3.0)
-	var ps := player_screen()
-	var player_r := Rect2(ps - Vector2(16.0, 16.0), Vector2(32.0, 32.0))
-	var taken: Array[Rect2] = [player_r]
-	var box := readout_rect()
-	if box.size != Vector2.ZERO:
-		taken.append(box)
-	var reach := BASE_HEIGHT * _zoom * 2.5
 	var player_xz := Vector2(_player_pos.x, _player_pos.z)
-	for run_i in runs.size():
-		var run: Dictionary = runs[run_i]
-		var text := String(run["name"])
-		var ts := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, BALLOON_FONT)
-		var bsize := Vector2(ts.x + 14.0, 19.0)
-		var samples := _visible_samples(run["points"], player_xz, reach, ps, frame_r)
-		if samples.is_empty():
+	var fwd := Vector2(-sin(_yaw), -cos(_yaw))
+	var focus := player_xz + fwd * LABEL_LOOKAHEAD_M * _zoom
+	var reach := view_reach() * 0.7
+	var font := ThemeDB.fallback_font
+	var px_m := LABEL_HEIGHT_M / LABEL_FONT_SIZE
+	var candidates: Array[Dictionary] = []
+	for road in _data.roads:
+		var text := MapStyle.abbreviate_street(String(road.get("name", "")))
+		if text == "":
 			continue
-		var placed := false
-		# Rua atual: perto do jogador (1/3 do trecho visível); próxima: no meio.
-		var order := _middle_out(samples.size(), 0.3 if run_i == 0 else 0.5)
-		for idx in order:
-			var anchor: Vector2 = samples[idx]
-			for above in [true, false]:
-				var bx := clampf(anchor.x - bsize.x * 0.5, frame_r.position.x,
-					frame_r.end.x - bsize.x)
-				var by := anchor.y - 7.0 - bsize.y if above else anchor.y + 7.0
-				var rect := Rect2(Vector2(bx, by), bsize)
-				if not frame_r.encloses(rect):
-					continue
-				var clash := false
-				for other in taken:
-					if other.grow(2.0).intersects(rect):
-						clash = true
-						break
-				if clash:
-					continue
-				balloons.append({"text": text, "rect": rect, "anchor": anchor, "above": above})
-				taken.append(rect)
-				placed = true
-				break
-			if placed:
-				break
-
-
-## Pontos de uma polilinha (a cada 2 m, até `reach` do jogador) que caem
-## dentro do quadro e longe do marcador do jogador, já em tela.
-func _visible_samples(points: PackedVector2Array, player_xz: Vector2, reach: float,
-		ps: Vector2, frame_r: Rect2) -> Array[Vector2]:
-	var out: Array[Vector2] = []
-	for k in range(1, points.size()):
-		var a := points[k - 1]
-		var b := points[k]
+		var a: Vector2 = road["a"]
+		var b: Vector2 = road["b"]
 		var length := a.distance_to(b)
-		var steps := maxi(1, int(length / 2.0))
-		for i in steps + 1:
-			var p := a.lerp(b, float(i) / steps)
-			if p.distance_to(player_xz) > reach:
-				continue
-			var s := world_to_screen(Vector3(p.x, 0.0, p.y), false)
-			if s == Vector2.INF or not frame_r.grow(-4.0).has_point(s):
-				continue
-			if ps != Vector2.INF and s.distance_to(ps) < 30.0:
-				continue
-			out.append(s)
+		if length < 1.0:
+			continue
+		var d := (b - a) / length
+		var half_text := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1,
+			LABEL_FONT_SIZE).x * px_m * 0.5 + 1.5
+		var lane := GpsRouter._lane_offset(road)
+		var n := Vector2(-d.y, d.x)
+		var side := 1.0 if (player_xz - a).dot(n) >= 0.0 else -1.0
+		# Sentido de leitura: "em cima" do texto apontando para longe da câmera;
+		# via apontando para a frente lê de baixo para cima.
+		var read := d
+		var up := Vector2(read.y, -read.x)
+		var facing := up.dot(fwd)
+		if facing < -0.1 or (absf(facing) <= 0.1 and read.dot(fwd) < 0.0):
+			read = -read
+		# Primeiro ponto livre (sem cruzamento nem jogador), mais perto do foco,
+		# em que o nome inteiro cabe dentro do quadro.
+		# Via com canteiro: tenta a pista do lado do jogador e depois a outra
+		# (onde o aviãozinho não atrapalha).
+		var center := Vector2.INF
+		var sides: Array[float] = [side]
+		if lane > 0.0:
+			sides.append(-side)
+		var t0 := clampf((focus - a).dot(d), 0.0, length)
+		for si in sides.size():
+			for t in _free_spots(road, a, d, length, t0, half_text, si > 0):
+				var c := a + d * t + n * lane * sides[si]
+				if c.distance_to(player_xz) > reach:
+					continue
+				var e0 := c - read * half_text
+				var e1 := c + read * half_text
+				if world_to_screen(Vector3(e0.x, 0.0, e0.y), true) == Vector2.INF \
+						or world_to_screen(Vector3(e1.x, 0.0, e1.y), true) == Vector2.INF:
+					continue
+				center = c
+				break
+			if center != Vector2.INF:
+				break
+		if center == Vector2.INF:
+			continue
+		candidates.append({"text": text, "road": int(road.get("id", -1)),
+			"pos": Vector3(center.x, 0.05, center.y), "dir": read,
+			"dist": center.distance_to(focus)})
+	candidates.sort_custom(func(x: Dictionary, y: Dictionary) -> bool:
+		return float(x["dist"]) < float(y["dist"]))
+	for i in _label_pool.size():
+		var label := _label_pool[i]
+		if i >= candidates.size():
+			label.visible = false
+			continue
+		var c: Dictionary = candidates[i]
+		var dir: Vector2 = c["dir"]
+		var x_axis := Vector3(dir.x, 0.0, dir.y)
+		var z_axis := Vector3.UP
+		var y_axis := z_axis.cross(x_axis)
+		label.text = String(c["text"])
+		label.transform = Transform3D(Basis(x_axis, y_axis, z_axis), c["pos"])
+		label.visible = true
+		street_labels.append(c)
+
+
+## Posições (distância desde `a`), da mais perto de `t0` para a mais longe,
+## onde o nome cabe inteiro na via sem encostar num cruzamento nem passar
+## embaixo do aviãozinho do jogador.
+func _free_spots(road: Dictionary, a: Vector2, d: Vector2, length: float, t0: float,
+		half_text: float, ignore_player: bool = false) -> Array[float]:
+	var blocked: Array[Vector2] = []
+	var player_xz := Vector2(_player_pos.x, _player_pos.z)
+	var tp := (player_xz - a).dot(d)
+	var lateral := (player_xz - a - d * tp).length()
+	if not ignore_player and lateral <= MapStyle.map_road_width(road) * 0.5 + 3.0:
+		var keep := LABEL_PLAYER_CLEAR_M * _zoom
+		blocked.append(Vector2(tp - keep, tp + keep))
+	for other in _data.roads:
+		if other == road:
+			continue
+		var oa: Vector2 = other["a"]
+		var ob: Vector2 = other["b"]
+		var hit = Geometry2D.segment_intersects_segment(a, a + d * length, oa, ob)
+		if hit == null:
+			var qa := Geometry2D.get_closest_point_to_segment(oa, a, a + d * length)
+			var qb := Geometry2D.get_closest_point_to_segment(ob, a, a + d * length)
+			var ow := MapStyle.map_road_width(other) * 0.5
+			if qa.distance_to(oa) <= ow + 0.5:
+				hit = qa
+			elif qb.distance_to(ob) <= ow + 0.5:
+				hit = qb
+		if hit == null:
+			continue
+		var tx := ((hit as Vector2) - a).dot(d)
+		var w := MapStyle.map_road_width(other) * 0.5 + 2.0
+		blocked.append(Vector2(tx - w, tx + w))
+	var out: Array[float] = []
+	var lo := half_text
+	var hi := length - half_text
+	if lo > hi:
+		return out
+	var tries: Array[float] = [clampf(t0, lo, hi)]
+	for k in range(1, 30):
+		tries.append(t0 + 2.0 * k)
+		tries.append(t0 - 2.0 * k)
+	for iv in blocked:
+		tries.append(iv.x - half_text)
+		tries.append(iv.y + half_text)
+	for t in tries:
+		if t < lo - 0.001 or t > hi + 0.001:
+			continue
+		var free := true
+		for iv in blocked:
+			if t + half_text > iv.x and t - half_text < iv.y:
+				free = false
+				break
+		if free:
+			out.append(t)
+	out.sort_custom(func(x: float, y: float) -> bool: return absf(x - t0) < absf(y - t0))
 	return out
-
-
-## Índices 0..n-1 começando em `frac`·n e alternando para os dois lados.
-static func _middle_out(n: int, frac: float = 0.5) -> Array[int]:
-	var order: Array[int] = []
-	var mid := clampi(int(n * frac), 0, n - 1)
-	order.append(mid)
-	for d in range(1, n):
-		if mid + d < n:
-			order.append(mid + d)
-		if mid - d >= 0:
-			order.append(mid - d)
-	return order
 
 
 # ------------------------------------------------------------ Desenho ----
@@ -622,39 +760,18 @@ func _draw_overlay() -> void:
 		var target: Vector3 = _gps.route["target_pos"]
 		var ts := world_to_screen(Vector3(target.x, 0.0, target.z), true)
 		if ts != Vector2.INF:
-			MapStyle.draw_pin(_overlay, ts, 6.5)
-	# Jogador: ponto roxo com a seta na direção do CORPO (o mapa segue a câmera).
-	var ps := player_screen()
-	if ps != Vector2.INF:
-		var cy := _character_yaw()
-		var cf := Vector2(-sin(cy), -cos(cy))
-		var fwd := Vector2(-sin(_yaw), -cos(_yaw))
-		var right := Vector2(cos(_yaw), -sin(_yaw))
-		var analytic := Vector2(cf.dot(right), -cf.dot(fwd))
-		MapStyle.draw_player(_overlay, ps, _screen_dir(cf, analytic), 6.5)
-	# Balões com nomes de rua.
-	for b in balloons:
-		_draw_balloon(font, b)
+			MapStyle.draw_pin(_overlay, ts, PIN_RADIUS)
+	# Jogador: aviãozinho roxo deitado no chão, na direção do CORPO (o mapa
+	# segue a câmera), com a mesma perspectiva do resto do mapa.
+	var plane := player_ground_polygon()
+	if not plane.is_empty():
+		MapStyle.draw_player_polygon(_overlay, plane, PLAYER_ICON_LENGTH)
 	# Distância até o destino.
 	if _distance_text != "":
 		var box := readout_rect()
 		_overlay.draw_style_box(_rounded(MapStyle.READOUT_BG, 4), box)
 		_overlay.draw_string(font, box.position + Vector2(6.0, 15.0), _distance_text,
 			HORIZONTAL_ALIGNMENT_LEFT, -1, READOUT_FONT, MapStyle.READOUT_TEXT)
-
-
-func _draw_balloon(font: Font, b: Dictionary) -> void:
-	var rect: Rect2 = b["rect"]
-	var anchor: Vector2 = b["anchor"]
-	var above := bool(b["above"])
-	var base_y := rect.end.y if above else rect.position.y
-	var tx := clampf(anchor.x, rect.position.x + 6.0, rect.end.x - 6.0)
-	var tail := PackedVector2Array([Vector2(tx - 5.0, base_y), Vector2(tx + 5.0, base_y), anchor])
-	_overlay.draw_style_box(_rounded(Color(0, 0, 0, 0.16), 6), rect.grow(1.0))
-	_overlay.draw_colored_polygon(tail, MapStyle.BALLOON_FILL)
-	_overlay.draw_style_box(_rounded(MapStyle.BALLOON_FILL, 6), rect)
-	_overlay.draw_string(font, rect.position + Vector2(7.0, 14.0), String(b["text"]),
-		HORIZONTAL_ALIGNMENT_LEFT, -1, BALLOON_FONT, MapStyle.BALLOON_TEXT)
 
 
 static func _rounded(color: Color, radius: int) -> StyleBoxFlat:

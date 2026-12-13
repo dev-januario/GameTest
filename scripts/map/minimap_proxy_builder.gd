@@ -33,6 +33,8 @@ const PRIORITY := {
 	"Railways": -50,
 	"RoadOutline": -40,
 	"RoadFill": -30,
+	"MedianOutline": -25,
+	"MedianFill": -24,
 	"RouteOutline": 10,
 	"RouteFill": 20,
 	"Halo": 30,
@@ -50,6 +52,8 @@ const LAYER_COLOR := {
 	"Railways": MapStyle.RAILWAY,
 	"RoadOutline": MapStyle.ROAD_OUTLINE,
 	"RoadFill": MapStyle.ROAD_FILL,
+	"MedianOutline": MapStyle.ROAD_OUTLINE,
+	"MedianFill": MapStyle.MEDIAN_FILL,
 	"RouteOutline": MapStyle.ROUTE_OUTLINE,
 	"RouteFill": MapStyle.ROUTE,
 	"Halo": MapStyle.HALO,
@@ -172,35 +176,110 @@ static func _build_roads(data: CityMapData, root: Node3D, mats: Array[ShaderMate
 	var quads := road_quads(data)
 	_mm_quads(root, quads["outline"], -0.02, "RoadOutline", mats)
 	_mm_quads(root, quads["fill"], -0.01, "RoadFill", mats)
+	var med := median_quads(data)
+	_mm_quads(root, med["outline"], -0.008, "MedianOutline", mats)
+	_mm_quads(root, med["fill"], -0.006, "MedianFill", mats)
+
+
+## Trechos do canteiro central (vias com "median" > 0): faixas no eixo da via,
+## interrompidas onde outra via cruza (meia largura de desenho da que cruza,
+## que é onde a guia da rua corta o canteiro). [{"a", "b", "width"}]
+static func median_segments(data: CityMapData) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for road in data.roads:
+		var mw := float(road.get("median", 0.0))
+		if mw <= 0.0:
+			continue
+		var a: Vector2 = road["a"]
+		var b: Vector2 = road["b"]
+		var length := a.distance_to(b)
+		if length < 0.01:
+			continue
+		var d := (b - a) / length
+		var cuts: Array[Vector2] = []
+		for other in data.roads:
+			if other == road:
+				continue
+			var oa: Vector2 = other["a"]
+			var ob: Vector2 = other["b"]
+			var hit = Geometry2D.segment_intersects_segment(a, b, oa, ob)
+			if hit == null:
+				continue
+			var od := (ob - oa).normalized()
+			var sin_a := maxf(0.2, absf(d.cross(od)))
+			var gap := MapStyle.map_road_width(other) * 0.5 / sin_a
+			var t := ((hit as Vector2) - a).dot(d)
+			cuts.append(Vector2(t - gap, t + gap))
+		cuts.sort_custom(func(x: Vector2, y: Vector2) -> bool: return x.x < y.x)
+		var cursor := 0.0
+		for c in cuts:
+			if c.x > cursor + 0.5:
+				out.append({"a": a + d * cursor, "b": a + d * minf(c.x, length), "width": mw})
+			cursor = maxf(cursor, c.y)
+		if cursor < length - 0.5:
+			out.append({"a": a + d * cursor, "b": b, "width": mw})
+	return out
+
+
+## Quadriláteros do canteiro: contorno (largura total) e miolo verde.
+static func median_quads(data: CityMapData) -> Dictionary:
+	var outline: Array[PackedVector2Array] = []
+	var fill: Array[PackedVector2Array] = []
+	for seg in median_segments(data):
+		var w := float(seg["width"])
+		outline.append(segment_quad(seg["a"], seg["b"], w, 0.0))
+		var inner := maxf(0.2, w - MapStyle.MEDIAN_OUTLINE_M * 2.0)
+		fill.append(segment_quad(seg["a"], seg["b"], inner, -MapStyle.MEDIAN_OUTLINE_M))
+	return {"outline": outline, "fill": fill}
 
 
 ## Quadriláteros das vias com a largura de desenho do MapStyle (real, com o
-## mínimo da classe):
-## {"outline": [...], "fill": [...]} (mesma ordem de `data.roads`). As pontas
-## se estendem meia largura para os cruzamentos ficarem cheios.
-static func road_quads(data: CityMapData) -> Dictionary:
+## mínimo da classe e, opcionalmente, um mínimo `min_width` em metros):
+## {"outline": [...], "fill": [...]} (mesma ordem de `data.roads`).
+## Uma ponta só se estende (meia largura, para encher o cruzamento) quando
+## encontra outra via; em ponta sem saída a via termina onde termina de fato.
+static func road_quads(data: CityMapData, min_width: float = 0.0) -> Dictionary:
 	var outline: Array[PackedVector2Array] = []
 	var fill: Array[PackedVector2Array] = []
 	for road in data.roads:
 		var a: Vector2 = road["a"]
 		var b: Vector2 = road["b"]
-		var w := MapStyle.map_road_width(road)
+		var w := maxf(MapStyle.map_road_width(road), min_width)
 		var o := MapStyle.road_outline(w)
-		outline.append(segment_quad(a, b, w + o * 2.0, w * 0.5 + o))
-		fill.append(segment_quad(a, b, w, w * 0.5))
+		var ja := _meets_other_road(data, road, a)
+		var jb := _meets_other_road(data, road, b)
+		var ea := w * 0.5 if ja else 0.0
+		var eb := w * 0.5 if jb else 0.0
+		outline.append(segment_quad(a, b, w + o * 2.0, ea + (o if ja else 0.0),
+			eb + (o if jb else 0.0)))
+		fill.append(segment_quad(a, b, w, ea, eb))
 	return {"outline": outline, "fill": fill}
 
 
-## Quadrilátero XZ de um segmento com largura `width`, estendido `extend` nas
-## duas pontas. Convenção: q0→q1 = comprimento, q0→q3 = largura.
-static func segment_quad(a: Vector2, b: Vector2, width: float, extend: float) -> PackedVector2Array:
+## A ponta `p` da via encosta em outra via (dentro da largura dela)?
+static func _meets_other_road(data: CityMapData, road: Dictionary, p: Vector2) -> bool:
+	for other in data.roads:
+		if other == road:
+			continue
+		var q := Geometry2D.get_closest_point_to_segment(p, other["a"], other["b"])
+		if q.distance_to(p) <= MapStyle.map_road_width(other) * 0.5 + 0.5:
+			return true
+	return false
+
+
+## Quadrilátero XZ de um segmento com largura `width`, estendido `extend` na
+## ponta `a` e `extend_b` na ponta `b` (igual a `extend` se omitido).
+## Convenção: q0→q1 = comprimento, q0→q3 = largura.
+static func segment_quad(a: Vector2, b: Vector2, width: float, extend: float,
+		extend_b: float = NAN) -> PackedVector2Array:
 	var d := b - a
 	if d.length() < 0.001:
 		d = Vector2.RIGHT
 	d = d.normalized()
 	var n := Vector2(-d.y, d.x) * (width * 0.5)
-	var e := d * extend
-	return PackedVector2Array([a - n - e, b - n + e, b + n + e, a + n - e])
+	var ea := d * extend
+	var eb := d * (extend if is_nan(extend_b) else extend_b)
+	return PackedVector2Array([a - n - ea, b - n + eb, b + n + eb, a + n - ea])
 
 
 static func _register(node: GeometryInstance3D, layer: String,

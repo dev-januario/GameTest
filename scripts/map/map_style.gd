@@ -21,6 +21,9 @@ const COAST_LINE := Color("#8FBBD6")
 const ROAD_FILL := Color("#FFFFFF")
 const ROAD_OUTLINE := Color("#C3CBD8")
 const RAILWAY := Color("#B4B8C0")
+## Canteiro central das avenidas (faixa verde clara com contorno da via).
+const MEDIAN_FILL := Color("#D9EAD3")
+const MEDIAN_OUTLINE_M := 0.5
 
 # --- Rota, destino e jogador ----------------------------------------------
 const ROUTE := Color("#7B2FF7")
@@ -32,8 +35,8 @@ const HALO := Color(1.0, 1.0, 1.0, 0.55)
 # --- Texto, balões e moldura ----------------------------------------------
 const LABEL_TEXT := Color("#5B6472")
 const LABEL_HALO := Color(1.0, 1.0, 1.0, 0.9)
-const BALLOON_FILL := Color("#7B2FF7")
-const BALLOON_TEXT := Color(1, 1, 1)
+## Nome escrito sobre a via: cinza bem clarinho, sem caixa nem balão.
+const STREET_LABEL := Color("#A9B0BC")
 const FRAME_DARK := Color("#1E2433")
 const FRAME_LIGHT := Color("#F2F3F5")
 const READOUT_TEXT := Color("#1E2433")
@@ -89,34 +92,101 @@ static func format_distance(metres: float) -> String:
 	return ("%.1f km" % km).replace(".", ",")
 
 
-## Pino de destino: gota com a ponta em `tip` (no chão) e um furo branco.
-static func draw_pin(canvas: CanvasItem, tip: Vector2, radius: float = 7.0) -> void:
-	var head := tip + Vector2(0.0, -radius * 2.1)
-	var shadow := Color(0.0, 0.0, 0.0, 0.18)
-	canvas.draw_set_transform(tip, 0.0, Vector2(1.0, 0.4))
-	canvas.draw_circle(Vector2.ZERO, radius * 0.7, shadow)
+## Altura total do pino (px) para um raio de cabeça `radius`.
+const PIN_TIP_FACTOR := 1.9
+static func pin_height(radius: float) -> float:
+	return radius * (PIN_TIP_FACTOR + 1.0)
+
+
+## Contorno do pino em gota: cabeça redonda e laterais tangentes até a ponta
+## (`tip`, no chão).
+static func pin_polygon(tip: Vector2, radius: float, segments: int = 28) -> PackedVector2Array:
+	var dist := radius * PIN_TIP_FACTOR
+	var head := tip + Vector2(0.0, -dist)
+	var theta := acos(radius / dist)
+	# Ângulo (tela) do centro da cabeça para a ponta = +90°. Os pontos de
+	# tangência ficam a ±theta dele; o arco passa por cima da cabeça.
+	var start := PI * 0.5 + theta
+	var sweep := TAU - theta * 2.0
+	var pts := PackedVector2Array([tip])
+	for i in segments + 1:
+		var a := start + sweep * float(i) / segments
+		pts.append(head + Vector2(cos(a), sin(a)) * radius)
+	return pts
+
+
+## Pino de destino: gota roxa com contorno branco, furo branco e sombra no chão.
+static func draw_pin(canvas: CanvasItem, tip: Vector2, radius: float = 9.0) -> void:
+	canvas.draw_set_transform(tip, 0.0, Vector2(1.0, 0.38))
+	canvas.draw_circle(Vector2.ZERO, radius * 0.8, Color(0.0, 0.0, 0.0, 0.22))
 	canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	var left := head + Vector2(-radius * 0.86, radius * 0.5)
-	var right := head + Vector2(radius * 0.86, radius * 0.5)
-	canvas.draw_colored_polygon(PackedVector2Array([left, right, tip]), ROUTE_OUTLINE)
-	canvas.draw_circle(head, radius, ROUTE_OUTLINE)
-	canvas.draw_circle(head, radius - 1.2, ROUTE)
-	canvas.draw_circle(head, radius * 0.38, Color(1, 1, 1))
+	var poly := pin_polygon(tip, radius)
+	var outline := poly.duplicate()
+	outline.append(poly[0])
+	canvas.draw_polyline(outline, Color(1, 1, 1), maxf(2.0, radius * 0.32), true)
+	canvas.draw_colored_polygon(poly, ROUTE)
+	var head := tip + Vector2(0.0, -radius * PIN_TIP_FACTOR)
+	canvas.draw_circle(head, radius * 0.42, Color(1, 1, 1))
 
 
-## Marcador do jogador: ponto roxo com contorno branco e uma seta branca
-## apontando para `screen_dir` (direção da frente do personagem na tela).
-static func draw_player(canvas: CanvasItem, center: Vector2, screen_dir: Vector2,
-		radius: float = 7.0) -> void:
+## Aviãozinho de papel visto de cima, SIMÉTRICO (espelhado no eixo
+## nariz–cauda): nariz, asa direita, entalhe da cauda, asa esquerda. Nariz para
+## cima, comprimento 1, centrado em (0, 0). O índice 0 é o nariz.
+const PLANE_TEMPLATE := [Vector2(0.0, -0.5), Vector2(0.40, 0.5), Vector2(0.0, 0.2),
+	Vector2(-0.40, 0.5)]
+
+
+static func plane_template() -> PackedVector2Array:
+	return PackedVector2Array(PLANE_TEMPLATE)
+
+
+## Aviãozinho em tela: centrado em `center`, nariz apontando para `screen_dir`,
+## com `length` px de comprimento.
+static func plane_polygon(center: Vector2, screen_dir: Vector2, length: float) -> PackedVector2Array:
 	var dir := screen_dir.normalized() if screen_dir.length() > 0.001 else Vector2.UP
-	canvas.draw_circle(center + Vector2(0.0, 1.0), radius + 2.4, Color(0, 0, 0, 0.18))
-	canvas.draw_circle(center, radius + 2.0, PLAYER_OUTLINE)
-	canvas.draw_circle(center, radius, PLAYER)
-	var side := Vector2(-dir.y, dir.x)
-	var tip := center + dir * (radius * 0.78)
-	var base := center - dir * (radius * 0.30)
-	var arrow := PackedVector2Array([
-		tip, base + side * (radius * 0.55), center + dir * (radius * 0.02),
-		base - side * (radius * 0.55),
-	])
-	canvas.draw_colored_polygon(arrow, Color(1, 1, 1))
+	var rot := Vector2.UP.angle_to(dir)
+	var out := PackedVector2Array()
+	for p in plane_template():
+		out.append(center + p.rotated(rot) * length)
+	return out
+
+
+## Marcador do jogador: aviãozinho roxo com contorno branco e sombra suave,
+## apontando para `screen_dir` (frente do personagem na tela). Uma dobra central
+## mais clara dá a leitura de papel sem quebrar a simetria.
+static func draw_player(canvas: CanvasItem, center: Vector2, screen_dir: Vector2,
+		length: float = 22.0) -> void:
+	draw_player_polygon(canvas, plane_polygon(center, screen_dir, length), length)
+
+
+## Desenha o aviãozinho a partir do polígono já posicionado na tela (nariz,
+## asa direita, cauda, asa esquerda) — o minimapa passa o polígono projetado no
+## chão, em perspectiva.
+static func draw_player_polygon(canvas: CanvasItem, poly: PackedVector2Array,
+		length: float = 22.0) -> void:
+	var shadow := PackedVector2Array()
+	for p in poly:
+		shadow.append(p + Vector2(0.0, 1.6))
+	canvas.draw_colored_polygon(shadow, Color(0, 0, 0, 0.22))
+	var outline := poly.duplicate()
+	outline.append(poly[0])
+	canvas.draw_polyline(outline, PLAYER_OUTLINE, maxf(2.2, length * 0.11), true)
+	canvas.draw_colored_polygon(poly, PLAYER)
+	canvas.draw_line(poly[0], poly[2], PLAYER.lightened(0.35), maxf(1.0, length * 0.05), true)
+
+
+# ------------------------------------------------------- Nomes de rua ----
+
+const STREET_ABBREVIATIONS := [
+	["Avenida ", "Av. "], ["Rua ", "R. "], ["Travessa ", "Tv. "],
+	["Alameda ", "Al. "], ["Praça ", "Pç. "], ["Estrada ", "Estr. "],
+	["Rodovia ", "Rod. "], ["Largo ", "Lg. "], ["Viaduto ", "Vd. "],
+]
+
+
+## Nome curto para escrever na via: "Avenida Principal" → "Av. Principal".
+static func abbreviate_street(street_name: String) -> String:
+	for pair in STREET_ABBREVIATIONS:
+		if street_name.begins_with(pair[0]):
+			return String(pair[1]) + street_name.substr(String(pair[0]).length())
+	return street_name

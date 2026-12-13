@@ -13,6 +13,10 @@ class_name GpsRouter
 var route: Dictionary = {"active": false}
 ## Sobe a cada rota nova ou limpa (consumidores reconstroem o desenho só então).
 var revision: int = 0
+## Distância (m) do jogador até a rota a partir da qual ela é recalculada.
+const REROUTE_DISTANCE := 20.0
+
+var _target: Dictionary = {}
 
 var _graph: RoadGraph
 
@@ -22,32 +26,66 @@ func setup(graph: RoadGraph) -> void:
 
 
 ## Define um destino a partir da posição do jogador.
+##
+## A rota parte do PONTO DO JOGADOR NA VIA (projeção no eixo da via mais
+## próxima) e segue para o cruzamento, de um lado ou do outro, que chega antes
+## ao destino — nunca primeiro na direção contrária.
 func set_destination(from_position: Vector3, target: Dictionary) -> Dictionary:
 	if _graph == null or target.is_empty():
 		return {"active": false}
+	_target = target
 	var target_pos: Vector3 = target["pos"]
-	var start_idx := _graph.nearest_node(Vector2(from_position.x, from_position.z))
+	var start := Vector2(from_position.x, from_position.z)
 	var goal_idx := _graph.nearest_node(Vector2(target_pos.x, target_pos.z))
-	var result := _graph.find_path(start_idx, goal_idx)
-	if not bool(result["found"]):
-		return {"active": false}
 
-	var path: Array = result["path"]
+	var start_rid := _graph.nearest_road(start)
+	var proj := start
+	var candidates: Array[int] = []
+	if start_rid >= 0:
+		var road := _graph.road_data(start_rid)
+		var a: Vector2 = road["a"]
+		var b: Vector2 = road["b"]
+		proj = Geometry2D.get_closest_point_to_segment(start, a, b)
+		candidates = _bracketing_nodes(start_rid, a, b, proj)
+	if candidates.is_empty():
+		candidates = [_graph.nearest_node(start)]
+
+	var best_path: Array = []
+	var best_cost := INF
+	var best_result: Dictionary = {}
+	for idx in candidates:
+		var res := _graph.find_path(idx, goal_idx)
+		if not bool(res["found"]):
+			continue
+		var cost := proj.distance_to(_graph.node_position(idx)) + _graph.path_length(res["path"])
+		if cost < best_cost:
+			best_cost = cost
+			best_path = res["path"]
+			best_result = res
+	if best_path.is_empty():
+		return {"active": false}
+	var path: Array = best_path
+	var result := best_result
+
 	var points := PackedVector2Array()
-	# Ponto de partida real (posição do jogador) até o primeiro cruzamento.
-	points.append(Vector2(from_position.x, from_position.z))
+	var first_is_proj := proj.distance_to(_graph.node_position(int(path[0]))) > 0.5
+	if first_is_proj:
+		points.append(proj)
 	for idx in path:
 		points.append(_graph.node_position(int(idx)))
 	# Último trecho: do cruzamento até a porta do estabelecimento.
 	points.append(Vector2(target_pos.x, target_pos.z))
 
-	# Via de cada trecho: arestas do grafo no meio; o primeiro trecho (jogador →
-	# cruzamento) e o último (cruzamento → porta) usam a via mais próxima.
+	# Via de cada trecho: arestas do grafo no meio; o trecho inicial (ponto na
+	# via → cruzamento) é a via do jogador; o último usa a via mais próxima.
 	var segment_roads := PackedInt32Array()
+	var offset := 1 if first_is_proj else 0
 	for i in range(points.size() - 1):
 		var rid := -1
-		if i >= 1 and i <= path.size() - 1:
-			rid = _graph.road_between(int(path[i - 1]), int(path[i]))
+		if first_is_proj and i == 0:
+			rid = start_rid
+		elif i - offset >= 0 and i - offset + 1 < path.size():
+			rid = _graph.road_between(int(path[i - offset]), int(path[i - offset + 1]))
 		if rid < 0:
 			rid = _graph.nearest_road((points[i] + points[i + 1]) * 0.5)
 		segment_roads.append(rid)
@@ -60,7 +98,7 @@ func set_destination(from_position: Vector3, target: Dictionary) -> Dictionary:
 		"target_category": String(target.get("category", "")),
 		"target_pos": target_pos,
 		"points": points,
-		"distance_m": _polyline_length(points),
+		"distance_m": start.distance_to(points[0]) + _polyline_length(points),
 		"road_distance_m": _graph.path_length(path),
 		"cost": float(result["cost"]),
 		"nodes": path.size(),
@@ -68,9 +106,48 @@ func set_destination(from_position: Vector3, target: Dictionary) -> Dictionary:
 	return route
 
 
+## Nós da via `rid` imediatamente antes e depois da projeção `proj`.
+func _bracketing_nodes(rid: int, a: Vector2, b: Vector2, proj: Vector2) -> Array[int]:
+	var d := (b - a).normalized()
+	var tp := (proj - a).dot(d)
+	var before := -1
+	var after := -1
+	var tb := -INF
+	var ta := INF
+	for idx in _graph.nodes_on_road(rid):
+		var t := (_graph.node_position(int(idx)) - a).dot(d)
+		if t <= tp and t > tb:
+			tb = t
+			before = int(idx)
+		if t >= tp and t < ta:
+			ta = t
+			after = int(idx)
+	var out: Array[int] = []
+	if before >= 0:
+		out.append(before)
+	if after >= 0 and after != before:
+		out.append(after)
+	return out
+
+
 func clear() -> void:
 	revision += 1
+	_target = {}
 	route = {"active": false}
+
+
+## Recalcula a rota a partir do jogador quando ele se afasta mais de
+## REROUTE_DISTANCE dela. Devolve true se recalculou.
+func reroute_if_needed(from_position: Vector3) -> bool:
+	if not is_active() or _target.is_empty():
+		return false
+	var from := Vector2(from_position.x, from_position.z)
+	var c := closest_on_route(from)
+	if (c["point"] as Vector2).distance_to(from) <= REROUTE_DISTANCE:
+		return false
+	var target := _target
+	var result := set_destination(from_position, target)
+	return bool(result.get("active", false))
 
 
 func is_active() -> bool:
@@ -98,20 +175,136 @@ func closest_on_route(from: Vector2) -> Dictionary:
 	return {"index": best_k, "point": best_q}
 
 
-## Distância restante a partir de uma posição, seguindo a rota (da projeção do
-## jogador no trecho atual até o destino).
+## Distância restante a partir de uma posição: comprimento do caminho
+## desenhado (do jogador até o destino).
 func remaining_distance(from_position: Vector3) -> float:
 	if not is_active():
 		return 0.0
+	return _polyline_length(display_path(from_position))
+
+
+## Caminho a DESENHAR a partir do jogador: começa na posição dele, sem a parte
+## já percorrida, e corre NA PISTA: no primeiro trecho, na faixa lateral do
+## jogador (se ele estiver na via); depois das curvas, numa via com canteiro, na
+## pista da direita. Nunca ao longo do canteiro, sem diagonal atravessando a via
+## e sem voltar para trás. Termina na porta do destino.
+func display_path(from_position: Vector3) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	if not is_active():
+		return out
 	var points: PackedVector2Array = route["points"]
 	if points.size() < 2:
-		return 0.0
-	var c := closest_on_route(Vector2(from_position.x, from_position.z))
+		return points
+	var start := Vector2(from_position.x, from_position.z)
+	var c := closest_on_route(start)
 	var k := int(c["index"])
-	var total := (c["point"] as Vector2).distance_to(points[k + 1])
-	for i in range(k + 2, points.size()):
-		total += points[i - 1].distance_to(points[i])
-	return total
+	var q: Vector2 = c["point"]
+	var seg_roads: PackedInt32Array = route.get("segment_roads", PackedInt32Array())
+	var n := points.size()
+
+	# Trechos k..n-2 com o deslocamento lateral de cada um.
+	var seg_a: Array[Vector2] = []
+	var seg_b: Array[Vector2] = []
+	var offs: Array[Vector2] = []
+	var prev_rid := -1
+	for i in range(k, n - 1):
+		var a := q if i == k else points[i]
+		var b := points[i + 1]
+		var rid := seg_roads[i] if i < seg_roads.size() else -1
+		var road: Dictionary = _graph.road_data(rid) if _graph != null else {}
+		var o := Vector2.ZERO
+		if not road.is_empty() and a.distance_to(b) > 0.01 and _along_axis(a, b, road):
+			var ra: Vector2 = road["a"]
+			var rb: Vector2 = road["b"]
+			var axis := (rb - ra).normalized()
+			var half := MapStyle.map_road_width(road) * 0.5
+			var med := float(road.get("median", 0.0))
+			var seg_dir := (b - a).normalized()
+			var right := Vector2(-seg_dir.y, seg_dir.x) * _lane_offset(road)
+			if i == k:
+				var rel := start - ra
+				var off := rel - axis * rel.dot(axis)
+				var on_road := off.length() <= half + 2.0
+				if med > 0.0:
+					o = off if on_road and off.length() >= med * 0.5 else right
+				elif on_road:
+					o = off
+			elif rid == prev_rid and not offs.is_empty() \
+					and absf(seg_dir.cross(seg_b[-1] - seg_a[-1]) ) < 0.01 * (seg_b[-1] - seg_a[-1]).length():
+				o = offs[-1]
+			elif med > 0.0:
+				o = right
+		seg_a.append(a)
+		seg_b.append(b)
+		offs.append(o)
+		prev_rid = rid
+
+	out.append(start)
+	var first := seg_a[0] + offs[0]
+	if first.distance_to(start) > 0.5:
+		out.append(first)
+	for j in range(seg_a.size() - 1):
+		var a1 := seg_a[j] + offs[j]
+		var b1 := seg_b[j] + offs[j]
+		var a2 := seg_a[j + 1] + offs[j + 1]
+		var b2 := seg_b[j + 1] + offs[j + 1]
+		var d1 := b1 - a1
+		var d2 := b2 - a2
+		if d1.length() < 0.01 or d2.length() < 0.01 or absf(d1.normalized().cross(d2.normalized())) < 0.02:
+			out.append(b1)
+			if b1.distance_to(a2) > 0.5:
+				out.append(a2)
+			continue
+		var x = Geometry2D.line_intersects_line(a1, d1, a2, d2)
+		if x != null and (x as Vector2).distance_to(seg_b[j]) < 40.0:
+			out.append(x)
+		else:
+			out.append(b1)
+			out.append(a2)
+	out.append(points[n - 1])
+	return _drop_backtracks(out)
+
+
+## O trecho a→b corre ao longo do eixo da via (as duas pontas sobre o eixo)?
+static func _along_axis(a: Vector2, b: Vector2, road: Dictionary) -> bool:
+	var ra: Vector2 = road["a"]
+	var rb: Vector2 = road["b"]
+	var axis := rb - ra
+	if axis.length() < 0.01:
+		return false
+	axis = axis.normalized()
+	for p in [a, b]:
+		var rel: Vector2 = (p as Vector2) - ra
+		if absf(rel.cross(axis)) > 1.0:
+			return false
+	return true
+
+
+## Distância do eixo até o meio da pista de um sentido (via com canteiro);
+## 0 para vias sem canteiro (a rota corre no eixo).
+static func _lane_offset(road: Dictionary) -> float:
+	var med := float(road.get("median", 0.0))
+	if med <= 0.0:
+		return 0.0
+	var w := MapStyle.map_road_width(road)
+	return med * 0.5 + maxf(0.0, w - med) * 0.25
+
+
+## Remove pontos intermediários que fazem a linha voltar para trás.
+static func _drop_backtracks(pts: PackedVector2Array) -> PackedVector2Array:
+	var res := pts
+	var changed := true
+	while changed and res.size() >= 3:
+		changed = false
+		for i in range(1, res.size() - 1):
+			var u := res[i] - res[i - 1]
+			var v := res[i + 1] - res[i]
+			if u.length() < 0.01 or v.length() < 0.01 \
+					or u.normalized().dot(v.normalized()) < -0.3:
+				res.remove_at(i)
+				changed = true
+				break
+	return res
 
 
 ## Parte da rota ainda à frente: [projeção do jogador, points[k+1], ...].

@@ -184,6 +184,7 @@ func _build_data() -> CityMapData:
 		"id": 0, "a": Vector2(-ScenarioPlan.HALF, 0.0),
 		"b": Vector2(ScenarioPlan.HALF, 0.0),
 		"class": CityTypes.RoadClass.AVENUE, "width": ave_w,
+		"median": ScenarioPlan.AVE_MEDIAN_W,
 		"one_way": false, "dir": Vector2.RIGHT, "name": "Avenida Principal",
 		"lanes": 6, "elevated": false, "bridge": false, "tunnel": false,
 		"viaduct": false, "ya": 0.0, "yb": 0.0,

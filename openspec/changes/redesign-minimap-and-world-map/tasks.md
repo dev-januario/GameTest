@@ -38,8 +38,25 @@
 
 ## 7. Integração
 
-- [ ] 7.1 Rodar `./run_tests.sh` completo e verificar que todas as suítes passam (incluindo "Validação dos mapas").
-- [ ] 7.2 Jogar o cenário pelo `run_game.sh`: definir destino pelo mapa completo, andar até a Praça Norte e girar a câmera. Verificar que a rota aparece nos dois mapas, que o minimapa gira com a câmera e não com o corpo, que a distância cai até sumir ao chegar, e que o minimapa some com o mapa aberto e volta atualizado ao fechar.
+- [x] 7.1 Rodar `./run_tests.sh` completo e verificar que todas as suítes passam (incluindo "Validação dos mapas").
+- [x] 7.2 Jogar o cenário pelo `run_game.sh`: definir destino pelo mapa completo, andar até a Praça Norte e girar a câmera. Verificar que a rota aparece nos dois mapas, que o minimapa gira com a câmera e não com o corpo, que a distância cai até sumir ao chegar, e que o minimapa some com o mapa aberto e volta atualizado ao fechar.
+
+## 8. Ajustes após o primeiro teste em jogo
+
+- [x] 8.1 Canteiro central: gravar `median` (m) na avenida do cenário, gerar as faixas do canteiro (interrompidas onde outra via cruza) no mundo do minimapa e no mapa completo. Verificar em `validate_maps.gd` que a avenida tem duas faixas de canteiro, uma de cada lado do cruzamento, e nenhuma sobre a rua.
+- [x] 8.2 Ícone do jogador: aviãozinho roxo estilo Telegram, com contorno branco e ≥ 20 px, nos dois mapas. Verificar em `validate_maps.gd` o tamanho do polígono e que o nariz aponta para a frente do personagem (leste → direita no mapa completo).
+- [x] 8.3 Rota a partir do jogador: a linha sai da posição do jogador, segue paralela à via do jogador até a próxima curva e é recalculada quando ele se afasta > 20 m. Verificar em `validate_maps.gd` que o primeiro ponto desenhado é o jogador, que não há volta para trás nem diagonal atravessando a avenida, e que afastar 25 m gera uma rota nova.
+- [x] 8.4 Pino de destino em gota com contorno branco, ≥ 24 px de altura no minimapa (maior no mapa completo). Verificar a altura em `validate_maps.gd` e nas capturas.
+- [x] 8.5 Imagem do minimapa com 85% de opacidade (marcadores, textos e moldura opacos). Verificar em `validate_maps.gd` e nas capturas; rodar `./run_tests.sh` e refazer as capturas em `docs/capturas/mapas/depois/`.
+
+## 9. Segundo teste em jogo: horizonte, vias, GPS e nomes
+
+- [x] 9.1 Aviãozinho simétrico (espelhado no eixo nariz–cauda) e câmera mais "horizonte" (inclinação 28°–40°, campo de visão menor, alcance e esmaecimento recalculados). Verificar em `validate_maps.gd` a simetria do polígono, a inclinação e a convergência (no quinto superior do quadro a rua tem ≤ metade da largura que tem junto ao jogador).
+- [x] 9.2 Vias só onde existem: estender as pontas apenas onde encontram outra via, nos dois mapas. Verificar em `validate_maps.gd` que a avenida termina em x = ±50 e a rua em z = ±46, e que o cruzamento continua cheio.
+- [x] 9.3 GPS pela pista: rota sai do ponto do jogador na via para o lado que chega antes; na avenida dividida a linha corre na pista (do jogador ou a da direita), nunca no canteiro. Verificar em `validate_maps.gd` com o jogador perto da ponta leste (sem desvio para trás) e que nenhum trecho ao longo da avenida fica a menos de meio canteiro do eixo.
+- [x] 9.4 Nomes de rua escritos no asfalto (deitados no chão, cinza bem claro, com siglas, nunca de cabeça para baixo, fora do canteiro) no minimapa, sem balões; mapa completo com as mesmas siglas e cor, evitando o canteiro. Verificar em `validate_maps.gd` os textos, a orientação após girar 180°, a posição fora do canteiro e a ausência de balões.
+- [x] 9.5 Câmera com o jogador visto a ~35° do chão (inclinação ≤ 30°) e aviãozinho deitado no chão, em perspectiva. Verificar em `validate_maps.gd` o ângulo, o achatamento e as asas maiores perto da câmera.
+- [x] 9.6 Rodar `./run_tests.sh` e refazer as capturas em `docs/capturas/mapas/depois/`.
 
 ## Workflow follow-up
 

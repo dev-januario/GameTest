@@ -251,6 +251,18 @@ func nearest_road(point: Vector2) -> int:
 	return best
 
 
+## Dados da via (dicionário de CityMapData.roads; vazio se não existir).
+func road_data(id: int) -> Dictionary:
+	if _data == null or id < 0:
+		return {}
+	return _road_by_id(id)
+
+
+## Índices dos nós (cruzamentos) que ficam sobre a via.
+func nodes_on_road(id: int) -> Array:
+	return _road_nodes.get(id, [])
+
+
 ## Nome da via (vazio se não houver).
 func road_name(id: int) -> String:
 	if _data == null or id < 0:

@@ -31,15 +31,16 @@ to a circle, darkened by a vignette or drawn outside the frame.
 ### Requirement: The minimap is seen tilted toward the horizon
 
 The minimap SHALL show the ground in perspective from behind and above the
-player, looking forward and down at a pitch between 45° and 65° below the
-horizon, so streets ahead converge toward the top of the frame. The player SHALL
+player, with the line of sight to the player about 35° above the ground (camera
+pitch at most 30°: a "horizon" view, not an aerial one), so streets ahead
+converge strongly toward the top of the frame. The player SHALL
 sit on the horizontal centre line in the lower third of the frame. Ground far
 from the player SHALL fade into the map background colour near the top edge.
 
 #### Scenario: Streets converge ahead
 - **WHEN** the player stands in the middle of a straight street and faces along it
-- **THEN** the street's two edges on the minimap are closer together near the top
-  of the frame than near the player
+- **THEN** the street's two edges near the top of the frame (its upper fifth) are
+  drawn at most half as far apart as they are at the player
 
 #### Scenario: More ground ahead than behind
 - **WHEN** the minimap is shown during normal play
@@ -125,7 +126,15 @@ separates them from land and blocks.
 
 Roads on the minimap SHALL be drawn wider for more important classes: highways
 and arterials widest, avenues next, then streets, then residential and access
-roads. Every road SHALL stay at least 2 px wide on screen.
+roads. Every road SHALL stay at least 2 px wide on screen. A road SHALL only be
+drawn where it exists: its ends are extended to fill a junction only where they
+meet another road, never at a dead end.
+
+#### Scenario: No road past a dead end
+- **WHEN** the end of the avenue at the scenario's edge, or the end of the street
+  at a plaza, is in view
+- **THEN** the road band stops at the road's real end and nothing road-like is
+  drawn beyond it
 
 #### Scenario: Avenue wider than street
 - **WHEN** an avenue and a residential street are both visible at the same
@@ -136,8 +145,8 @@ roads. Every road SHALL stay at least 2 px wide on screen.
 
 While a GPS route is active, the minimap SHALL draw it as a purple band lying on
 the ground along the roads, foreshortened by the tilt like the roads, above roads
-and below the player and labels. The destination SHALL be marked by a pin
-standing upright on it. Without a route neither SHALL be drawn.
+and below the player and labels. The destination SHALL be marked by a pin at
+least 24 px tall standing upright on it. Without a route neither SHALL be drawn.
 
 #### Scenario: Route follows the streets in perspective
 - **WHEN** a destination is set and the route runs ahead along a street, then
@@ -147,46 +156,130 @@ standing upright on it. Without a route neither SHALL be drawn.
 
 #### Scenario: Destination pin
 - **WHEN** the destination is inside the minimap's view
-- **THEN** a pin stands upright on the destination point
+- **THEN** a teardrop pin with a white outline, at least 24 px tall, stands
+  upright with its tip on the destination point
 
 #### Scenario: No route
 - **WHEN** no destination is set
 - **THEN** no purple band and no pin are drawn
 
-### Requirement: Street names along the route show in callout balloons
+### Requirement: The route line starts at the player
 
-While a route is active, the minimap SHALL label the street the player is on and
-the next street the route turns into with purple callout balloons in white text,
-each pointing at its street. Balloons SHALL stay upright, inside the frame, and
-SHALL NOT overlap each other or the player marker. Without a route no balloons
-SHALL be drawn.
+The drawn route SHALL always start at the player's position and follow the
+player as they move: the part already walked is not drawn, and the line runs
+from the player along the carriageway the player is on to the next turn,
+without crossing back over the road. When the player strays more than 20 m from
+the route, the route SHALL be recomputed from the player's position.
 
-#### Scenario: Current and next street
-- **WHEN** a route goes along "Avenida Principal" and then turns into
-  "Rua Residencial", and both are in view
-- **THEN** one balloon reads "Avenida Principal" pointing at the avenue and
-  another reads "Rua Residencial" pointing at the street
+#### Scenario: Line attached to the player
+- **WHEN** a route is active and the player walks along it
+- **THEN** the purple band always starts under the player marker
 
-#### Scenario: Balloons stay readable
-- **WHEN** the map turns while balloons are shown
-- **THEN** the balloon text stays horizontal, inside the frame, and the balloons
-  do not overlap
+#### Scenario: Along the player's carriageway
+- **WHEN** the player is on one side of a divided avenue and the route turns at
+  the next junction
+- **THEN** the band runs parallel to the avenue on the player's side up to the
+  junction, instead of cutting diagonally across the avenue
 
-### Requirement: The player is a purple dot on a ground halo
+#### Scenario: Straying recomputes the route
+- **WHEN** the player walks 25 m away from the route
+- **THEN** a new route from the player's position is drawn
 
-The player SHALL be shown as a purple dot with a white outline and a small white
-arrow pointing in the character's heading, on a soft translucent white disc lying
-on the ground (so the tilt draws it as an ellipse). The marker SHALL always be
-drawn above the map and the route.
+### Requirement: The route follows the carriageways
+
+On a divided road the drawn route SHALL run on a carriageway (the player's, or
+the right-hand one after a turn), never along the median. The route SHALL leave
+from the player's point on the road toward the side that reaches the
+destination soonest, never first running away from it.
+
+#### Scenario: Never on the median
+- **WHEN** a route runs along the divided avenue
+- **THEN** every part of the band along the avenue lies on a carriageway, at
+  least half the median's width away from the avenue's axis
+
+#### Scenario: No detour backwards at the start
+- **WHEN** the player is 13 m from the avenue's east end and the destination lies
+  west of them
+- **THEN** the route leaves westward from the player, without first going to the
+  avenue's east end
+
+### Requirement: Divided roads show their median
+
+A road with a central median SHALL show the median as a strip along the middle
+of the road, so its two carriageways read as separate. The strip SHALL be
+interrupted where another road crosses.
+
+#### Scenario: Avenue median
+- **WHEN** the scenario's avenue is in view
+- **THEN** a median strip runs along its middle, separating the two carriageways
+
+#### Scenario: Median open at the junction
+- **WHEN** the junction of the avenue and the residential street is in view
+- **THEN** the median strip stops on both sides of the street and the street
+  crosses the avenue without a strip across it
+
+### Requirement: The map image is slightly transparent
+
+The minimap's map image SHALL be drawn at 85% opacity so the game shows faintly
+through it. The frame, the player marker, the route pin, the street names,
+the distance and the "N" SHALL stay fully opaque.
+
+#### Scenario: Map at 85%
+- **WHEN** the minimap is shown over the game
+- **THEN** the map image has 85% opacity and the markers and texts are opaque
+
+### Requirement: Street names are written on the road
+
+The minimap SHALL write the names of the roads in view on the road surface,
+lying flat on the ground (foreshortened by the tilt like the road), along the
+road, in a very light grey, using abbreviations ("Av." for Avenida, "R." for
+Rua, and similar). Names SHALL never read upside down, SHALL sit on asphalt (not
+on a median) and SHALL NOT be drawn in balloons.
+
+#### Scenario: Names on the scenario's roads
+- **WHEN** the avenue and the residential street are both in view
+- **THEN** "Av. Principal" is written along the avenue and "R. Residencial"
+  along the street, each lying on its road in light grey
+
+#### Scenario: Readable after turning
+- **WHEN** the camera turns 180°
+- **THEN** the names flip so they still read left to right or bottom to top
+
+#### Scenario: Not on the median
+- **WHEN** the avenue's name is written
+- **THEN** it lies on one of the avenue's carriageways, not on the median strip
+
+#### Scenario: No balloons
+- **WHEN** a route is active
+- **THEN** no callout balloons are drawn
+
+### Requirement: The player is a purple paper plane on a ground halo
+
+The player SHALL be shown as a purple paper-plane arrow with a white outline,
+at least 20 px across, mirror-symmetric about its nose-to-tail axis, lying flat
+on the ground in the same perspective as the map, pointing in the character's
+heading, on a soft
+translucent white disc lying on the ground (so the tilt draws it as an
+ellipse). The marker SHALL always be drawn above the map and the route.
 
 #### Scenario: Player marker
 - **WHEN** the minimap is shown
-- **THEN** the player appears as a purple dot with a white heading arrow on a
+- **THEN** the player appears as a purple paper plane at least 20 px long on a
   flattened white halo in the lower third of the frame
 
-#### Scenario: Heading arrow follows the character
+#### Scenario: Balanced plane
+- **WHEN** the character faces the same way as the camera
+- **THEN** the plane points straight up and its left and right halves are mirror
+  images
+
+#### Scenario: Plane lies on the ground
+- **WHEN** the character faces the same way as the camera
+- **THEN** the plane is drawn shorter than it is wide, like the ground around it,
+  and its wings (closer to the camera) look wider than when it faces the camera
+
+#### Scenario: Plane follows the character
 - **WHEN** the character turns left while the camera stays still
-- **THEN** the arrow on the dot turns left and the map does not turn
+- **THEN** the plane's nose turns left and the map does not turn
 
 ### Requirement: The remaining distance to the destination shows in the corner
 

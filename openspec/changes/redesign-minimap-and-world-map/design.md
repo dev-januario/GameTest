@@ -150,7 +150,7 @@ yaw), callout balloons, the "N" marker and the distance readout.
   player's projected position (project player + (0, 0, −50)) and intersect that
   ray with the frame rectangle inset by the marker radius. Clamp away from the
   top-left distance box.
-- **Balloons**: for the current and next route roads, pick an anchor point on
+- **Balloons** (superseded by D12: names are written on the road): for the current and next route roads, pick an anchor point on
   the route segment of that road that is inside the frame and away from the
   player (prefer the segment midpoint, then slide along); draw a rounded purple
   box with white text and a small tail toward the anchor; if two boxes overlap,
@@ -190,6 +190,58 @@ names: for each road, if its on-screen length exceeds the text width + margin,
 draw the name rotated along the road (flip angle into −90°…90°) with a light
 halo, skipping labels whose rotated rect overlaps an already-placed label or a
 POI badge.
+
+### D11. Adjustments after the first in-game test
+
+- **Median**: roads may carry `median` (m); the scenario avenue sets
+  `ScenarioPlan.AVE_MEDIAN_W`. `MinimapProxyBuilder.median_segments()` cuts the
+  strip where another road crosses, by half that road's drawing width (the
+  scenario median ends exactly at the street kerb), and both maps draw the same
+  quads (outline + light green fill).
+- **Player icon**: a paper plane traced from the Telegram glyph
+  (`MapStyle.PLANE_RAW`), rotated so its nose points up, drawn purple with a
+  white outline (24 px on the minimap, 28 px on the full map).
+- **Route drawn from the player**: `GpsRouter.display_path()` starts at the
+  player, keeps the player's lateral offset along the current road up to the next
+  route vertex (so the line runs on the player's carriageway instead of cutting
+  diagonally across a divided avenue) and drops points that would make the line
+  turn back. The remaining distance is the length of that path.
+  `reroute_if_needed()` recomputes the route from the player when they are more
+  than 20 m from it (the HUD calls it at its 10 Hz refresh).
+- **Pin**: teardrop built from tangent lines to the head, white outline, 26 px
+  tall on the minimap (radius 9) and 32 px on the full map (radius 11).
+- **Opacity**: only the minimap's map image is at 85% (`self_modulate` of the
+  `Surface`); frame, plane, pin, distance and "N" stay opaque.
+
+### D12. Adjustments after the second in-game test
+
+- **Camera**: `Minimap.VIEW_ANGLE_DEG = 35` is the angle of the line of sight to
+  the player above the ground; `camera_pitch_deg()` derives the tilt from it
+  (≈25°, FOV 34°, height 50 m keeps the scale near the player). The top edge
+  looks ~8° below the horizon, so the far ground fades out ~350 m away.
+- **Player icon**: symmetric four-point paper plane (`MapStyle.PLANE_TEMPLATE`)
+  with a lighter centre fold. On the minimap it is laid on the ground:
+  `player_ground_polygon()` places the template in metres (8.5 m × zoom) around
+  the player and projects it with the map camera, so it foreshortens like the
+  streets. The full map keeps the flat 2D icon.
+- **Road ends**: `road_quads()` extends a road end by half its width only where
+  it meets another road; dead ends stop at the real end (scenario edge, plaza).
+- **GPS on the carriageways**: `set_destination()` starts at the player's
+  projection on the nearest road and picks the bracketing junction with the
+  lower total cost, so it never goes to the far end first. `display_path()`
+  offsets each segment laterally: the first keeps the player's offset when they
+  are on the road (on a divided road, if they are outside the median), later
+  segments on a divided road use the right-hand carriageway
+  (`median/2 + (width − median)/4` from the axis); corners are line
+  intersections. The line never runs along the median.
+- **Street names on the road**: balloons were removed. The minimap pools 8
+  `Label3D` nodes lying flat in the proxy world (unshaded, no depth test,
+  priority above the median, `MapStyle.STREET_LABEL` light grey), abbreviated by
+  `MapStyle.abbreviate_street()` ("Av.", "R.", "Tv."...). Each road picks the
+  free spot closest to a point ahead of the player, away from junctions and the
+  plane, fully inside the frame, on a carriageway (the player's side first, then
+  the other); the text flips 180° when it would read upside down. The full map
+  uses the same abbreviations and colour and treats median quads as obstacles.
 
 ## Risks / Trade-offs
 
