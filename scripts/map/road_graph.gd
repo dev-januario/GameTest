@@ -226,6 +226,38 @@ func _reconstruct(came_from: Dictionary, current: int) -> Array[int]:
 	return path
 
 
+## Via (id) da aresta from → to, ou -1 se não houver aresta direta.
+func road_between(from_idx: int, to_idx: int) -> int:
+	if from_idx < 0 or from_idx >= adjacency.size():
+		return -1
+	for e in adjacency[from_idx]:
+		if int(e["to"]) == to_idx:
+			return int(e["road"])
+	return -1
+
+
+## Via (id) cujo eixo passa mais perto do ponto, ou -1 sem vias.
+func nearest_road(point: Vector2) -> int:
+	if _data == null:
+		return -1
+	var best := -1
+	var best_d := INF
+	for road in _data.roads:
+		var q := Geometry2D.get_closest_point_to_segment(point, road["a"], road["b"])
+		var d := q.distance_squared_to(point)
+		if d < best_d:
+			best_d = d
+			best = int(road["id"])
+	return best
+
+
+## Nome da via (vazio se não houver).
+func road_name(id: int) -> String:
+	if _data == null or id < 0:
+		return ""
+	return String(_road_by_id(id).get("name", ""))
+
+
 ## Converte um caminho de nós em pontos de rota para desenho (XZ).
 ## Aceita Array sem tipo porque o resultado do A* é um Array genérico.
 func path_points(path: Array) -> PackedVector2Array:

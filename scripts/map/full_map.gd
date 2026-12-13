@@ -3,8 +3,14 @@ class_name FullMap
 ## Mapa completo da cidade (tecla M).
 ##
 ## Não é um screenshot da câmera: é uma REPRESENTAÇÃO 2D própria, desenhada a
-## partir dos dados geográficos (CityMapData) — água, quadras, regiões, vias e
-## POIs. Assim o mapa funciona mesmo com a cidade descarregada pelo streaming.
+## partir dos dados geográficos (CityMapData) — água, quadras, vias, nomes de
+## rua e POIs. Assim o mapa funciona mesmo com a cidade descarregada pelo
+## streaming.
+##
+## Estilo: visto de cima, norte para cima, na paleta limpa do MapStyle (a mesma
+## do minimapa): vias brancas com contorno cinza-azulado, rota e jogador em
+## roxo, nomes de rua escritos ao longo das vias. Sem cor por distrito (os
+## distritos aparecem só pelo nome).
 ##
 ## Layout (painel branco centralizado em 90% da tela, três áreas INDEPENDENTES):
 ##   A. Mapa      — representação geográfica (ocupa a maior área; nada sobreposto)
@@ -27,17 +33,17 @@ const TEXT_DARK := Color(0.14, 0.16, 0.20)
 const TEXT_MUTED := Color(0.42, 0.45, 0.50)
 const ACCENT := Color(0.10, 0.40, 0.85)
 
-const LAND_COLOR := Color(0.95, 0.94, 0.91)
-const WATER_COLOR := Color(0.60, 0.75, 0.87)
-const RIVER_COLOR := Color(0.54, 0.70, 0.83)
-const SAND_COLOR := Color(0.95, 0.91, 0.76)
-const BLOCK_COLOR := Color(0.80, 0.79, 0.76)
-const PARK_COLOR := Color(0.66, 0.80, 0.62)
-const ROAD_COLOR := Color(1.00, 1.00, 1.00)
-const HIGHWAY_COLOR := Color(1.00, 0.93, 0.72)
-const AVENUE_COLOR := Color(1.00, 0.98, 0.90)
-const ROUTE_COLOR := Color(0.98, 0.52, 0.10)
-const PLAYER_COLOR := Color(0.15, 0.45, 0.95)
+# Cores do mapa: SEMPRE do MapStyle (as mesmas do minimapa).
+const LAND_COLOR := MapStyle.LAND
+const WATER_COLOR := MapStyle.WATER
+const RIVER_COLOR := MapStyle.WATER
+const SAND_COLOR := MapStyle.SAND
+const BLOCK_COLOR := MapStyle.BLOCK
+const PARK_COLOR := MapStyle.PARK
+const ROAD_COLOR := MapStyle.ROAD_FILL
+const ROAD_OUTLINE_COLOR := MapStyle.ROAD_OUTLINE
+const ROUTE_COLOR := MapStyle.ROUTE
+const PLAYER_COLOR := MapStyle.PLAYER
 const SELECT_COLOR := Color(0.98, 0.70, 0.10)
 
 # --- Zoom ------------------------------------------------------------------
@@ -87,6 +93,8 @@ var _view_span: float = 1.0         # largura do mundo visível (m)
 var _zoom: float = 1.0
 var _selected: Dictionary = {}
 var _draw_items: Array[Dictionary] = []   # {pos, cat, poi} ou {cluster:[...]}
+## Rótulos de rua posicionados: {text, center, angle, poly (tela), size}.
+var _labels: Array[Dictionary] = []
 var _open: bool = false
 var _redraw_accum: float = 0.0
 
@@ -606,14 +614,21 @@ func _draw_map() -> void:
 	_draw_roads()
 	_draw_railways()
 
-	# Rota ativa (laranja), por baixo dos ícones.
-	if _gps != null and _gps.is_active():
+	# Rota ativa (roxa, com contorno), por baixo dos nomes e ícones.
+	var route_active := _gps != null and _gps.is_active()
+	if route_active:
+		# Só o trecho ainda à frente (como no minimapa): começa no jogador.
 		var points: PackedVector2Array = _gps.route["points"]
+		if _player != null and is_instance_valid(_player):
+			points = _gps.points_ahead(_player.global_position)
 		var screen_pts := PackedVector2Array()
 		for p in points:
 			screen_pts.append(_world_to_screen(p))
 		if screen_pts.size() >= 2:
+			_canvas.draw_polyline(screen_pts, MapStyle.ROUTE_OUTLINE, 7.0, true)
 			_canvas.draw_polyline(screen_pts, ROUTE_COLOR, 4.5, true)
+
+	_draw_street_labels()
 
 	# POIs / agrupamentos (clustering em zoom afastado).
 	for item in _draw_items:
@@ -621,6 +636,11 @@ func _draw_map() -> void:
 			_draw_cluster(item)
 		else:
 			_draw_poi(item)
+
+	# Pino do destino (mesmo do minimapa), por cima do ícone do lugar.
+	if route_active:
+		var target: Vector3 = _gps.route["target_pos"]
+		MapStyle.draw_pin(_canvas, _world_to_screen(Vector2(target.x, target.z)), 9.0)
 
 	# Marcador do jogador.
 	_draw_player_marker()
@@ -661,16 +681,10 @@ func _draw_player_marker() -> void:
 	var visual := _player.get_node_or_null("Visual")
 	if visual is Node3D:
 		heading = (visual as Node3D).global_rotation.y
-	_canvas.draw_circle(pp, 11.0, Color(1, 1, 1, 0.9))
-	var arrow := PackedVector2Array([
-		pp + Vector2(0, -11).rotated(-heading),
-		pp + Vector2(7, 8).rotated(-heading),
-		pp + Vector2(0, 4).rotated(-heading),
-		pp + Vector2(-7, 8).rotated(-heading),
-	])
-	_canvas.draw_colored_polygon(arrow, PLAYER_COLOR)
-	_canvas.draw_polyline(PackedVector2Array([arrow[0], arrow[1], arrow[2],
-		arrow[3], arrow[0]]), Color(0.08, 0.15, 0.30), 1.4, true)
+	# Mesmo marcador do minimapa: halo claro + ponto roxo com a seta da frente
+	# do personagem (norte para cima: frente = (−sin h, −cos h) no plano XZ).
+	_canvas.draw_circle(pp, 17.0, MapStyle.HALO)
+	MapStyle.draw_player(_canvas, pp, Vector2(0, -1).rotated(-heading), 8.0)
 
 
 func _draw_scale_bar() -> void:
@@ -720,28 +734,37 @@ func _draw_island() -> void:
 				screen[indices[i]], screen[indices[i + 1]], screen[indices[i + 2]]])
 			_canvas.draw_colored_polygon(tri, LAND_COLOR)
 			i += 3
-	# Contorno da costa (linha mais escura para destacar a silhueta da ilha).
+	# Contorno da costa (linha azulada para destacar a silhueta da ilha).
 	var outline := screen.duplicate()
 	outline.append(screen[0])
-	_canvas.draw_polyline(outline, Color(0.35, 0.42, 0.48), 1.6, true)
+	_canvas.draw_polyline(outline, MapStyle.COAST_LINE, 1.6, true)
 
 
+## Vias em duas passadas: todos os contornos e depois todos os
+## preenchimentos (cruzamentos limpos). Largura de desenho do MapStyle (real,
+## com o mínimo da classe) escalada pelo zoom, nunca abaixo do mínimo em tela.
 func _draw_roads() -> void:
 	var ppm := _px_per_m()
+	var fills: Array[PackedVector2Array] = []
+	var outlines: Array[PackedVector2Array] = []
 	for road in _data.roads:
 		var a: Vector2 = road["a"]
 		var b: Vector2 = road["b"]
-		var cls := int(road.get("class", CityTypes.RoadClass.STREET))
-		# Hierarquia visível no mapa: rodovia (amarela), arterial/avenida
-		# (branca mais larga), ruas (branca fina).
-		var col := ROAD_COLOR
-		if cls == CityTypes.RoadClass.HIGHWAY:
-			col = HIGHWAY_COLOR
-		elif cls == CityTypes.RoadClass.ARTERIAL or cls == CityTypes.RoadClass.AVENUE:
-			col = AVENUE_COLOR
-		# Largura da via acompanha o zoom, com mínimo legível.
-		var w := clampf(float(road.get("width", 6.0)) * ppm, 0.8, 26.0)
-		_canvas.draw_line(_world_to_screen(a), _world_to_screen(b), col, w)
+		var w := maxf(MapStyle.map_road_width(road), MapStyle.ROAD_MIN_SCREEN_PX / ppm)
+		var o := maxf(MapStyle.road_outline(w), 1.0 / ppm)
+		outlines.append(_screen_quad(MinimapProxyBuilder.segment_quad(a, b, w + o * 2.0, w * 0.5 + o)))
+		fills.append(_screen_quad(MinimapProxyBuilder.segment_quad(a, b, w, w * 0.5)))
+	for q in outlines:
+		_canvas.draw_colored_polygon(q, ROAD_OUTLINE_COLOR)
+	for q in fills:
+		_canvas.draw_colored_polygon(q, ROAD_COLOR)
+
+
+func _screen_quad(q: PackedVector2Array) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for p in q:
+		out.append(_world_to_screen(p))
+	return out
 
 
 ## Ferrovia: linha tracejada escura com "dormentes" curtos, por cima das
@@ -749,7 +772,7 @@ func _draw_roads() -> void:
 func _draw_railways() -> void:
 	if _data.railways.is_empty():
 		return
-	var rail_col := Color(0.24, 0.20, 0.16)
+	var rail_col := MapStyle.RAILWAY.darkened(0.25)
 	for railway in _data.railways:
 		var pts: PackedVector2Array = railway["points"]
 		for k in range(1, pts.size()):
@@ -765,37 +788,162 @@ func _draw_railways() -> void:
 			_canvas.draw_line(mid - n, mid + n, rail_col, 1.2)
 
 
-const DISTRICT_TINT := {
-	CityTypes.DistrictKind.CBD: Color(0.85, 0.75, 0.55, 0.12),
-	CityTypes.DistrictKind.COMMERCIAL: Color(0.90, 0.70, 0.50, 0.12),
-	CityTypes.DistrictKind.RESIDENTIAL_HIGH: Color(0.60, 0.80, 0.60, 0.12),
-	CityTypes.DistrictKind.RESIDENTIAL_MID: Color(0.55, 0.75, 0.85, 0.10),
-	CityTypes.DistrictKind.RESIDENTIAL_LOW: Color(0.75, 0.70, 0.55, 0.10),
-	CityTypes.DistrictKind.INDUSTRIAL: Color(0.70, 0.60, 0.70, 0.12),
-	CityTypes.DistrictKind.LEISURE: Color(0.55, 0.85, 0.70, 0.12),
-	CityTypes.DistrictKind.SUBURBAN: Color(0.70, 0.78, 0.60, 0.10),
-	CityTypes.DistrictKind.EXPANSION: Color(0.80, 0.78, 0.62, 0.10),
-}
-
-
+## Distritos: só o nome (sem pintar a terra), em texto discreto.
 func _draw_regions() -> void:
 	var font := ThemeDB.fallback_font
 	for region in _data.regions:
 		var r: Rect2 = region["rect"]
-		var kind := int(region["kind"])
-		var tint: Color = DISTRICT_TINT.get(kind, Color(0, 0, 0, 0))
-		if tint.a > 0.0:
-			_draw_world_rect(r, tint)
 		var c := _world_to_screen(r.get_center())
 		if _map_rect.grow(-20.0).has_point(c):
+			_canvas.draw_string_outline(font, c + Vector2(-60, 4), String(region.get("name", "")),
+				HORIZONTAL_ALIGNMENT_CENTER, 120, 11, 3, MapStyle.LABEL_HALO)
 			_canvas.draw_string(font, c + Vector2(-60, 4), String(region.get("name", "")),
-				HORIZONTAL_ALIGNMENT_CENTER, 120, 11, Color(0.22, 0.24, 0.28, 0.85))
+				HORIZONTAL_ALIGNMENT_CENTER, 120, 11, MapStyle.LABEL_TEXT)
+
+
+# ------------------------------------------------------------ Nomes de rua --
+
+const LABEL_FONT := 12
+const LABEL_PAD := 12.0
+
+
+## Rótulos de rua da vista atual (calculados junto com os ícones).
+func street_labels() -> Array[Dictionary]:
+	return _labels
+
+
+## Retângulos (tela) ocupados pelos ícones de lugar e agrupamentos.
+func poi_screen_rects() -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	for item in _draw_items:
+		var r := POI_ICON_BASE + (5.0 if item.has("cluster") else 2.0)
+		out.append(Rect2((item["pos"] as Vector2) - Vector2(r, r), Vector2(r, r) * 2.0))
+	return out
+
+
+## Posiciona os nomes ao longo das vias: só quando o trecho visível comporta o
+## texto, nunca de cabeça para baixo (vertical lê de baixo para cima), sem
+## sobrepor outro nome, um ícone ou a rota (o nome pode correr para o lado,
+## dentro da faixa da via). Vias mais largas escolhem primeiro.
+func _layout_street_labels() -> void:
+	_labels.clear()
+	if _data == null or _map_rect.size.x <= 1.0:
+		return
+	var font := ThemeDB.fallback_font
+	var taken: Array[PackedVector2Array] = []
+	for r in poi_screen_rects():
+		taken.append(PackedVector2Array([r.position, Vector2(r.end.x, r.position.y),
+			r.end, Vector2(r.position.x, r.end.y)]))
+	if _gps != null and _gps.is_active():
+		var pts: PackedVector2Array = _gps.route["points"]
+		for k in range(1, pts.size()):
+			var a := _world_to_screen(pts[k - 1])
+			var b := _world_to_screen(pts[k])
+			if a.distance_to(b) > 0.5:
+				taken.append(_label_poly((a + b) * 0.5, (b - a).angle(),
+					Vector2(a.distance_to(b) + 8.0, 10.0)))
+	var ppm := _px_per_m()
+	var roads := _data.roads.duplicate()
+	roads.sort_custom(func(x: Dictionary, y: Dictionary) -> bool:
+		return MapStyle.map_road_width(x) > MapStyle.map_road_width(y))
+	var area := _map_rect.grow(-6.0)
+	for road in roads:
+		var text := String(road.get("name", ""))
+		if text == "":
+			continue
+		var seg := _clip_segment(_world_to_screen(road["a"]), _world_to_screen(road["b"]), area)
+		if seg.is_empty():
+			continue
+		var sa: Vector2 = seg[0]
+		var sb: Vector2 = seg[1]
+		var length := sa.distance_to(sb)
+		var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT).x
+		var box := Vector2(tw + 8.0, 16.0)
+		if length < box.x + LABEL_PAD * 2.0:
+			continue
+		var d := (sb - sa).normalized()
+		var angle := atan2(d.y, d.x)
+		if angle >= PI * 0.5 - 0.0001:
+			angle -= PI
+		elif angle < -PI * 0.5:
+			angle += PI
+		var slack := (length - box.x) * 0.5 - LABEL_PAD
+		# Deslocamento lateral máximo que ainda mantém o nome dentro da via.
+		var side := maxf(0.0, (MapStyle.map_road_width(road) * ppm - box.y) * 0.5 - 3.0)
+		var normal := Vector2(-d.y, d.x)
+		var placed := false
+		for g in [0.0, 0.55, -0.55, 0.95, -0.95]:
+			for f in [0.0, 0.5, -0.5, 0.85, -0.85]:
+				var center := (sa + sb) * 0.5 + d * (slack * float(f)) + normal * (side * float(g))
+				var poly := _label_poly(center, angle, box)
+				var clash := false
+				for other in taken:
+					if not Geometry2D.intersect_polygons(poly, other).is_empty():
+						clash = true
+						break
+				if clash:
+					continue
+				_labels.append({"text": text, "center": center, "angle": angle,
+					"poly": poly, "size": box})
+				taken.append(poly)
+				placed = true
+				break
+			if placed:
+				break
+
+
+static func _label_poly(center: Vector2, angle: float, box: Vector2) -> PackedVector2Array:
+	var hx := Vector2(cos(angle), sin(angle)) * box.x * 0.5
+	var hy := Vector2(-sin(angle), cos(angle)) * box.y * 0.5
+	return PackedVector2Array([center - hx - hy, center + hx - hy,
+		center + hx + hy, center - hx + hy])
+
+
+## Recorta o segmento ao retângulo (Liang–Barsky). [] se ficar fora.
+static func _clip_segment(a: Vector2, b: Vector2, r: Rect2) -> Array:
+	var t0 := 0.0
+	var t1 := 1.0
+	var d := b - a
+	var p := [-d.x, d.x, -d.y, d.y]
+	var q := [a.x - r.position.x, r.end.x - a.x, a.y - r.position.y, r.end.y - a.y]
+	for i in 4:
+		if absf(p[i]) < 0.000001:
+			if q[i] < 0.0:
+				return []
+			continue
+		var t: float = q[i] / p[i]
+		if p[i] < 0.0:
+			t0 = maxf(t0, t)
+		else:
+			t1 = minf(t1, t)
+		if t0 > t1:
+			return []
+	return [a + d * t0, a + d * t1]
+
+
+func _draw_street_labels() -> void:
+	var font := ThemeDB.fallback_font
+	for l in _labels:
+		var box: Vector2 = l["size"]
+		_canvas.draw_set_transform(l["center"], float(l["angle"]), Vector2.ONE)
+		var pos := Vector2(-box.x * 0.5 + 4.0, 4.5)
+		_canvas.draw_string_outline(font, pos, String(l["text"]), HORIZONTAL_ALIGNMENT_LEFT,
+			-1, LABEL_FONT, 4, MapStyle.LABEL_HALO)
+		_canvas.draw_string(font, pos, String(l["text"]), HORIZONTAL_ALIGNMENT_LEFT,
+			-1, LABEL_FONT, MapStyle.LABEL_TEXT)
+	_canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 # ----------------------------------------------------- POIs + clustering ---
 
-## Recalcula os itens de desenho (ícones ou agrupamentos) e a lista de hit-test.
+## Recalcula os itens de desenho (ícones ou agrupamentos, hit-test) e os
+## rótulos de rua da vista atual.
 func _rebuild_draw_items() -> void:
+	_rebuild_poi_items()
+	_layout_street_labels()
+
+
+func _rebuild_poi_items() -> void:
 	_draw_items.clear()
 	if _registry == null or _map_rect.size.x <= 1.0:
 		return

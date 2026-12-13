@@ -3,7 +3,7 @@ extends CanvasLayer
 ##
 ## Camadas:
 ##  1. Cabeçalho com nome/versão (sempre visível).
-##  2. Minimapa circular no canto inferior esquerdo, com GPS.
+##  2. Minimapa retangular e inclinado no canto inferior esquerdo, com GPS.
 ##  3. Painel de depuração (F1), alternável.
 ##  4. Mapa completo (tecla M), painel centralizado com seleção de destino GPS.
 ##

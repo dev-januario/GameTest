@@ -4,7 +4,7 @@
 # Uso:
 #   ./run_tests.sh
 #
-# Executa oito conjuntos:
+# Executa nove conjuntos:
 #   1. tools/validate_project.gd           — fundação (cena, física, colisão, HUD)
 #   2. tools/validate_movement.gd          — módulo de movimentação (arena)
 #   3. tools/validate_scenario.gd          — cenário 100x100 (dados + geometria)
@@ -13,8 +13,9 @@
 #   6. tools/validate_atmosphere.gd        — céu, sol, lua, clima, chuva
 #   7. tools/validate_occlusion.gd         — oclusão dos postes (GRÁFICO)
 #   8. tools/validate_traffic_signals.gd   — semáforos (plano, controlador, modelos, vitrine)
+#   9. tools/validate_maps.gd              — minimapa e mapa completo (estilo, câmera, GPS)
 #
-# As suítes 1–6 e 8 rodam em --headless. A suíte 7 mede pixels de um shadow map e
+# As suítes 1–6, 8 e 9 rodam em --headless. A suíte 7 mede pixels de um shadow map e
 # por isso precisa de framebuffer real: ela roda sem --headless quando existe
 # DISPLAY/WAYLAND_DISPLAY e cai em headless (reportando PULADO) caso contrário.
 #
@@ -89,6 +90,7 @@ run_suite tools/validate_time.gd "Validação da escala de tempo e ciclo dia/noi
 run_suite tools/validate_atmosphere.gd "Validação do sistema atmosférico" || STATUS=1
 run_gfx_suite tools/validate_occlusion.gd "Validação gráfica da oclusão dos postes" || STATUS=1
 run_suite tools/validate_traffic_signals.gd "Validação dos semáforos" || STATUS=1
+run_suite tools/validate_maps.gd "Validação dos mapas" || STATUS=1
 
 echo ""
 if [[ $STATUS -eq 0 ]]; then
