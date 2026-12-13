@@ -35,7 +35,7 @@
 
 - [x] 6.1 Escrever as checagens de custo: no máximo 5 malhas de árvore, triângulos reais ≤ 110% da base de 1.1, e o preset baixo mantém as mesmas árvores nos mesmos lugares com menos triângulos. Verificar que passam (ou falham pelo motivo certo) contra a implementação de 3.4.
 - [x] 6.2 Implementar o preset baixo (D7) no gerador. Verificar que as checagens de 6.1 passam com `tree_detail` 0 e 1 e que `set_tree_detail()` em runtime troca o detalhe sem mudar posições.
-- [ ] 6.3 Rodar `tools/measure_scenario_cost.gd`. Se o total do cenário subir até 15% sobre a base atual (202 malhas, 38.523 tri), atualizar `BASE_PRIMS` com comentário explicando a mudança de métrica; se subir mais, **parar e perguntar ao usuário** antes de recalibrar. Verificar que o gate fica verde.
+- [x] 6.3 Rodar `tools/measure_scenario_cost.gd`. Se o total do cenário subir até 15% sobre a base atual (202 malhas, 38.523 tri), atualizar `BASE_PRIMS` com comentário explicando a mudança de métrica; se subir mais, **parar e perguntar ao usuário** antes de recalibrar. Verificar que o gate fica verde.
 
 ## 7. Evidências e relatório
 
@@ -46,6 +46,14 @@
 
 - [x] 8.1 Rodar `./run_tests.sh` e verificar que as 8 suítes estão verdes.
 - [x] 8.2 Rodar `openspec validate improve-urban-trees --strict` e verificar que passa.
+
+## 9. Revisão do formato com fotos do usuário
+
+- [x] 9.1 Refazer a copa das árvores de folha (D1): tronco curto com bifurcação em V, galhos grossos, secundários e raminhos levando a tufos separados numa cúpula mais larga que alta. Verificar nas capturas de retrato que a copa lê como "conjunto de galhos e tufos" e não como bola.
+- [x] 9.2 Aproximar a fênix da foto (D1): estipe fino e curvo com textura de losangos, coroa com 56+ frondes, frondes velhas pendentes, lado da fronde fixo. Verificar no retrato da fênix.
+- [x] 9.3 Escrever as checagens 55y (tufos separados na ponta de galhos), 55z (copa de parque ≥ 1,25× mais larga que alta, bifurcação ≤ 30% da altura) e 55c2 (fênix fina, curva, ≥ 40 frondes, pendentes). Verificar que passam. *Nota:* escritas depois do código; o limite de 1,25× foi escolhido para reprovar as copas antigas (~1,14×).
+- [x] 9.4 Recapturar `docs/capturas/arvores/depois/` (com os novos `retrato_*`), atualizar `docs/RELATORIO-arvores.md` (custos e contagens) e rodar `./run_tests.sh` com as 8 suítes verdes.
+- [x] 9.5 Trocar a árvore de cachos amarelos pendentes por um ipê-amarelo todo florido, a pedido do usuário (foto de referência). Verificar no retrato `retrato_yellow_bloom` e com a bateria completa.
 
 ## Workflow follow-up
 

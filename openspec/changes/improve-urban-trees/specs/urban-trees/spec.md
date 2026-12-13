@@ -8,8 +8,8 @@ draw.
 
 ### Requirement: Trees have a trunk and a crown of cut-out foliage
 
-Every broadleaf tree SHALL have a tapered trunk, visible branches that leave the
-trunk below the crown, and a crown made of many separate leaf or flower clusters.
+Every broadleaf tree SHALL have a tapered trunk, visible branches leading into
+the crown, and a crown made of many leaf or flower clusters with cut-out edges.
 Every palm SHALL have a single unbranched trunk and a crown of arching fronds made
 of cut-out leaflets. Crown outlines SHALL be irregular and partly see-through at
 their edges. No crown SHALL be a single smooth or lumpy closed shape.
@@ -28,15 +28,38 @@ their edges. No crown SHALL be a single smooth or lumpy closed shape.
 - **THEN** its trunk has no branches and its crown is made of at least twelve
   arching fronds with cut-out leaflets
 
+#### Scenario: Short palm with a dense drooping crown
+- **WHEN** a short palm is inspected
+- **THEN** its trunk is slender (radius at most 0.3 m) and visibly curved, its
+  crown has at least forty fronds, and its oldest fronds droop below the top of
+  the trunk by at least 15% of the palm's height
+
+### Requirement: Broadleaf crowns are foliage clumps on spreading branches
+
+A broadleaf trunk SHALL fork low into thick limbs. Its crown SHALL be made of
+separate foliage clumps, each at the end of a branch, with gaps between clumps
+through which branches or sky show. Where its surroundings do not cut it back, a
+broadleaf crown SHALL be clearly wider than it is tall.
+
+#### Scenario: Crown made of separate clumps
+- **WHEN** a broadleaf crown is inspected
+- **THEN** it has at least ten foliage clumps, each at the end of a branch, and no
+  two clumps sit closer than 1.3 times the clump radius
+
+#### Scenario: Wide crown on a short trunk
+- **WHEN** a park broadleaf tree whose crown was not cut back is inspected
+- **THEN** its crown is at least 1.25 times as wide as it is tall, and its trunk
+  forks within the lowest 30% of the tree's height
+
 ### Requirement: Tree species and variety
 
 The scenario SHALL use five species inspired by common Brazilian urban trees
 (shape and colour only):
-- a dense rounded green tree;
-- a rounded tree covered in pink bloom;
-- a rounded green tree with hanging yellow flower clusters;
-- a tall slender palm with a small crown of arching fronds;
-- a short stout palm with a wide crown of long fronds.
+- a dense green tree with a spreading crown;
+- a spreading tree covered in pink bloom;
+- a spreading tree covered in yellow bloom;
+- a tall slender palm with arching fronds;
+- a short palm with a slender curved trunk and a dense drooping crown.
 
 Trees of the same species SHALL vary in size, rotation and shade so that no two
 neighbours look identical.

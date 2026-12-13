@@ -101,6 +101,7 @@ func ensure_built() -> void:
 	tree_bark.shader = load("res://shaders/tree_bark.gdshader")
 	tree_bark.set_shader_parameter("bark_tex", TextureFactory.bark())
 	tree_bark.set_shader_parameter("palm_tex", TextureFactory.palm_trunk())
+	tree_bark.set_shader_parameter("phoenix_tex", TextureFactory.phoenix_trunk())
 	tree_leaves.clear()
 	var leaf_shader := load("res://shaders/tree_leaves.gdshader") as Shader
 	for tint in TREE_LEAF_TINTS:

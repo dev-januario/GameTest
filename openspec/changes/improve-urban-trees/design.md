@@ -59,21 +59,41 @@ fase) e o nível de detalhe, e devolve superfícies próprias (`TreeGenerator.Su
 com posição, normal, UV, UV2 e cor por vértice) em vez de usar `ScenarioMesh`,
 que não grava cor por vértice. Ela emite:
 
-**Árvores de copa** (verde, ipê-rosa e cachos amarelos):
-1. **Tronco**: tubo afunilado com 4–6 anéis, levemente curvo (desvio lateral
-   de até 3% da altura), raiz alargada na base.
-2. **Galhos primários**: 4–7 por árvore, saindo do topo do fuste limpo. Cada um
-   tem 2 secundários. São tubos de 5 lados (4 no preset baixo), afunilados até
-   ~2 cm na ponta.
-3. **Cachos**: em cada ponta de galho e espalhados pela casca externa da copa,
-   três cartões cruzados (0,9–1,7 m) com textura RGBA recortada por alfa.
+**Árvores de copa** (verde, ipê-rosa e ipê-amarelo):
+1. **Tufos**: os centros são sorteados primeiro, numa cúpula que é larga já
+   embaixo, atinge a largura máxima a 32% da altura da copa e tem ombro cheio
+   e topo achatado. Ficam na casca externa, com distância mínima de 1,35× o
+   raio do tufo entre eles; esses são os vãos da copa. O número de tufos
+   cresce com o raio da copa (18–36).
+2. **Tronco**: curto. Bifurca a ~75% do clear (1,7 m ou mais) e é levemente
+   inclinado, com raiz alargada.
+3. **Galhos grossos**: 4–5 saem da bifurcação abertos em V. As espécies verde
+   e o ipê-amarelo têm mais um líder curto que leva folha ao topo.
+4. **Secundários e raminhos**: cada tufo pega o galho grosso mais próximo, e
+   os tufos de um galho se repartem em até 3 secundários. Do secundário sai um
+   raminho até cada tufo. Os tubos têm 6, 4 e 3 lados (4, 3 e 3 no preset
+   baixo).
+5. **Cachos**: cada tufo é um punhado de 3–7 cachos de três cartões cruzados
+   (0,85–1,75 m) com textura RGBA recortada por alfa. Copas pequenas recebem
+   menos cachos por tufo, para que os tufos não se fundam numa bola.
+
+Essa ordem (tufos primeiro, galhos depois) veio da revisão com a foto do ipê
+amarelo. A primeira versão espalhava cachos por um elipsoide cheio, com um
+líder alto no meio, e lia como "bola padronizada num tronco alto".
 
 **Palmeiras** (alta e baixa):
-1. **Estipe**: tubo sem galhos, quase cilíndrico, levemente curvo na alta e
-   grosso na baixa.
-2. **Folhas (frondes)**: 14–18 na alta e 30–40 na baixa. Cada uma é uma tira em
-   "V" raso ao longo de uma curva arqueada (sobe e depois cai), com textura de
-   folíolos recortados por alfa.
+1. **Estipe**: tubo sem galhos. No jerivá é quase cilíndrico e levemente curvo.
+   Na fênix (foto de referência do usuário) é fino (raio 0,16 m + 0,008 × h),
+   curvo em "S" suave e alarga na cabeça das bases das folhas. A fênix usa
+   uma textura própria de losangos (`TextureFactory.phoenix_trunk()`,
+   UV2.y = 2 no shader da casca).
+2. **Folhas (frondes)**: 20–22 no jerivá e 56–60 na fênix. Cada uma é uma tira
+   em "V" raso ao longo de uma curva arqueada, com textura de folíolos
+   recortados por alfa. O lado da tira é fixo pela direção da fronde, para que
+   as frondes pendentes não virem fitas ao passar da vertical. Na fênix as
+   frondes novas sobem quase retas e as velhas saem mais abaixo na coroa e
+   pendem abaixo do topo do estipe. O estipe vai até h − (subida das frondes),
+   então o topo das frondes coincide com a altura sorteada.
 
 As normais dos cartões são misturadas (~70%) com a normal esférica a partir do
 centro da copa, para que a iluminação leia como volume e não como placas.
@@ -93,11 +113,15 @@ Cinco espécies, a partir das fotos de referência do usuário (só forma e cor)
 
 | Espécie | Inspiração | Onde | Altura | Copa |
 |---|---|---|---|---|
-| `rounded` | oiti | canteiro, quintais e parques | 7–9 m (canteiro), 5–7 m (quintal), 8–12 m (parque) | verde, densa, arredondada |
-| `pink_bloom` | ipê-rosa | quintais e parques | idem | arredondada, toda em flor rosa, galhos visíveis |
-| `yellow_bloom` | canafístula | quintais e parques | idem | verde com ~35% de cachos amarelos pendentes |
+| `rounded` | oiti | canteiro, quintais e parques | 7–9 m (canteiro), 5–7 m (quintal), 8–12 m (parque) | verde, densa, cúpula larga (raio 0,54 h) |
+| `pink_bloom` | ipê-rosa | quintais e parques | idem | vaso aberto, toda em flor rosa, galhos visíveis (raio 0,58 h) |
+| `yellow_bloom` | ipê-amarelo | quintais e parques | idem | toda em flor amarela, galhos visíveis (raio 0,56 h) |
 | `palm_tall` | jerivá | canteiro, praças e parques | 8,5–10 m (canteiro), 9–12 m | estipe fino, frondes arqueadas |
-| `palm_short` | fênix | só parques | 5,5–6,5 m | estipe grosso, leque largo de frondes longas |
+| `palm_short` | fênix | só parques | 5,5–6,5 m | estipe fino e curvo em losangos, coroa densa de frondes pendentes |
+
+Nos quintais a copa nominal fica em no máximo 2,75 m. Entre a árvore e a
+fachada só há ~2,4 m, então uma copa nominal maior seria sempre cortada abaixo
+de 80% e o lote ficaria sem árvore.
 
 No canteiro, jerivás e árvores verdes se alternam. A palmeira baixa só fica nos
 parques, porque suas frondes descem abaixo de 2,4 m e não podem ficar sobre

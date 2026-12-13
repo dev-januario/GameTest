@@ -1638,6 +1638,11 @@ func _new_tree(context: String, p: Vector2, ground_y: float, forced: String = ""
 		h = lerpf(8.0, 12.0, hroll)
 	var nominal := float(TreeGenerator.shape(species)["radius"]) * h \
 		* _rng.randf_range(0.92, 1.08)
+	if context == "yard":
+		# O quintal só tem ~2,4 m entre a árvore e o limite da copa (fachada e
+		# calçada): uma copa nominal maior seria sempre cortada abaixo de 80% e o
+		# lote ficaria sem árvore.
+		nominal = minf(nominal, 2.75)
 	if context == "median" or context == "plaza":
 		# Canteiro de 6 m e praças (a 2,4 m do fim do asfalto): copa estreita e
 		# alta, que não alcança a pista.

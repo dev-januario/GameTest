@@ -7,6 +7,7 @@ extends SceneTree
 ##   quintal_*    de frente para casas (porta, garagem e árvore do quintal)
 ##   parque       dentro de um dos parques dos quadrantes
 ##   praca        na praça de encerramento da rua
+##   retrato_*    de perto: uma fênix e uma árvore de cada espécie de copa
 ##   topo         o mapa inteiro de cima (ortográfica)
 ##   noite_*      canteiro e rua à noite
 ##   vento_a/b    mesmo quadro com 0,6 s de diferença, vento de tempestade
@@ -83,6 +84,34 @@ func _initialize() -> void:
 		n += 1
 	await _shot(cam, Vector3(24.0, 2.2, 31.5), Vector3(42.0, 3.5, 45.0), "parque")
 	await _shot(cam, Vector3(0.0, 1.7, 41.0), Vector3(0.0, 4.0, 50.0), "praca")
+	# Retratos: a primeira fênix e a primeira árvore de copa de parque, vistas
+	# do lado do centro do mapa (longe do paredão).
+	for want in [TreeGenerator.PALM_SHORT, TreeGenerator.YELLOW, TreeGenerator.PINK,
+			TreeGenerator.ROUNDED]:
+		for t in _world.builder._tree_specs:
+			if String(t["species"]) != want or String(t["context"]) != "park":
+				continue
+			var tp: Vector2 = t["pos"]
+			var th := float(t["height"])
+			var dist := th * (1.05 if want == TreeGenerator.PALM_SHORT else 1.35)
+			# Primeiro lado (a partir do centro do mapa) com o olho fora de prédios.
+			var e2 := tp + (-tp).normalized() * dist
+			for k in 12:
+				var cand := tp + (-tp).normalized().rotated(TAU * float(k) / 12.0) * dist
+				var clear_of_trees := true
+				for o in _world.builder._tree_specs:
+					if o != t and (o["pos"] as Vector2).distance_to(cand) \
+							< float(o["crown_radius"]) + 0.8:
+						clear_of_trees = false
+				if clear_of_trees and _world.builder._building_distance(cand) > 1.5 \
+						and absf(cand.x) < ScenarioPlan.HALF - 1.0 \
+						and absf(cand.y) < ScenarioPlan.HALF - 1.0:
+					e2 = cand
+					break
+			var gy := float(t["ground_y"])
+			await _shot(cam, Vector3(e2.x, gy + 1.7, e2.y), Vector3(tp.x, gy + th * 0.48, tp.y),
+				"retrato_%s" % want)
+			break
 	await _top(cam, "topo")
 
 	# Vento: mesmo quadro, 0,6 s de diferença, com o vento de tempestade nas

@@ -24,11 +24,19 @@ extends SceneTree
 ## lente e 3 de tela). Medido: +14 malhas e +1340 triangulos (37517 -> 38857).
 ## A base de triangulos sobe exatamente esse custo; a tolerancia de 10% continua.
 ##
+## Base 35493 -> 67679 triangulos (change `improve-urban-trees`, recalibrada com
+## aprovacao do usuario): MUDANCA DE METRICA, nao aumento de custo. Este gate conta
+## vertices / 3. As copas antigas eram malhas INDEXADAS (51412 triangulos reais
+## contados como ~11756); as arvores novas sao malhas NAO indexadas (cartoes de
+## folha com alfa), em que vertices / 3 = triangulos reais. Custo real da cena:
+## ~82379 -> 67679 triangulos (as arvores caem de 55612 para 40912). Malhas
+## continuam 202 (as arvores seguem em 5 malhas); a tolerancia de 10% continua.
+##
 ## Uso:
 ##   godot --path . --headless --script tools/measure_scenario_cost.gd
 
 const BASE_MESHES := 202
-const BASE_PRIMS := 35493
+const BASE_PRIMS := 67679
 const PRIM_TOLERANCE := 0.10
 
 

@@ -1331,7 +1331,7 @@ func _test_vegetation() -> void:
 	_check(all_present, "52. As cinco espécies presentes %s" % str(species))
 	_check(int(species.get(TreeGenerator.PINK, 0)) >= 2
 			and int(species.get(TreeGenerator.YELLOW, 0)) >= 2,
-		"53. Pelo menos dois ipês-rosa e duas de cachos amarelos (%d / %d)" % [
+		"53. Pelo menos dois ipês-rosa e dois ipês-amarelos (%d / %d)" % [
 			int(species.get(TreeGenerator.PINK, 0)), int(species.get(TreeGenerator.YELLOW, 0))])
 
 	var per_area := {}
@@ -1391,6 +1391,52 @@ func _test_vegetation() -> void:
 			few_clusters, hole_frac * 100.0])
 	_check(few_branches == 0, "55b. Árvores de copa com ≥ 3 galhos (%d sem)" % few_branches)
 	_check(palm_bad == 0, "55c. Palmeiras sem galhos e com ≥ 12 frondes (%d fora)" % palm_bad)
+
+	# --- 55y–55z, 55c2: formato da copa e da fênix (revisão com fotos) ----------
+	var clump_bad: Array[String] = []
+	var shape_bad: Array[String] = []
+	var phoenix_bad: Array[String] = []
+	for i in specs.size():
+		var sp2 := String(specs[i]["species"])
+		var inf: Dictionary = gens[i]["info"]
+		var hh2 := float(specs[i]["height"])
+		if sp2 == TreeGenerator.PALM_SHORT:
+			# Fênix: estipe fino e curvo, coroa densa, frondes velhas pendendo
+			# abaixo do topo do estipe.
+			var hang := float(inf["trunk_top_y"]) - float(inf["frond_min_y"])
+			if float(inf["trunk_radius"]) > 0.3 or int(inf["fronds"]) < 40 \
+					or float(inf["trunk_bend"]) < 0.1 or hang < 0.15 * hh2:
+				phoenix_bad.append("r=%.2f frondes=%d curva=%.2f pende=%.2f" % [
+					inf["trunk_radius"], inf["fronds"], inf["trunk_bend"], hang])
+			continue
+		if TreeGenerator.is_palm(sp2):
+			continue
+		# Tufos: ≥ 10, separados (os vãos da copa) e cada um na ponta de um raminho.
+		var cs: Array = inf["clump_centers"]
+		var rcl := float(inf["clump_radius"])
+		var min_gap := INF
+		for a in cs.size():
+			for b in range(a + 1, cs.size()):
+				min_gap = minf(min_gap, (cs[a] as Vector3).distance_to(cs[b] as Vector3))
+		if cs.size() < 10 or int(inf["twigs"]) < cs.size() or min_gap < 1.3 * rcl:
+			clump_bad.append("%s tufos=%d raminhos=%d vão=%.2f" % [sp2, cs.size(), inf["twigs"],
+				min_gap])
+		# Parque, copa não cortada pelo entorno: largura ≥ 1,25 × altura da copa (as
+		# copas antigas, elipsoides, davam ~1,14) e tronco
+		# curto (bifurcação até 30% da altura).
+		if String(specs[i]["context"]) == "park" \
+				and float(specs[i]["crown_radius"]) >= 0.95 * float(specs[i]["crown_nominal"]):
+			var width := 2.0 * float(inf["leaf_max_r"])
+			var crown_h := float(inf["top_y"]) - float(inf["leaf_min_y"])
+			if width < 1.25 * crown_h or float(inf["fork"]) > 0.3 * hh2:
+				shape_bad.append("%s larg=%.1f alt=%.1f bif=%.1f/%.1f" % [sp2, width, crown_h,
+					inf["fork"], hh2])
+	_check(clump_bad.is_empty(),
+		"55y. Copa em tufos separados, cada um na ponta de um galho %s" % str(clump_bad))
+	_check(shape_bad.is_empty(),
+		"55z. Copa de parque ≥ 1,25× mais larga que alta, tronco curto %s" % str(shape_bad))
+	_check(phoenix_bad.is_empty(),
+		"55c2. Fênix: estipe fino e curvo, ≥ 40 frondes, frondes pendentes %s" % str(phoenix_bad))
 
 	# --- 55d: vizinhas diferentes ---------------------------------------------
 	var twins := 0

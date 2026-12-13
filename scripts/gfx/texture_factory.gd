@@ -450,6 +450,45 @@ static func palm_trunk() -> ImageTexture:
 	return _cached("palm_trunk", 256, _gen_palm_trunk)
 
 
+## Estipe da fênix: losangos em relevo (bases das folhas antigas) separados por
+## sulcos escuros, em tom castanho-claro. 6 × 6 losangos por repetição.
+static func phoenix_trunk() -> ImageTexture:
+	return _cached("phoenix_trunk", 256, _gen_phoenix_trunk)
+
+
+static func _gen_phoenix_trunk(size: int) -> PackedByteArray:
+	var data := PackedByteArray()
+	data.resize(size * size * 4)
+	var idx := 0
+	for y in size:
+		var v := float(y) / float(size)
+		for x in size:
+			var u := float(x) / float(size)
+			var warp := _fbm(u, v, 4, 2, 6301) - 0.5
+			# Coordenadas giradas 45°: as linhas inteiras de a e b são os sulcos.
+			var a := (u + v) * 6.0 + warp * 0.18
+			var b := (u - v) * 6.0 + warp * 0.18
+			var fa: float = a - floor(a)
+			var fb: float = b - floor(b)
+			var d := minf(minf(fa, 1.0 - fa), minf(fb, 1.0 - fb))
+			var grain := _fbm(u, v, 24, 3, 6303)
+			# Cada losango: borda de cima mais clara (escama sobreposta), de
+			# baixo mais escura; cor própria por losango.
+			var cell := _hash(posmod(int(floor(a)), 6), posmod(int(floor(b)), 6), 6305)
+			# Sulco estreito e pouco contrastado; a escama clareia para cima
+			# (bordas de cima de a e b) e escurece na borda de baixo.
+			var lum := 0.5 + 0.36 * smoothstep(0.0, 0.12, d)
+			lum *= 0.74 + 0.26 * clampf((fa + fb) * 0.5 + 0.25 * grain, 0.0, 1.0)
+			lum *= 0.85 + 0.15 * grain + 0.1 * (cell - 0.5)
+			var warm := 0.9 + 0.1 * cell
+			data[idx] = _byte(clampf(lum * 1.0 * warm, 0.05, 1.0))
+			data[idx + 1] = _byte(clampf(lum * 0.80, 0.05, 1.0))
+			data[idx + 2] = _byte(clampf(lum * 0.58 / warm, 0.05, 1.0))
+			data[idx + 3] = 255
+			idx += 4
+	return data
+
+
 static func _gen_palm_frond(size: int) -> PackedByteArray:
 	var data := PackedByteArray()
 	data.resize(size * size * 4)

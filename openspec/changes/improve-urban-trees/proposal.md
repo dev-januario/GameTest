@@ -24,7 +24,7 @@ breath".
   chosen from reference photos the user shared:
   - a dense rounded green tree;
   - a rounded tree covered in pink bloom;
-  - a rounded green tree with hanging yellow flower clusters;
+  - a spreading tree covered in yellow bloom (yellow ipê);
   - a tall slender palm (median, plazas and parks);
   - a short stout palm with a wide crown of long fronds (parks only).
 - **Realistic sizes**: median trees about 7–9 m (palms 8.5–10 m), yard trees
