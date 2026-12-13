@@ -51,6 +51,8 @@ func _initialize() -> void:
 	_test_markings()
 	_test_bike_markings()
 	_test_intersection_paint()
+	_test_street_class_markings()
+	_test_avenue_class_markings()
 	_test_signals_and_signs()
 	_test_residences()
 	_test_no_agents()
@@ -204,10 +206,21 @@ func _paint_allowed_at(p: Vector2) -> bool:
 	if az >= ScenarioPlan.bike_paint_inner() - 1e-4 \
 			and az <= ScenarioPlan.AVE_BIKE_OUTER + 1e-4:
 		return true
-	for r in _expected_crosswalk_rects() + _expected_box_rects():
+	for r in _expected_crosswalk_rects() + _expected_box_rects() \
+			+ _expected_street_class_rects():
 		if r.grow(1e-4).has_point(p):
 			return true
 	return false
+
+
+## Área da sinalização de cada braço da rua (D4 de
+## `add-avenue-street-class-markings`): |x| ≤ 5,45 e |z| de 20,6 a 44,65.
+func _expected_street_class_rects() -> Array[Rect2]:
+	return [Rect2(-5.45, 20.6, 10.9, 24.05), Rect2(-5.45, -44.65, 10.9, 24.05),
+		# Pistas da avenida (D6 de `add-avenue-lane-markings`): |x| 13,0–49,0 e
+		# |z| 4,8–13,05, nas quatro combinações de sinal.
+		Rect2(13.0, 4.8, 36.0, 8.25), Rect2(13.0, -13.05, 36.0, 8.25),
+		Rect2(-49.0, 4.8, 36.0, 8.25), Rect2(-49.0, -13.05, 36.0, 8.25)]
 
 
 ## Faixas de pedestre esperadas (D1): rua |z| 15–19 × |x| ≤ 5,45; avenida
@@ -501,6 +514,471 @@ func _test_intersection_paint() -> void:
 		% [bad_x, n_x])
 	_check(int(hc["n"]) > 0 and int(hc["bad"]) == 0,
 		"45h. Tinta do cruzamento em ROAD_Y+0,006 sobre asfalto (%d/%d fora)"
+		% [int(hc["bad"]), int(hc["n"])])
+
+
+## Sinalização da rua ligada à avenida (change
+## `add-avenue-street-class-markings`). Medidas esperadas de D4 escritas aqui,
+## em coordenadas do braço: `s` ao longo do braço a partir do centro do
+## cruzamento e `t` lateral, positivo para o lado da aproximação. O lado da
+## aproximação é calculado AQUI pela mão de direção (direita de quem vai para a
+## avenida), sem perguntar à classe.
+func _test_street_class_markings() -> void:
+	var paint_y := ScenarioPlan.ROAD_Y + 0.006
+	# --- 46a: braços declarados e classe (chamada dinâmica: o teste precisa
+	# rodar, e falhar, antes de a API existir). ---
+	var plan_script: Script = load("res://scripts/scenario/scenario_plan.gd")
+	var arms: Array = []
+	for m in plan_script.get_script_method_list():
+		if String(m["name"]) == "street_arms":
+			arms = plan_script.call("street_arms")
+	var dirs_ok := arms.size() == 2
+	var class_ok := arms.size() == 2
+	for arm in arms:
+		class_ok = class_ok and String(arm.get("class", "")) == "avenue_connected"
+	if arms.size() == 2:
+		var d0: Vector2 = arms[0].get("dir", Vector2.ZERO)
+		var d1: Vector2 = arms[1].get("dir", Vector2.ZERO)
+		dirs_ok = d0.is_equal_approx(-d1) and absf(absf(d0.y) - 1.0) < 1e-6
+	_check(class_ok and dirs_ok,
+		"46a. Dois braços de rua, um de cada lado da avenida, classe ligada à avenida (%d braços)"
+		% arms.size())
+	# Os dois braços são avaliados pelas medidas esperadas, mesmo sem a API.
+	var hc := {"n": 0, "bad": 0}
+	var result := {}
+	for sgn in [1.0, -1.0]:
+		var dir := Vector2(0.0, sgn)
+		# Quem vai para a avenida anda em −dir; a direita de v é (−v.y, v.x).
+		var travel := -dir
+		var side := Vector2(-travel.y, travel.x)
+		var w := func(sv: float, tv: float) -> Vector2:
+			return dir * sv + side * tv
+		var region := Rect2(-6.5, minf(sgn * 14.0, sgn * 47.0), 13.0, 33.0)
+		var tris := _region_tris(region)
+		var paint_tris: Array = []
+		for t in tris:
+			if String(t["key"]) in PAINT_KEYS:
+				paint_tris.append(t)
+		var check_paint := func(p: Vector2, key: String) -> bool:
+			var layers := _surfaces_in(tris, p, true)
+			if layers.is_empty() or String(layers[0]["key"]) != key:
+				return false
+			hc["n"] += 1
+			var ok := absf(float(layers[0]["y"]) - paint_y) < 0.0005 \
+				and layers.size() > 1 and String(layers[1]["key"]).begins_with("asphalt") \
+				and float(layers[0]["y"]) - float(layers[1]["y"]) > 0.003
+			if not ok:
+				hc["bad"] += 1
+			return true
+		var is_asphalt := func(p: Vector2) -> bool:
+			return String(_top_in(tris, p, true).get("key", "")).begins_with("asphalt")
+		var r := {"approach": 0, "other": 0, "solid_bad": 0, "solid_n": 0,
+			"dash_bad": 0, "dash_n": 0, "dashes": 0, "stop_bad": 0, "stop_n": 0,
+			"gap_bad": 0, "bay_bad": 0, "bay_n": 0, "bays": 0}
+		# 46b: retenção do lado da direita de quem vai para a avenida.
+		for tv in [0.5, 1.5, 2.5, 3.5, 4.5, 5.3]:
+			if check_paint.call(w.call(20.8, tv), "paint_white"):
+				r["approach"] += 1
+			if not is_asphalt.call(w.call(20.8, -tv)):
+				r["other"] += 1
+		# 46c: linha central contínua de 20,6 a 30,6 (|t| ≤ 0,05).
+		var sv := 20.62
+		while sv < 30.58:
+			for tv in [-0.03, 0.0, 0.03]:
+				r["solid_n"] += 1
+				if not check_paint.call(w.call(sv, tv), "paint_yellow"):
+					r["solid_bad"] += 1
+			sv += 0.05
+		# 46d: tracejado de 2 m / 2 m a partir de 30,6; asfalto entre a faixa de
+		# pedestre e a retenção (19,0–20,6) e depois de 44,65.
+		var dash_hit := {}
+		sv = 19.03
+		while sv < 45.6:
+			var in_solid := sv > 20.6 - 0.012 and sv < 30.6 + 0.012
+			var near_edge := false
+			for e in [20.6, 30.6, 32.6, 34.6, 36.6, 38.6, 40.6, 42.6]:
+				if absf(sv - e) < 0.012:
+					near_edge = true
+			if not in_solid and not near_edge:
+				var k := -1
+				for i in 3:
+					if sv > 32.6 + 4.0 * i and sv < 34.6 + 4.0 * i:
+						k = i
+				r["dash_n"] += 1
+				if k >= 0:
+					if check_paint.call(w.call(sv, 0.0), "paint_yellow"):
+						dash_hit[k] = true
+					else:
+						r["dash_bad"] += 1
+				elif not is_asphalt.call(w.call(sv, 0.0)):
+					r["dash_bad"] += 1
+			sv += 0.05
+		r["dashes"] = dash_hit.size()
+		# 46e: retenção de 20,6 a 21,0 em 0,05 ≤ t ≤ 5,45; 1,6 m de asfalto até a
+		# faixa de pedestre; nada no lado oposto.
+		sv = 20.61
+		while sv < 21.0:
+			var tv := 0.06
+			while tv < 5.44:
+				r["stop_n"] += 1
+				if not check_paint.call(w.call(sv, tv), "paint_white"):
+					r["stop_bad"] += 1
+				if not is_asphalt.call(w.call(sv, -tv)) and tv > 0.06:
+					r["stop_bad"] += 1
+				tv += 0.25
+			sv += 0.08
+		for gs in [19.05, 19.5, 20.0, 20.55]:
+			for tv in [0.3, 2.0, 4.0, 5.3]:
+				if not is_asphalt.call(w.call(gs, tv)):
+					r["gap_bad"] += 1
+		# 46f: vaga de cada lado — contorno de 0,10 m em t ∈ [3,00; 5,45],
+		# s ∈ [21,1; 44,65]; miolo e entorno em asfalto.
+		for q in [1.0, -1.0]:
+			var found := 0
+			var t_in := 3.0
+			var t_out := 5.45
+			var s0 := 21.1
+			var s1 := 44.65
+			sv = s0 + 0.05
+			while sv < s1:
+				for tv in [t_in + 0.05, t_out - 0.05]:
+					r["bay_n"] += 1
+					if check_paint.call(w.call(sv, q * tv), "paint_white"):
+						found += 1
+					else:
+						r["bay_bad"] += 1
+				for tv in [3.4, 4.2, 5.0]:
+					if sv > s0 + 0.3 and sv < s1 - 0.3:
+						r["bay_n"] += 1
+						if not is_asphalt.call(w.call(sv, q * tv)):
+							r["bay_bad"] += 1
+				r["bay_n"] += 1
+				if not is_asphalt.call(w.call(sv, q * 5.55)):
+					r["bay_bad"] += 1
+				sv += 0.25
+			var tv2 := t_in + 0.12
+			while tv2 < t_out - 0.12:
+				for ss in [s0 + 0.05, s1 - 0.05]:
+					r["bay_n"] += 1
+					if not check_paint.call(w.call(ss, q * tv2), "paint_white"):
+						r["bay_bad"] += 1
+				for ss in [s0 - 0.05, s1 + 0.3]:
+					r["bay_n"] += 1
+					if not is_asphalt.call(w.call(ss, q * tv2)):
+						r["bay_bad"] += 1
+				tv2 += 0.2
+			if found > 0:
+				r["bays"] += 1
+		# 46g/46h: grade sobre a área pintada — no máximo uma peça de tinta por
+		# ponto; guarda a cor para comparar os braços.
+		var stacked := 0
+		var colors: Array = []
+		sv = 20.5 + 0.0131
+		while sv < 44.8:
+			var tv := -5.5 + 0.0071
+			while tv < 5.5:
+				var p: Vector2 = w.call(sv, tv)
+				var n_paint := 0
+				var top := ""
+				var top_y := -INF
+				for t in paint_tris:
+					var y := _tri_y(t["a"], t["b"], t["c"], p)
+					if y > -1e8:
+						n_paint += 1
+						if y > top_y:
+							top_y = y
+							top = String(t["key"])
+				if n_paint > 1:
+					stacked += 1
+				colors.append(top)
+				tv += 0.1
+			sv += 0.1
+		# Junções retenção × linha central e retenção × vaga, 1 cm para cada
+		# lado da aresta comum (um ponto exatamente sobre ela toca as duas
+		# peças sem haver área sobreposta).
+		for jp in [w.call(20.8, 0.04), w.call(20.8, 0.06), w.call(20.62, 0.04),
+				w.call(20.62, 0.06), w.call(20.99, 0.04), w.call(20.99, 0.06),
+				w.call(21.04, 4.0), w.call(20.99, 3.05), w.call(21.11, 3.05)]:
+			var n_paint := 0
+			for l in _surfaces_in(tris, jp, true):
+				if String(l["key"]) in PAINT_KEYS:
+					n_paint += 1
+			if n_paint > 1:
+				stacked += 1
+		r["stacked"] = stacked
+		r["colors"] = colors
+		result[sgn] = r
+	var a: Dictionary = result[1.0]
+	var b: Dictionary = result[-1.0]
+	_check(a["approach"] == 6 and b["approach"] == 6 and a["other"] == 0 and b["other"] == 0,
+		"46b. Retenção na faixa à direita de quem vai para a avenida, nos dois braços (%d/%d, %d/%d do outro lado)"
+		% [a["approach"], b["approach"], a["other"], b["other"]])
+	_check(a["solid_n"] > 0 and a["solid_bad"] + b["solid_bad"] == 0,
+		"46c. Linha central amarela contínua de 20,6 a 30,6 m (%d/%d fora)"
+		% [a["solid_bad"] + b["solid_bad"], a["solid_n"] + b["solid_n"]])
+	_check(a["dashes"] == 3 and b["dashes"] == 3 and a["dash_bad"] + b["dash_bad"] == 0,
+		"46d. Tracejado 2 m / 2 m com 3 traços, asfalto antes da retenção e no fim (%d/%d traços, %d fora)"
+		% [a["dashes"], b["dashes"], a["dash_bad"] + b["dash_bad"]])
+	_check(a["stop_n"] > 0 and a["stop_bad"] + b["stop_bad"] == 0
+			and a["gap_bad"] + b["gap_bad"] == 0,
+		"46e. Retenção de 0,40 m a 1,6 m da faixa, da linha central à borda (%d fora, %d no vão)"
+		% [a["stop_bad"] + b["stop_bad"], a["gap_bad"] + b["gap_bad"]])
+	_check(a["bays"] == 2 and b["bays"] == 2 and a["bay_bad"] + b["bay_bad"] == 0,
+		"46f. Vaga contornada dos dois lados, de 21,1 a 44,65 m, até 5,45 m do eixo (%d/%d vagas, %d fora)"
+		% [a["bays"], b["bays"], a["bay_bad"] + b["bay_bad"]])
+	_check(a["stacked"] == 0 and b["stacked"] == 0,
+		"46g. Nenhuma tinta empilhada na rua (%d/%d pontos)" % [a["stacked"], b["stacked"]])
+	var ca: Array = a["colors"]
+	var cb: Array = b["colors"]
+	var diff := 0
+	var painted := 0
+	for i in mini(ca.size(), cb.size()):
+		if String(ca[i]) != "":
+			painted += 1
+		if String(ca[i]) != String(cb[i]):
+			diff += 1
+	_check(painted > 0 and ca.size() == cb.size() and diff == 0,
+		"46h. Os dois braços iguais girando 180° pelo centro (%d diferenças em %d pontos pintados)"
+		% [diff, painted])
+	_check(int(hc["n"]) > 0 and int(hc["bad"]) == 0,
+		"46i. Tinta da rua em ROAD_Y+0,006 sobre asfalto (%d/%d fora)"
+		% [int(hc["bad"]), int(hc["n"])])
+
+
+## Sinalização da avenida (change `add-avenue-lane-markings`). Medidas de D3
+## escritas aqui, em coordenadas do braço: `s` = |x| e `t` lateral, positivo
+## na pista que CHEGA ao cruzamento, calculada AQUI pela mão de direção.
+func _test_avenue_class_markings() -> void:
+	var paint_y := ScenarioPlan.ROAD_Y + 0.006
+	# --- 47a: braços e classe (chamada dinâmica, como em 46a). ---
+	var plan_script: Script = load("res://scripts/scenario/scenario_plan.gd")
+	var arms: Array = []
+	for m in plan_script.get_script_method_list():
+		if String(m["name"]) == "avenue_arms":
+			arms = plan_script.call("avenue_arms")
+	var ok_a := arms.size() == 2
+	for arm in arms:
+		ok_a = ok_a and String(arm.get("class", "")) == "avenue"
+	if arms.size() == 2:
+		var d0: Vector2 = arms[0].get("dir", Vector2.ZERO)
+		var d1: Vector2 = arms[1].get("dir", Vector2.ZERO)
+		ok_a = ok_a and d0.is_equal_approx(-d1) and absf(absf(d0.x) - 1.0) < 1e-6
+	_check(ok_a, "47a. Dois braços de avenida, um de cada lado da rua, classe avenida (%d braços)"
+		% arms.size())
+	var hc := {"n": 0, "bad": 0}
+	var result := {}
+	var approach_dash := [25.4, 29.4, 33.4, 37.4, 41.4, 45.4]
+	var depart_dash := [13.4, 17.4, 21.4, 25.4, 29.4, 33.4, 37.4, 41.4, 45.4]
+	for sgn in [1.0, -1.0]:
+		var dir := Vector2(sgn, 0.0)
+		var travel := -dir
+		var side := Vector2(-travel.y, travel.x)
+		var w := func(sv: float, tv: float) -> Vector2:
+			return dir * sv + side * tv
+		var region := Rect2(minf(sgn * 10.0, sgn * 50.0), -14.0, 40.0, 28.0)
+		var tris := _region_tris(region)
+		var paint_tris: Array = []
+		for t in tris:
+			if String(t["key"]) in PAINT_KEYS:
+				var a: Vector3 = t["a"]
+				var b: Vector3 = t["b"]
+				var c: Vector3 = t["c"]
+				# Fora da ciclovia (as linhas dela também são tinta branca).
+				if minf(absf(a.z), minf(absf(b.z), absf(c.z))) > 4.7:
+					paint_tris.append(t)
+		var check_paint := func(p: Vector2, key: String) -> bool:
+			var layers := _surfaces_in(tris, p, true)
+			if layers.is_empty() or String(layers[0]["key"]) != key:
+				return false
+			hc["n"] += 1
+			var ok := absf(float(layers[0]["y"]) - paint_y) < 0.0005 \
+				and layers.size() > 1 and String(layers[1]["key"]).begins_with("asphalt") \
+				and float(layers[0]["y"]) - float(layers[1]["y"]) > 0.003
+			if not ok:
+				hc["bad"] += 1
+			return true
+		var is_asphalt := func(p: Vector2) -> bool:
+			return String(_top_in(tris, p, true).get("key", "")).begins_with("asphalt")
+		var r := {"approach": 0, "other": 0, "solid_bad": 0, "solid_n": 0,
+			"dash_bad": 0, "dash_n": 0, "dashes_in": 0, "dashes_out": 0,
+			"stop_bad": 0, "stop_n": 0, "gap_bad": 0, "bay_bad": 0, "bay_n": 0, "bays": 0}
+		# 47b: retenção só na pista que chega.
+		for tv in [5.0, 6.5, 8.5, 10.0, 12.0, 12.9]:
+			if check_paint.call(w.call(13.2, tv), "paint_white"):
+				r["approach"] += 1
+			if not is_asphalt.call(w.call(13.2, -tv)):
+				r["other"] += 1
+		# 47c: linha entre faixas contínua de 13,4 a 23,4 (t 7,55–7,65).
+		var sv := 13.42
+		while sv < 23.38:
+			for tv in [7.57, 7.6, 7.63]:
+				r["solid_n"] += 1
+				if not check_paint.call(w.call(sv, tv), "paint_white"):
+					r["solid_bad"] += 1
+			sv += 0.05
+		# 47d: tracejado 2/2 nas duas pistas; na que sai, asfalto entre a faixa
+		# de pedestre (11,4) e 13,4.
+		for q in [1.0, -1.0]:
+			var starts: Array = approach_dash if q > 0.0 else depart_dash
+			var s_from := 23.4 if q > 0.0 else 11.45
+			var hit := {}
+			sv = s_from + 0.03
+			while sv < 49.5:
+				var near_edge := false
+				for st in starts:
+					if absf(sv - st) < 0.012 or absf(sv - st - 2.0) < 0.012:
+						near_edge = true
+				if absf(sv - 23.4) < 0.012:
+					near_edge = true
+				if not near_edge:
+					var k := -1
+					for i in starts.size():
+						if sv > starts[i] and sv < starts[i] + 2.0:
+							k = i
+					r["dash_n"] += 1
+					var p: Vector2 = w.call(sv, q * 7.6)
+					if k >= 0:
+						if check_paint.call(p, "paint_white"):
+							hit[k] = true
+						else:
+							r["dash_bad"] += 1
+					elif not is_asphalt.call(p):
+						r["dash_bad"] += 1
+				sv += 0.05
+			if q > 0.0:
+				r["dashes_in"] = hit.size()
+			else:
+				r["dashes_out"] = hit.size()
+		# 47e: retenção de 13,0 a 13,4 em 4,8 ≤ t ≤ 13,05; 1,6 m de asfalto até
+		# a faixa; asfalto até a ciclovia e a sarjeta.
+		sv = 13.01
+		while sv < 13.4:
+			var tv := 4.81
+			while tv < 13.04:
+				r["stop_n"] += 1
+				if not check_paint.call(w.call(sv, tv), "paint_white"):
+					r["stop_bad"] += 1
+				tv += 0.25
+			for tv2 in [4.65, 4.75, 13.1, 13.2]:
+				if not is_asphalt.call(w.call(sv, tv2)):
+					r["stop_bad"] += 1
+			sv += 0.08
+		for gs in [11.45, 12.0, 12.5, 12.95]:
+			for tv in [5.0, 7.6, 10.0, 12.9]:
+				if not is_asphalt.call(w.call(gs, tv)):
+					r["gap_bad"] += 1
+		# 47f: vagas nas duas pistas — contorno de 0,10 m em |t| 10,6–13,05.
+		for q in [1.0, -1.0]:
+			var found := 0
+			var t_in := 10.6
+			var t_out := 13.05
+			var s0 := 13.5 if q > 0.0 else 13.0
+			var s1 := 49.0
+			sv = s0 + 0.05
+			while sv < s1:
+				for tv in [t_in + 0.05, t_out - 0.05]:
+					r["bay_n"] += 1
+					if check_paint.call(w.call(sv, q * tv), "paint_white"):
+						found += 1
+					else:
+						r["bay_bad"] += 1
+				if sv > s0 + 0.3 and sv < s1 - 0.3:
+					for tv in [11.0, 11.8, 12.6]:
+						r["bay_n"] += 1
+						if not is_asphalt.call(w.call(sv, q * tv)):
+							r["bay_bad"] += 1
+				# Entre a vaga e a linha entre faixas: faixa de circulação.
+				r["bay_n"] += 1
+				if not is_asphalt.call(w.call(sv, q * 10.4)):
+					r["bay_bad"] += 1
+				sv += 0.25
+			var tv2 := t_in + 0.12
+			while tv2 < t_out - 0.12:
+				for ss in [s0 + 0.05, s1 - 0.05]:
+					r["bay_n"] += 1
+					if not check_paint.call(w.call(ss, q * tv2), "paint_white"):
+						r["bay_bad"] += 1
+				for ss in [s0 - 0.05, s1 + 0.3]:
+					r["bay_n"] += 1
+					if not is_asphalt.call(w.call(ss, q * tv2)):
+						r["bay_bad"] += 1
+				tv2 += 0.2
+			if found > 0:
+				r["bays"] += 1
+		# 47g/47h: grade fora da ciclovia — no máximo uma peça de tinta por
+		# ponto; guarda a cor para comparar os braços.
+		var stacked := 0
+		var colors: Array = []
+		sv = 12.9 + 0.0131
+		while sv < 49.2:
+			for q in [1.0, -1.0]:
+				var tv := 4.75 + 0.0071
+				while tv < 13.15:
+					var p: Vector2 = w.call(sv, q * tv)
+					var n_paint := 0
+					var top := ""
+					var top_y := -INF
+					for t in paint_tris:
+						var y := _tri_y(t["a"], t["b"], t["c"], p)
+						if y > -1e8:
+							n_paint += 1
+							if y > top_y:
+								top_y = y
+								top = String(t["key"])
+					if n_paint > 1:
+						stacked += 1
+					colors.append(top)
+					tv += 0.1
+			sv += 0.1
+		# Junções retenção × linha entre faixas e retenção × vaga, 1 cm para cada
+		# lado da aresta comum.
+		for jp in [w.call(13.39, 7.6), w.call(13.41, 7.6), w.call(13.2, 7.6),
+				w.call(13.39, 10.65), w.call(13.51, 10.65), w.call(13.45, 12.0)]:
+			var n_paint := 0
+			for l in _surfaces_in(tris, jp, true):
+				if String(l["key"]) in PAINT_KEYS:
+					n_paint += 1
+			if n_paint > 1:
+				stacked += 1
+		r["stacked"] = stacked
+		r["colors"] = colors
+		result[sgn] = r
+	var a: Dictionary = result[1.0]
+	var b: Dictionary = result[-1.0]
+	_check(a["approach"] == 6 and b["approach"] == 6 and a["other"] == 0 and b["other"] == 0,
+		"47b. Retenção só na pista à direita de quem vai para o cruzamento (%d/%d, %d/%d na outra pista)"
+		% [a["approach"], b["approach"], a["other"], b["other"]])
+	_check(a["solid_n"] > 0 and a["solid_bad"] + b["solid_bad"] == 0,
+		"47c. Linha entre faixas contínua de 13,4 a 23,4 m (%d/%d fora)"
+		% [a["solid_bad"] + b["solid_bad"], a["solid_n"] + b["solid_n"]])
+	_check(a["dashes_in"] == 6 and b["dashes_in"] == 6 and a["dashes_out"] == 9
+			and b["dashes_out"] == 9 and a["dash_bad"] + b["dash_bad"] == 0,
+		"47d. Tracejado 2/2: 6 traços na pista que chega e 9 na que sai (%d/%d e %d/%d, %d fora)"
+		% [a["dashes_in"], b["dashes_in"], a["dashes_out"], b["dashes_out"],
+			a["dash_bad"] + b["dash_bad"]])
+	_check(a["stop_n"] > 0 and a["stop_bad"] + b["stop_bad"] == 0
+			and a["gap_bad"] + b["gap_bad"] == 0,
+		"47e. Retenção de 0,40 m a 1,6 m da faixa, da ciclovia à sarjeta com folga (%d fora, %d no vão)"
+		% [a["stop_bad"] + b["stop_bad"], a["gap_bad"] + b["gap_bad"]])
+	_check(a["bays"] == 2 and b["bays"] == 2 and a["bay_bad"] + b["bay_bad"] == 0,
+		"47f. Vagas nas duas pistas, a partir de 13,0 / 13,5 m até 49 m (%d/%d vagas, %d fora)"
+		% [a["bays"], b["bays"], a["bay_bad"] + b["bay_bad"]])
+	_check(a["stacked"] == 0 and b["stacked"] == 0,
+		"47g. Nenhuma tinta empilhada na avenida (%d/%d pontos)" % [a["stacked"], b["stacked"]])
+	var ca: Array = a["colors"]
+	var cb: Array = b["colors"]
+	var diff := 0
+	var painted := 0
+	for i in mini(ca.size(), cb.size()):
+		if String(ca[i]) != "":
+			painted += 1
+		if String(ca[i]) != String(cb[i]):
+			diff += 1
+	_check(painted > 0 and ca.size() == cb.size() and diff == 0,
+		"47h. Os dois braços da avenida iguais girando 180° pelo centro (%d diferenças em %d pontos pintados)"
+		% [diff, painted])
+	_check(int(hc["n"]) > 0 and int(hc["bad"]) == 0,
+		"47i. Tinta da avenida em ROAD_Y+0,006 sobre asfalto (%d/%d fora)"
 		% [int(hc["bad"]), int(hc["n"])])
 
 

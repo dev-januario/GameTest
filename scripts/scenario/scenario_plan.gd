@@ -518,6 +518,46 @@ static func box_diagonal_step() -> float:
 	return BOX_SPACING * sqrt(2.0)
 
 
+## BRAÇOS DA RUA (change `add-avenue-street-class-markings`): cada lado da rua
+## a partir do cruzamento, com a sua classe (`StreetClass`) e as distâncias de
+## que a classe precisa, medidas ao longo de `dir` (que aponta para longe da
+## avenida) a partir do centro do cruzamento.
+static func street_arms() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var cw_end := AVE_CARRIAGE_OUTER + CORNER_RADIUS + CROSSWALK_SETBACK + CROSSWALK_LEN
+	for szv in [1.0, -1.0]:
+		out.append({
+			"class": StreetClass.AVENUE_CONNECTED,
+			"dir": Vector2(0.0, float(szv)),
+			"lane_w": STREET_CIRC_W,                    # 3,0
+			"asphalt_edge": street_asphalt_edge(),      # 5,65
+			"avenue_alignment": AVE_HALF,               # 16,1
+			"crosswalk_end": cw_end,                    # 19,0
+			"asphalt_end": street_asphalt_end_edge(),   # 45,65
+		})
+	return out
+
+
+## BRAÇOS DA AVENIDA (change `add-avenue-lane-markings`): cada lado do
+## cruzamento ao longo da avenida, com as duas pistas, na classe
+## `StreetClass.AVENUE`. Distâncias ao longo de `dir` (= |x|) a partir do centro.
+static func avenue_arms() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var cw_end := STREET_ASPHALT_HALF + CORNER_RADIUS + CROSSWALK_SETBACK + CROSSWALK_LEN
+	for sxv in [1.0, -1.0]:
+		out.append({
+			"class": StreetClass.AVENUE,
+			"dir": Vector2(float(sxv), 0.0),
+			"bike_outer": AVE_BIKE_OUTER,               # 4,6
+			"lane_w": AVE_LANE_W,                       # 3,0
+			"asphalt_edge": avenue_asphalt_edge(),      # 13,25
+			"street_alignment": STREET_HALF,            # 8,0
+			"crosswalk_end": cw_end,                    # 11,4
+			"road_end": AVE_END,                        # 50,0
+		})
+	return out
+
+
 ## Trechos em x dos TRAÇOS da linha central, recortados em [-HALF, HALF]. Um
 ## traço fica centrado em x = 0 (o tracejado é simétrico no cruzamento); as
 ## pontas da avenida podem terminar em meio traço.

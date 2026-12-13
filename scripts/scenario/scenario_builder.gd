@@ -779,6 +779,7 @@ func _build_median() -> void:
 		_median_collision(sx)
 	_build_bike_lanes()
 	_build_intersection_paint()
+	_build_street_class_paint()
 
 
 ## Ciclovias vermelhas dos dois lados do canteiro: UMA faixa contínua por lado,
@@ -858,6 +859,20 @@ func _build_intersection_paint() -> void:
 		white.quad_up(r.position.x, r.position.y, r.end.x, r.end.y, y)
 	for r in ScenarioPlan.box_junction_rects():
 		_box_junction(yellow, r, y)
+
+
+## Sinalização de cada braço de rua e de avenida, decidida pela classe dele
+## (`StreetClass`):
+## mesmas malhas e mesma cota da pintura do cruzamento.
+func _build_street_class_paint() -> void:
+	var meshes := {
+		"white": _m("paint_white", kit.road_paint_white),
+		"yellow": _m("paint_yellow", kit.road_paint_yellow),
+	}
+	var y := ScenarioPlan.ROAD_Y + 0.006
+	for arm in ScenarioPlan.street_arms() + ScenarioPlan.avenue_arms():
+		for piece in StreetClass.markings(arm):
+			(meshes[piece["color"]] as ScenarioMesh).polygon_up(piece["poly"], y)
 
 
 ## Uma área de conflito: borda contínua por dentro de `r` e diagonais a 45°.
