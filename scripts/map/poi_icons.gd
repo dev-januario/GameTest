@@ -65,7 +65,7 @@ const CATEGORY_GLYPH := {
 ## independentemente da forma do glifo. O glifo ocupa ~66% do raio do badge.
 static func draw_badge(canvas: CanvasItem, category: String, center: Vector2,
 		radius: float, color: Color) -> void:
-	# Disco de fundo branco com contorno para legibilidade em qualquer zoom.
+	# Disco branco com anel na cor do grupo, legível em qualquer zoom.
 	canvas.draw_circle(center, radius, Color(1, 1, 1, 0.96))
 	canvas.draw_arc(center, radius - 0.5, 0.0, TAU, 24, color, maxf(1.4, radius * 0.16), true)
 	# Glifo interno, proporcional e centrado.

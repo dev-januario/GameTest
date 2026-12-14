@@ -42,6 +42,7 @@ var _state: int = UiState.GAMEPLAY
 
 
 func _ready() -> void:
+	_apply_theme()
 	_title.text = GameInfo.DISPLAY_NAME
 	_subtitle.text = "protótipo %s · %s" % [GameInfo.VERSION, GameInfo.STAGE]
 	_hint.text = "WASD mover · Shift correr · Ctrl agachar/afundar · Alt furtivo · Espaço pular/nadar · N dia/noite · T clima · L lua · G gráficos · M mapa/GPS · F1 debug"
@@ -49,6 +50,29 @@ func _ready() -> void:
 	_gps_label.text = ""
 	_build_full_map()
 	_attach_world()
+
+
+## Aplica o tema único (`UiTheme`): preto com roxo (navegação), laranja (aviso)
+## e azul claro (informação). Nenhuma cor de interface fica na cena.
+func _apply_theme() -> void:
+	_hud_root.theme = UiTheme.make_theme()
+	var top_left := $Root/TopLeft as PanelContainer
+	top_left.add_theme_stylebox_override("panel",
+		UiTheme.accent_panel(UiTheme.PURPLE, "left", UiTheme.PANEL_OVERLAY))
+	_debug_panel.add_theme_stylebox_override("panel",
+		UiTheme.accent_panel(UiTheme.SKY, "left", UiTheme.PANEL_OVERLAY))
+	_title.add_theme_color_override("font_color", UiTheme.TEXT)
+	_subtitle.add_theme_color_override("font_color", UiTheme.SKY)
+	($Root/Debug/VBox/Header as Label).add_theme_color_override("font_color", UiTheme.SKY)
+	_debug_info.add_theme_color_override("font_color", UiTheme.TEXT)
+	_clock_label.add_theme_color_override("font_color", UiTheme.SKY)
+	_time_notice.add_theme_color_override("font_color", UiTheme.ORANGE)
+	_gps_label.add_theme_color_override("font_color", UiTheme.PURPLE)
+	_hint.add_theme_color_override("font_color", UiTheme.TEXT_MUTED)
+	# Textos soltos sobre a cena: contorno preto para ler em qualquer fundo.
+	for l in [_gps_label, _clock_label, _hint]:
+		l.add_theme_color_override("font_outline_color", UiTheme.BLACK)
+		l.add_theme_constant_override("outline_size", 4)
 
 
 ## Cria o mapa completo como camada própria, oculto até a tecla M.
@@ -102,6 +126,10 @@ func _process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	# Mapa completo tem prioridade: enquanto aberto, M/ESC fecham o mapa.
 	if _full_map != null and _full_map.is_open():
+		if event.is_action_pressed("ui_cancel") and _full_map.handle_cancel():
+			# Esc fechou só o cartão do lugar; o mapa continua aberto.
+			get_viewport().set_input_as_handled()
+			return
 		if event.is_action_pressed("map_toggle") or event.is_action_pressed("ui_cancel"):
 			_full_map.close()
 			get_viewport().set_input_as_handled()
@@ -511,8 +539,11 @@ func _update_gps_label() -> void:
 	_gps.reroute_if_needed(_player.global_position)
 	var remaining := _gps.remaining_distance(_player.global_position)
 	var instruction := _gps.next_instruction(_player.global_position)
-	_gps_label.text = "%s\n%s · %.0f m" % [
-		String(_gps.route.get("target_name", "")), instruction, remaining]
+	var target_line := String(_gps.route.get("target_name", ""))
+	var target_sub := String(_gps.route.get("target_subtitle", ""))
+	if target_sub != "":
+		target_line += " — " + target_sub
+	_gps_label.text = "%s\n%s · %.0f m" % [target_line, instruction, remaining]
 
 
 func _update_debug() -> void:

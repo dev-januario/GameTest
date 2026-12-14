@@ -29,7 +29,7 @@ func _ready() -> void:
 func _build_ui() -> void:
 	var bg := ColorRect.new()
 	_root = bg
-	bg.color = Color(0.045, 0.055, 0.075, 1.0)
+	bg.color = UiTheme.BLACK
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
 
@@ -45,14 +45,14 @@ func _build_ui() -> void:
 	var title := Label.new()
 	title.text = "MyGameMyLife"
 	title.add_theme_font_size_override("font_size", 34)
-	title.add_theme_color_override("font_color", Color(0.96, 0.96, 0.97))
+	title.add_theme_color_override("font_color", UiTheme.TEXT)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(title)
 
 	_status = Label.new()
 	_status.text = "Preparando a cidade…"
 	_status.add_theme_font_size_override("font_size", 14)
-	_status.add_theme_color_override("font_color", Color(0.70, 0.78, 0.88))
+	_status.add_theme_color_override("font_color", UiTheme.SKY)
 	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(_status)
 
@@ -62,12 +62,14 @@ func _build_ui() -> void:
 	_bar.max_value = 100.0
 	_bar.value = 0.0
 	_bar.show_percentage = false
+	_bar.add_theme_stylebox_override("background", UiTheme.panel_style(UiTheme.ELEVATED, 0.0, 0.0, 3))
+	_bar.add_theme_stylebox_override("fill", UiTheme.panel_style(UiTheme.PURPLE, 0.0, 0.0, 3))
 	vbox.add_child(_bar)
 
 	_label = Label.new()
 	_label.text = "0%"
 	_label.add_theme_font_size_override("font_size", 12)
-	_label.add_theme_color_override("font_color", Color(0.62, 0.86, 1.0))
+	_label.add_theme_color_override("font_color", UiTheme.ORANGE)
 	_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(_label)
 

@@ -757,8 +757,9 @@ func _draw_overlay() -> void:
 		PoiIcons.draw_badge(_overlay, cat, c, POI_RADIUS, EstablishmentDefs.icon_color(cat))
 	# Pino do destino.
 	if _gps != null and _gps.is_active():
-		var target: Vector3 = _gps.route["target_pos"]
-		var ts := world_to_screen(Vector3(target.x, 0.0, target.z), true)
+		var pin := _gps.destination_point(_player.global_position if _player != null
+			and is_instance_valid(_player) else Vector3.ZERO)
+		var ts := world_to_screen(Vector3(pin.x, 0.0, pin.y), true)
 		if ts != Vector2.INF:
 			MapStyle.draw_pin(_overlay, ts, PIN_RADIUS)
 	# Jogador: aviãozinho roxo deitado no chão, na direção do CORPO (o mapa

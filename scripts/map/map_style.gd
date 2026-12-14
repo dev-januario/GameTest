@@ -2,10 +2,11 @@ extends RefCounted
 class_name MapStyle
 ## Estilo visual ÚNICO dos mapas (minimapa da HUD e mapa completo).
 ##
-## Paleta clara e limpa, inspirada em apps de navegação: terra cinza bem claro,
-## quadras um pouco mais escuras, verde suave para praças/parques, azul-claro
-## para água e vias brancas com contorno cinza-azulado. Só o necessário para se
-## localizar — sem calçada, faixa, árvore ou mobiliário.
+## Paleta CLARA e limpa: terra cinza bem claro, quadras um pouco mais escuras,
+## verde suave para praças/parques, azul-claro para água e vias brancas com
+## contorno cinza-azulado. Rota roxa, destino laranja, jogador azul (cores de
+## `UiTheme`). Só o necessário para se localizar — sem calçada, faixa, árvore
+## ou mobiliário.
 ##
 ## Os dois mapas leem SÓ daqui, para as cores nunca divergirem.
 
@@ -26,20 +27,23 @@ const MEDIAN_FILL := Color("#D9EAD3")
 const MEDIAN_OUTLINE_M := 0.5
 
 # --- Rota, destino e jogador ----------------------------------------------
-const ROUTE := Color("#7B2FF7")
-const ROUTE_OUTLINE := Color("#5A1BC4")
-const PLAYER := Color("#7B2FF7")
+const ROUTE := UiTheme.PURPLE_STRONG
+const ROUTE_OUTLINE := UiTheme.PURPLE_STRONG_DEEP
+## Pino do destino: laranja (ação).
+const DESTINATION := UiTheme.ORANGE
+## Jogador: azul com contorno branco (a rota é roxa).
+const PLAYER := UiTheme.SKY_STRONG
 const PLAYER_OUTLINE := Color(1, 1, 1)
 const HALO := Color(1.0, 1.0, 1.0, 0.55)
 
 # --- Texto, balões e moldura ----------------------------------------------
-const LABEL_TEXT := Color("#5B6472")
+const LABEL_TEXT := UiTheme.INK_MUTED
 const LABEL_HALO := Color(1.0, 1.0, 1.0, 0.9)
 ## Nome escrito sobre a via: cinza bem clarinho, sem caixa nem balão.
 const STREET_LABEL := Color("#A9B0BC")
-const FRAME_DARK := Color("#1E2433")
+const FRAME_DARK := UiTheme.INK
 const FRAME_LIGHT := Color("#F2F3F5")
-const READOUT_TEXT := Color("#1E2433")
+const READOUT_TEXT := UiTheme.INK
 const READOUT_BG := Color(1.0, 1.0, 1.0, 0.82)
 
 ## Largura MÍNIMA das vias no mapa (m), por classe: garante a hierarquia
@@ -92,6 +96,12 @@ static func format_distance(metres: float) -> String:
 	return ("%.1f km" % km).replace(".", ",")
 
 
+## Tempo a pé legível: "4 min a pé" (arredonda para cima, mínimo 1 min).
+static func format_walk_time(seconds: float) -> String:
+	var minutes := maxi(1, int(ceil(maxf(0.0, seconds) / 60.0)))
+	return "%d min a pé" % minutes
+
+
 ## Altura total do pino (px) para um raio de cabeça `radius`.
 const PIN_TIP_FACTOR := 1.9
 static func pin_height(radius: float) -> float:
@@ -115,7 +125,7 @@ static func pin_polygon(tip: Vector2, radius: float, segments: int = 28) -> Pack
 	return pts
 
 
-## Pino de destino: gota roxa com contorno branco, furo branco e sombra no chão.
+## Pino de destino: gota laranja com contorno branco, furo branco e sombra no chão.
 static func draw_pin(canvas: CanvasItem, tip: Vector2, radius: float = 9.0) -> void:
 	canvas.draw_set_transform(tip, 0.0, Vector2(1.0, 0.38))
 	canvas.draw_circle(Vector2.ZERO, radius * 0.8, Color(0.0, 0.0, 0.0, 0.22))
@@ -124,7 +134,7 @@ static func draw_pin(canvas: CanvasItem, tip: Vector2, radius: float = 9.0) -> v
 	var outline := poly.duplicate()
 	outline.append(poly[0])
 	canvas.draw_polyline(outline, Color(1, 1, 1), maxf(2.0, radius * 0.32), true)
-	canvas.draw_colored_polygon(poly, ROUTE)
+	canvas.draw_colored_polygon(poly, DESTINATION)
 	var head := tip + Vector2(0.0, -radius * PIN_TIP_FACTOR)
 	canvas.draw_circle(head, radius * 0.42, Color(1, 1, 1))
 
@@ -151,7 +161,7 @@ static func plane_polygon(center: Vector2, screen_dir: Vector2, length: float) -
 	return out
 
 
-## Marcador do jogador: aviãozinho roxo com contorno branco e sombra suave,
+## Marcador do jogador: aviãozinho azul claro com contorno branco e sombra suave,
 ## apontando para `screen_dir` (frente do personagem na tela). Uma dobra central
 ## mais clara dá a leitura de papel sem quebrar a simetria.
 static func draw_player(canvas: CanvasItem, center: Vector2, screen_dir: Vector2,

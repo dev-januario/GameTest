@@ -115,6 +115,27 @@ func _initialize() -> void:
 		for i in 20:
 			await process_frame
 		await _save_full("mapa_sem_rota")
+		# Cartão do lugar (zoom alto) e destino livre.
+		var praca := _find_poi("Praça Norte")
+		if not praca.is_empty():
+			var pp: Vector3 = praca["pos"]
+			full_map.call("_zoom_by", 4.0)
+			full_map.call("finish_zoom")
+			full_map.set("_view_center", Vector2(pp.x, pp.z))
+			full_map.call("_pan_screen", Vector2.ZERO)
+			full_map.call("select_poi", praca)
+			for i in 6:
+				await process_frame
+			await _save_full("mapa_cartao")
+			full_map.call("confirm_destination")
+			for i in 6:
+				await process_frame
+			await _save_full("mapa_destino_cartao")
+			full_map.call("handle_key", KEY_HOME)
+			full_map.call("mark_free_destination", Vector2(-30.0, -20.0))
+			for i in 6:
+				await process_frame
+			await _save_full("mapa_destino_livre")
 		full_map.call("close")
 	quit(0)
 

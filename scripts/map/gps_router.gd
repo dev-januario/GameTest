@@ -34,9 +34,78 @@ func set_destination(from_position: Vector3, target: Dictionary) -> Dictionary:
 	if _graph == null or target.is_empty():
 		return {"active": false}
 	_target = target
+	var result := _compute_route(from_position, target)
+	if not bool(result.get("active", false)):
+		return result
+	revision += 1
+	route = result
+	return route
+
+
+## Velocidade média a pé (m/s) usada nas estimativas de tempo.
+const WALK_SPEED := 1.4
+
+
+## Consulta SEM efeito: distância, tempo a pé e via da rota até `target`, sem
+## ativar nem alterar `route`. {"found", "distance_m", "walk_seconds", "via"}.
+func preview(from_position: Vector3, target: Dictionary) -> Dictionary:
+	var out := {"found": false, "distance_m": 0.0, "walk_seconds": 0.0, "via": ""}
+	if _graph == null or target.is_empty():
+		return out
+	var r := _compute_route(from_position, target)
+	if not bool(r.get("active", false)):
+		return out
+	var dist := float(r["distance_m"])
+	out["found"] = true
+	out["distance_m"] = dist
+	out["walk_seconds"] = dist / WALK_SPEED
+	out["via"] = _route_via(r)
+	return out
+
+
+## Nome da via pela qual a rota segue: a via do trecho mais longo.
+func _route_via(r: Dictionary) -> String:
+	var points: PackedVector2Array = r["points"]
+	var seg_roads: PackedInt32Array = r.get("segment_roads", PackedInt32Array())
+	var best := ""
+	var best_len := -1.0
+	for i in seg_roads.size():
+		var rid := seg_roads[i]
+		if rid < 0 or i + 1 >= points.size():
+			continue
+		var l := points[i].distance_to(points[i + 1])
+		var n := _graph.road_name(rid)
+		if l > best_len and n != "":
+			best_len = l
+			best = n
+	return best
+
+
+## Nome da via mais próxima de um ponto do plano ("" se não houver).
+func nearest_road_name(point: Vector2) -> String:
+	if _graph == null:
+		return ""
+	return _graph.road_name(_graph.nearest_road(point))
+
+
+func _compute_route(from_position: Vector3, target: Dictionary) -> Dictionary:
 	var target_pos: Vector3 = target["pos"]
 	var start := Vector2(from_position.x, from_position.z)
-	var goal_idx := _graph.nearest_node(Vector2(target_pos.x, target_pos.z))
+	var end_pos := Vector2(target_pos.x, target_pos.z)
+	var goal_idx := _graph.nearest_node(end_pos)
+	if bool(target.get("free", false)):
+		# Destino livre (marcado em terreno vazio): a rota vai até o ponto da via
+		# mais próximo; o pino continua onde o jogador clicou.
+		var trid := _graph.nearest_road(end_pos)
+		if trid >= 0:
+			var troad := _graph.road_data(trid)
+			end_pos = Geometry2D.get_closest_point_to_segment(end_pos, troad["a"], troad["b"])
+			var best_d := INF
+			for ni in _graph.nodes_on_road(trid):
+				var d := _graph.node_position(int(ni)).distance_to(end_pos)
+				if d < best_d:
+					best_d = d
+					goal_idx = int(ni)
 
 	var start_rid := _graph.nearest_road(start)
 	var proj := start
@@ -74,7 +143,7 @@ func set_destination(from_position: Vector3, target: Dictionary) -> Dictionary:
 	for idx in path:
 		points.append(_graph.node_position(int(idx)))
 	# Último trecho: do cruzamento até a porta do estabelecimento.
-	points.append(Vector2(target_pos.x, target_pos.z))
+	points.append(end_pos)
 
 	# Via de cada trecho: arestas do grafo no meio; o trecho inicial (ponto na
 	# via → cruzamento) é a via do jogador; o último usa a via mais próxima.
@@ -90,11 +159,12 @@ func set_destination(from_position: Vector3, target: Dictionary) -> Dictionary:
 			rid = _graph.nearest_road((points[i] + points[i + 1]) * 0.5)
 		segment_roads.append(rid)
 
-	revision += 1
-	route = {
+	return {
 		"active": true,
 		"segment_roads": segment_roads,
 		"target_name": String(target.get("name", "")),
+		"target_subtitle": String(target.get("subtitle", "")),
+		"free": bool(target.get("free", false)),
 		"target_category": String(target.get("category", "")),
 		"target_pos": target_pos,
 		"points": points,
@@ -261,8 +331,24 @@ func display_path(from_position: Vector3) -> PackedVector2Array:
 		else:
 			out.append(b1)
 			out.append(a2)
-	out.append(points[n - 1])
+	# Destino livre: termina na pista (último ponto deslocado), sem a diagonal do
+	# eixo da via até o ponto; destino de lugar: termina na porta.
+	if bool(route.get("free", false)) and not seg_b.is_empty():
+		out.append(seg_b[-1] + offs[-1])
+	else:
+		out.append(points[n - 1])
 	return _drop_backtracks(out)
+
+
+## Onde desenhar o pino do destino: para lugares, a porta; para destino livre,
+## o fim da rota na pista (o pino acompanha a linha, não o ponto clicado).
+func destination_point(from_position: Vector3) -> Vector2:
+	var tp: Vector3 = route.get("target_pos", Vector3.ZERO)
+	if is_active() and bool(route.get("free", false)):
+		var p := display_path(from_position)
+		if p.size() > 0:
+			return p[p.size() - 1]
+	return Vector2(tp.x, tp.z)
 
 
 ## O trecho a→b corre ao longo do eixo da via (as duas pontas sobre o eixo)?

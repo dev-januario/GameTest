@@ -450,10 +450,40 @@ vermelhas de depuração no personagem` confirma isso.
 | `T` | **Atalho de clima** — percorre as condições do período atual (dia/noite) |
 | `L` | **Atalho de lua** — percorre as 8 fases lunares |
 | `G` | **Qualidade gráfica** — alterna Econômico → Equilibrado → Alto |
-| `M` | Abrir/fechar o mapa completo (painel centralizado; libera o cursor) |
-| Mouse | Câmera (no jogo) / clique em estabelecimento (mapa aberto) |
-| `Esc` | Fecha o mapa (quando aberto) / libera o cursor (no jogo) |
+| `M` | Abrir/fechar o mapa completo (tela cheia; libera o cursor) |
+| Mouse | Câmera (no jogo) / mapa aberto: ver abaixo |
+| `Esc` | Mapa aberto: fecha o cartão do lugar e, depois, o mapa / no jogo: libera o cursor |
 | `F1` | Painel de debug |
+
+### Tema da interface
+
+Toda a interface usa **fundo preto** com três cores de detalhe, definidas em um só
+lugar (`scripts/core/ui_theme.gd`; o `MapStyle` deriva dele):
+
+| Cor | Papel |
+| ------- | -------- |
+| **Roxo** `#A06BFF` | rota, caminho e navegação (GPS, chip do destino, moldura do minimapa) |
+| **Laranja** `#FF8A1F` | ação e destaque (dicas de clique, seleção, pino do destino) |
+| **Azul claro** `#6EC8FF` | informação (títulos, filtros, distâncias, jogador no mapa) |
+
+O mapa e o minimapa também são escuros (terra preta, vias em cinza-lavanda, água azul
+profundo, parques violeta escuro) e os ícones de lugar usam uma das três cores por
+tipo de lugar. O contraste do texto sobre o painel é verificado por teste (≥ 4,5:1).
+
+### Mapa completo (`M`) — controles do mouse e do teclado
+
+O mapa ocupa a tela inteira e se opera direto, como nos GTA:
+
+| Ação | Função |
+| ------- | -------- |
+| Arrastar (botão esquerdo ou do meio) | Move o mapa (com inércia) |
+| `Scroll` | Zoom no ponto sob o cursor (1× a 8×) |
+| Clique num ícone | Abre o cartão do lugar (distância, tempo a pé, rua); clique no cartão ou no ícone de novo marca o destino |
+| Clique em terra livre | Marca um destino ali (rota até a via mais próxima) |
+| Botão direito | Limpa o destino e a rota |
+| Passar o mouse | Destaca o ícone e mostra o nome |
+| Chips "Filtrar no mapa" | Mostram/escondem cada categoria de lugar |
+| `+` / `−` · `Home` · `Espaço` ou `C` | Zoom · enquadra a cidade · centraliza no jogador |
 
 ---
 

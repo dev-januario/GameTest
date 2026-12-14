@@ -45,6 +45,7 @@ func _initialize() -> void:
 
 	await _check_minimap_basics()
 	_check_style()
+	await _check_theme()
 	await _check_proxy_world()
 	await _check_minimap_shape_and_camera()
 	if _minimap.has_method("map_camera"):
@@ -57,6 +58,7 @@ func _initialize() -> void:
 		await _check_route_and_halo()
 		await _check_street_names_and_readout()
 	await _check_full_map()
+	await _check_full_map_interaction()
 	await _check_detail_tweaks()
 	await _check_round_two()
 	_finish()
@@ -109,6 +111,106 @@ func _check_style() -> void:
 				print("         cores parecidas: %s × %s" % [names[i], names[j]])
 	_check(distinct, "Cores de terra, quadra, parque, água e via são distintas")
 	_check(MapStyle.ROAD_OUTLINE.v < MapStyle.ROAD_FILL.v, "Contorno da via mais escuro que o preenchimento")
+	_check(UiTheme.luminance(MapStyle.ROAD_FILL) > 0.85 and UiTheme.luminance(MapStyle.LAND) > 0.8,
+		"Mapa claro: vias brancas e terra clara")
+	_check(MapStyle.PARK.g > MapStyle.PARK.r and MapStyle.PARK.g > MapStyle.PARK.b,
+		"Parques em verde (cor de mato)")
+
+
+# ------------------------------------------------- Tema único (unify-ui-theme) ----
+
+func _all_colors(node: Node, out: Array) -> void:
+	for pn in ["font_color", "font_hover_color"]:
+		if node is Control and (node as Control).has_theme_color_override(pn):
+			out.append([node.name, (node as Control).get_theme_color(pn)])
+	if node is Control:
+		for sn in ["panel", "normal", "hover", "pressed", "fill", "background"]:
+			if (node as Control).has_theme_stylebox_override(sn):
+				var sb := (node as Control).get_theme_stylebox(sn)
+				if sb is StyleBoxFlat:
+					out.append([node.name, (sb as StyleBoxFlat).bg_color])
+					if (sb as StyleBoxFlat).border_width_left + (sb as StyleBoxFlat).border_width_top \
+							+ (sb as StyleBoxFlat).border_width_bottom > 0:
+						out.append([node.name, (sb as StyleBoxFlat).border_color])
+	for c in node.get_children():
+		_all_colors(c, out)
+
+
+func _is_theme_color(c: Color) -> bool:
+	var rgb := Color(c.r, c.g, c.b, 1.0)
+	for ok in [UiTheme.BLACK, UiTheme.PANEL, UiTheme.ELEVATED, UiTheme.LINE, UiTheme.TEXT,
+			UiTheme.TEXT_MUTED, UiTheme.PURPLE, UiTheme.PURPLE_DEEP, UiTheme.ORANGE, UiTheme.SKY,
+			UiTheme.PAPER, UiTheme.INK, UiTheme.INK_MUTED, UiTheme.PAPER_LINE, UiTheme.PAPER_HOVER,
+			UiTheme.PURPLE_STRONG, UiTheme.PURPLE_STRONG_DEEP, UiTheme.SKY_STRONG,
+			Color(0.027, 0.027, 0.043), Color.WHITE, Color.BLACK]:
+		if rgb.is_equal_approx(ok):
+			return true
+	return false
+
+
+func _check_theme() -> void:
+	# Contraste do texto sobre o painel.
+	var worst := 99.0
+	for c in [UiTheme.TEXT, UiTheme.TEXT_MUTED, UiTheme.PURPLE, UiTheme.ORANGE, UiTheme.SKY]:
+		worst = minf(worst, UiTheme.contrast(c, UiTheme.PANEL))
+	_check(worst >= 4.5, "Texto e acentos têm contraste ≥ 4,5:1 sobre o painel preto (pior %.2f)" % worst)
+	var worst_light := 99.0
+	for c in [UiTheme.INK, UiTheme.INK_MUTED, UiTheme.PURPLE_STRONG, UiTheme.SKY_STRONG]:
+		worst_light = minf(worst_light, UiTheme.contrast(c, UiTheme.PAPER))
+	_check(worst_light >= 4.5, "Texto e acentos têm contraste ≥ 4,5:1 sobre o painel claro (pior %.2f)" % worst_light)
+	_check(UiTheme.contrast(UiTheme.INK, UiTheme.ORANGE) >= 4.5, "Texto escuro legível sobre o laranja")
+	var th := UiTheme.make_theme()
+	_check(th.has_stylebox("panel", "PanelContainer") and th.has_stylebox("normal", "Button")
+			and th.get_color("font_color", "Label") == UiTheme.TEXT,
+		"UiTheme.make_theme() traz painel, botão e rótulo na paleta")
+	# Fonte única: o MapStyle deriva do UiTheme.
+	_check(MapStyle.ROUTE == UiTheme.PURPLE_STRONG and MapStyle.DESTINATION == UiTheme.ORANGE
+			and MapStyle.PLAYER == UiTheme.SKY_STRONG,
+		"Rota roxa, destino laranja e jogador azul vêm do UiTheme")
+	# Ícones: toda categoria presente usa um dos três acentos.
+	var accents := [UiTheme.PURPLE_STRONG, UiTheme.ORANGE, UiTheme.SKY_STRONG]
+	var all_ok := true
+	for cat in EstablishmentDefs.CATEGORY_GROUP_COLOR:
+		all_ok = all_ok and accents.has(EstablishmentDefs.icon_color(cat))
+	for poi in _world.data.pois:
+		all_ok = all_ok and accents.has(EstablishmentDefs.icon_color(String(poi["category"])))
+	_check(all_ok, "Todo lugar usa roxo, laranja ou azul claro")
+	# HUD do jogo: só cores do tema.
+	var cols: Array = []
+	_all_colors(_hud, cols)
+	var bad := ""
+	for pair in cols:
+		if not _is_theme_color(pair[1]):
+			bad = "%s %s" % [pair[0], pair[1]]
+	_check(cols.size() > 6 and bad == "", "HUD só usa cores do tema (%d verificadas; %s)" % [cols.size(), bad])
+	# Tela de carregamento.
+	var ls_script: Script = load("res://scripts/core/loading_screen.gd")
+	var inst: Node = ls_script.new()
+	root.add_child(inst)
+	var lcols: Array = []
+	_all_colors(inst, lcols)
+	var bg: ColorRect = null
+	for ch in inst.get_children():
+		if ch is ColorRect:
+			bg = ch
+	var l_bad := ""
+	for pair in lcols:
+		if not _is_theme_color(pair[1]):
+			l_bad = "%s %s" % [pair[0], pair[1]]
+	_check(bg != null and bg.color == UiTheme.BLACK and l_bad == "",
+		"Tela de carregamento: fundo preto e acentos do tema (%s)" % l_bad)
+	inst.queue_free()
+	# HUD do mapa completo (instancia limpa): sem o amarelo antigo.
+	var fm: Control = _hud.get("_full_map")
+	var fcols: Array = []
+	_all_colors(fm, fcols)
+	var f_bad := ""
+	for pair in fcols:
+		if not _is_theme_color(pair[1]) and not (pair[1] as Color).is_equal_approx(UiTheme.PANEL):
+			f_bad = "%s %s" % [pair[0], pair[1]]
+	_check(fcols.size() > 6 and f_bad == "", "HUD do mapa só usa cores do tema (%s)" % f_bad)
+	_check(not (fm.get_script() as Script).get_script_constant_map().get("HUD_ACCENT", Color.BLACK).is_equal_approx(Color(1.0, 0.76, 0.05)),
+		"Amarelo antigo removido da HUD do mapa")
 
 
 # ------------------------------------------- Mundo simplificado (proxy) ----
@@ -684,7 +786,7 @@ func _check_full_map() -> void:
 	var gps: GpsRouter = _hud.get("_gps")
 	gps.clear()
 	fm.call("select_poi", _poi("Praça Norte"))
-	fm.call("_on_dest_pressed")
+	fm.call("confirm_destination")
 	await process_frame
 	_check(gps.is_active(), "Selecionar lugar + definir destino traça a rota")
 	if has_labels:
@@ -727,6 +829,337 @@ func _check_full_map() -> void:
 			"Via curta demais fica sem nome (%s)" % ", ".join(t2))
 		fm2.call("close")
 		fm2.queue_free()
+
+
+# ------------------------------- Mapa completo interativo (interactive-world-map)
+
+func _mouse_button(pos: Vector2, button: int, pressed: bool) -> InputEventMouseButton:
+	var e := InputEventMouseButton.new()
+	e.position = pos
+	e.global_position = pos
+	e.button_index = button
+	e.pressed = pressed
+	return e
+
+
+func _mouse_move(pos: Vector2) -> InputEventMouseMotion:
+	var e := InputEventMouseMotion.new()
+	e.position = pos
+	e.global_position = pos
+	return e
+
+
+func _click_at(fm: Control, pos: Vector2, button: int = MOUSE_BUTTON_LEFT) -> void:
+	fm.call("_on_canvas_input", _mouse_button(pos, button, true))
+	fm.call("_on_canvas_input", _mouse_button(pos, button, false))
+
+
+func _hud_overlap(rects: Dictionary) -> String:
+	var keys := rects.keys()
+	for i in keys.size():
+		for j in range(i + 1, keys.size()):
+			var a: Rect2 = rects[keys[i]]
+			var b: Rect2 = rects[keys[j]]
+			if a.has_area() and b.has_area() and a.intersects(b):
+				return "%s x %s" % [keys[i], keys[j]]
+	return ""
+
+
+func _check_full_map_interaction() -> void:
+	var fm: Control = _hud.get("_full_map")
+	var gps: GpsRouter = _hud.get("_gps")
+	await _pose(Vector3(-16.0, 0.1, 6.0), -PI * 0.5)
+	gps.clear()
+	fm.call("open")
+	for i in 8:
+		await process_frame
+	var vsize: Vector2 = fm.size
+	var map_rect: Rect2 = fm.get("_map_rect")
+
+	# --- Tela cheia e HUD flutuante ------------------------------------------
+	_check(map_rect == Rect2(Vector2.ZERO, vsize) and vsize.x >= 900.0,
+		"Mapa ocupa a janela inteira (%s)" % str(vsize))
+	_check(fm.get_node_or_null("Sidebar") == null and fm.get_node_or_null("Panel") == null
+			and fm.find_child("Sidebar", true, false) == null,
+		"Sem painel moldurado nem barra lateral")
+	var hint_texts := PackedStringArray()
+	for l in fm.find_child("Hints", true, false).find_children("*", "Label", true, false):
+		hint_texts.append((l as Label).text)
+	var hints_ok := true
+	for w in ["CLIQUE", "destino", "DIREITO", "limpar", "SCROLL", "zoom", "ARRASTAR", "mover"]:
+		hints_ok = hints_ok and hint_texts.has(w)
+	_check(hints_ok, "Barra de dicas: CLIQUE/DIREITO/SCROLL/ARRASTAR (%s)" % ", ".join(hint_texts))
+	_check(fm.find_child("DestinationChip", true, false) != null
+			and not (fm.find_child("DestinationChip", true, false) as Control).visible,
+		"Sem destino, o chip do destino não aparece")
+
+	# --- Zoom ancorado e limites ---------------------------------------------
+	var c := map_rect.get_center() + Vector2(60.0, 40.0)
+	fm.call("_zoom_by", 3.0, c)
+	var w0: Vector2 = fm.call("_screen_to_world", c)
+	fm.call("finish_zoom")
+	var back: Vector2 = fm.call("_world_to_screen", w0)
+	_check(back.distance_to(c) < 1.5, "Zoom mantém o ponto sob o cursor (%.2f px)" % back.distance_to(c))
+	fm.call("_zoom_by", 100.0, c)
+	fm.call("finish_zoom")
+	var zmax: float = fm.get("_zoom")
+	fm.call("_zoom_by", 0.0001, c)
+	fm.call("finish_zoom")
+	var zmin: float = fm.get("_zoom")
+	_check(is_equal_approx(zmax, 8.0) and is_equal_approx(zmin, 1.0),
+		"Zoom limitado entre 1× e 8× (%.1f, %.1f)" % [zmax, zmin])
+	var before_keys: float = fm.get("_zoom_target")
+	fm.call("handle_key", KEY_EQUAL)
+	fm.call("handle_key", KEY_EQUAL)
+	var after_plus: float = fm.get("_zoom_target")
+	fm.call("handle_key", KEY_MINUS)
+	_check(after_plus > before_keys and float(fm.get("_zoom_target")) < after_plus,
+		"Teclas + e − mudam o zoom")
+	fm.call("handle_key", KEY_HOME)
+	_check(is_equal_approx(float(fm.get("_zoom")), 1.0) and is_equal_approx(float(fm.get("_zoom_target")), 1.0),
+		"Home restaura a cidade inteira")
+
+	# --- Arrastar -------------------------------------------------------------
+	fm.call("_zoom_by", 4.0, map_rect.get_center())
+	fm.call("finish_zoom")
+	var start := map_rect.get_center() + Vector2(40.0, 0.0)
+	var wd: Vector2 = fm.call("_screen_to_world", start)
+	var center_before: Vector2 = fm.get("_view_center")
+	fm.call("_on_canvas_input", _mouse_button(start, MOUSE_BUTTON_LEFT, true))
+	fm.call("_on_canvas_input", _mouse_move(start + Vector2(-100.0, 0.0)))
+	fm.call("_on_canvas_input", _mouse_button(start + Vector2(-100.0, 0.0), MOUSE_BUTTON_LEFT, false))
+	fm.set("_inertia", Vector2.ZERO)
+	var wd_screen: Vector2 = fm.call("_world_to_screen", wd)
+	_check(wd_screen.distance_to(start + Vector2(-100.0, 0.0)) < 1.5,
+		"Arrastar 100 px: o ponto sob o cursor o acompanha (%.2f px)"
+		% wd_screen.distance_to(start + Vector2(-100.0, 0.0)))
+	_check(gps.is_active() == false, "Arrastar não marca destino")
+	var center_mid: Vector2 = fm.get("_view_center")
+	_check(not center_mid.is_equal_approx(center_before), "Arrastar move a vista")
+	# Micro-movimento = clique, não arrasto.
+	var p2 := map_rect.get_center() + Vector2(0.0, 120.0)
+	var cb: Vector2 = fm.get("_view_center")
+	fm.call("_on_canvas_input", _mouse_button(p2, MOUSE_BUTTON_LEFT, true))
+	fm.call("_on_canvas_input", _mouse_move(p2 + Vector2(2.0, 0.0)))
+	fm.call("_on_canvas_input", _mouse_button(p2 + Vector2(2.0, 0.0), MOUSE_BUTTON_LEFT, false))
+	_check((fm.get("_view_center") as Vector2).is_equal_approx(cb),
+		"2 px de movimento é clique: o mapa não se move")
+	gps.clear()
+	# Não sai dos limites da cidade.
+	fm.call("_on_canvas_input", _mouse_button(start, MOUSE_BUTTON_LEFT, true))
+	fm.call("_on_canvas_input", _mouse_move(start + Vector2(9000.0, 9000.0)))
+	fm.call("_on_canvas_input", _mouse_button(start, MOUSE_BUTTON_LEFT, false))
+	fm.set("_inertia", Vector2.ZERO)
+	_check(_world.data.bounds().grow(0.01).has_point(fm.get("_view_center")),
+		"Arrastar longe não sai dos limites da cidade")
+
+	# --- Centralizar no jogador ----------------------------------------------
+	fm.call("handle_key", KEY_SPACE)
+	var ps: Vector2 = fm.call("_player_screen")
+	_check(ps.distance_to(map_rect.get_center()) < 2.0 and float(fm.get("_zoom")) > 3.0,
+		"Espaço centraliza no jogador mantendo o zoom (%.1f px do centro)"
+		% ps.distance_to(map_rect.get_center()))
+
+	# --- Cartão, hover e destino pelo cartão ---------------------------------
+	fm.call("handle_key", KEY_HOME)
+	var plaza_pos: Vector3 = _poi("Praça Norte")["pos"]
+	fm.call("_zoom_by", 8.0, map_rect.get_center())
+	fm.call("finish_zoom")
+	fm.set("_view_center", Vector2(plaza_pos.x, plaza_pos.z))
+	fm.call("_pan_screen", Vector2.ZERO)
+	var items: Array = fm.get("_draw_items")
+	var poi_item: Dictionary = {}
+	for it in items:
+		if not it.has("cluster") and map_rect.grow(-60.0).has_point(it["pos"]):
+			poi_item = it
+			break
+	_check(not poi_item.is_empty(), "Em zoom alto há um ícone individual para clicar")
+	if not poi_item.is_empty():
+		var ipos: Vector2 = poi_item["pos"]
+		fm.call("_on_canvas_input", _mouse_move(ipos + Vector2(3.0, 2.0)))
+		_check(not (fm.get("_hover") as Dictionary).is_empty(), "Passar o mouse destaca o ícone")
+		fm.call("_on_canvas_input", _mouse_move(ipos + Vector2(200.0, 150.0)))
+		_check((fm.get("_hover") as Dictionary).is_empty(), "Sair do ícone remove o destaque")
+		_click_at(fm, ipos)
+		for i in 3:
+			await process_frame
+		var card: Control = fm.find_child("Card", true, false)
+		var crect: Rect2 = fm.call("card_screen_rect")
+		_check(card.visible and crect.has_area(), "Clicar no ícone abre o cartão")
+		_check(map_rect.encloses(crect), "Cartão fica inteiro dentro do mapa")
+		_check(not crect.has_point(ipos), "Cartão não cobre o ícone")
+		var overlap := ""
+		var hr: Dictionary = fm.call("hud_rects")
+		for k in hr:
+			if (hr[k] as Rect2).has_area() and crect.intersects(hr[k]):
+				overlap = k
+		_check(overlap == "", "Cartão não cobre a HUD (%s)" % overlap)
+		var texts := PackedStringArray()
+		for l in card.find_children("*", "Label", true, false):
+			texts.append((l as Label).text)
+		var joined := "\n".join(texts)
+		_check(joined.contains(String((poi_item["poi"] as Dictionary)["name"]))
+				and joined.contains("min a pé") and joined.contains("CLIQUE PARA MARCAR O DESTINO"),
+			"Cartão mostra nome, distância/tempo e a chamada para marcar")
+		# Esc fecha o cartão primeiro.
+		_check(bool(fm.call("handle_cancel")) and not card.visible and fm.call("is_open"),
+			"Esc fecha só o cartão")
+		_check(not bool(fm.call("handle_cancel")), "Segundo Esc não encontra cartão (o HUD fecha o mapa)")
+		# Clicar no vazio fecha o cartão sem marcar destino.
+		_click_at(fm, ipos)
+		var empty_pos := ipos + Vector2(220.0, 160.0)
+		if not map_rect.grow(-20.0).has_point(empty_pos):
+			empty_pos = ipos - Vector2(220.0, 160.0)
+		_click_at(fm, empty_pos)
+		_check(not card.visible and not gps.is_active(), "Clique no vazio fecha o cartão sem marcar destino")
+		# Clicar no cartão (ou no ícone de novo) confirma o destino.
+		fm.call("select_poi", poi_item["poi"])
+		fm.call("_on_card_input", _mouse_button(Vector2(10, 10), MOUSE_BUTTON_LEFT, true))
+		await process_frame
+		_check(gps.is_active() and not card.visible, "Clicar no cartão marca o destino e fecha o cartão")
+		var rev: int = gps.revision
+		var pv: Dictionary = gps.preview(_player.global_position, _poi("Praça Norte"))
+		_check(gps.revision == rev and bool(pv["found"]) and float(pv["walk_seconds"]) > 0.0,
+			"preview() não altera a rota ativa")
+		gps.clear()
+		_click_at(fm, ipos)
+		_click_at(fm, ipos)
+		_check(gps.is_active(), "Clicar no ícone selecionado de novo marca o destino")
+
+	# --- Destino livre -------------------------------------------------------
+	gps.clear()
+	fm.call("handle_key", KEY_HOME)
+	var free_screen: Vector2 = fm.call("_world_to_screen", Vector2(-30.0, -30.0))
+	var near_icon := false
+	for r in fm.call("poi_screen_rects"):
+		if (r as Rect2).grow(10.0).has_point(free_screen):
+			near_icon = true
+	if near_icon:
+		free_screen = fm.call("_world_to_screen", Vector2(30.0, 30.0))
+	var is_land: bool = _world.data.is_land(fm.call("_screen_to_world", free_screen))
+	_click_at(fm, free_screen)
+	for i in 3:
+		await process_frame
+	_check(is_land and gps.is_active() and String(gps.route["target_name"]) == "Destino marcado",
+		"Clicar em terra livre marca um destino livre")
+	_check(String(gps.route.get("target_subtitle", "")).begins_with("perto da "),
+		"Destino livre é nomeado pela rua próxima (%s)" % String(gps.route.get("target_subtitle", "")))
+	var chip: Control = fm.find_child("DestinationChip", true, false)
+	_check(chip.visible, "Com destino, o chip aparece")
+	var chip_texts := PackedStringArray()
+	for l in chip.find_children("*", "Label", true, false):
+		chip_texts.append((l as Label).text)
+	_check(" ".join(chip_texts).contains("min a pé") and " ".join(chip_texts).contains("m"),
+		"Chip mostra distância e tempo a pé (%s)" % " | ".join(chip_texts))
+	_check(String(gps.route["target_name"]) != "" and bool(gps.route["active"]),
+		"Rota até a via mais próxima traçada")
+	var tpos: Vector3 = gps.route["target_pos"]
+	var rpts: PackedVector2Array = gps.route["points"]
+	var road_end := rpts[rpts.size() - 1]
+	_check(road_end.distance_to(Vector2(tpos.x, tpos.z)) <= 60.0
+			and _world.road_graph.road_name(_world.road_graph.nearest_road(road_end)) != "",
+		"A rota termina numa via")
+	# O pino acompanha o fim da rota na pista e o último trecho não é diagonal.
+	var dpath: PackedVector2Array = gps.display_path(_player.global_position)
+	var dpin: Vector2 = gps.destination_point(_player.global_position)
+	var last_seg := dpath[dpath.size() - 1] - dpath[dpath.size() - 2]
+	_check(dpin.is_equal_approx(dpath[dpath.size() - 1]),
+		"Pino do destino livre fica no fim da rota")
+	_check(absf(last_seg.x) < 0.05 or absf(last_seg.y) < 0.05,
+		"Último trecho até o destino livre segue a pista (sem diagonal: %s)" % str(last_seg))
+	var overlap_hud := _hud_overlap(fm.call("hud_rects"))
+	_check(overlap_hud == "", "Elementos da HUD não se sobrepõem (%s)" % overlap_hud)
+	# Novo clique substitui o destino.
+	var second_screen: Vector2 = fm.call("_world_to_screen", Vector2(30.0, -34.0))
+	_click_at(fm, second_screen)
+	var tpos2: Vector3 = gps.route["target_pos"]
+	_check(not Vector2(tpos2.x, tpos2.z).is_equal_approx(Vector2(tpos.x, tpos.z)),
+		"Novo clique substitui o destino anterior")
+	# Água: não cria nem muda destino.
+	var before_target: Vector3 = gps.route["target_pos"]
+	var marked: bool = fm.call("mark_free_destination", Vector2(5000.0, 5000.0))
+	_check(not marked and (gps.route["target_pos"] as Vector3) == before_target,
+		"Clicar na água não cria destino")
+	# Botão direito limpa.
+	_click_at(fm, free_screen, MOUSE_BUTTON_RIGHT)
+	await process_frame
+	_check(not gps.is_active() and not chip.visible, "Botão direito limpa destino, rota e chip")
+	var clears := [0]
+	fm.connect("route_cleared", func() -> void: clears[0] += 1)
+	_click_at(fm, free_screen, MOUSE_BUTTON_RIGHT)
+	_check(clears[0] == 0, "Botão direito sem destino não faz nada")
+
+	# --- Filtros ---------------------------------------------------------------
+	var chips := fm.find_child("Filters", true, false).find_children("Chip_*", "Button", true, false)
+	_check(chips.size() >= 1, "Há um chip de filtro por categoria (%d)" % chips.size())
+	if chips.size() >= 1:
+		var first := chips[0] as Button
+		var cat := String(first.name).trim_prefix("Chip_")
+		first.emit_signal("pressed")
+		var hid := true
+		for it in fm.get("_draw_items"):
+			if not it.has("cluster") and String(it["cat"]) == cat:
+				hid = false
+		_check(hid and (fm.call("hidden_categories") as Array).has(cat) and first.modulate.a < 1.0,
+			"Filtro esconde a categoria e escurece o chip")
+		var other := false
+		for it in fm.get("_draw_items"):
+			if not it.has("cluster") and String(it["cat"]) != cat:
+				other = true
+		_check(other or chips.size() == 1, "Outras categorias continuam visíveis")
+		first.emit_signal("pressed")
+		_check(not (fm.call("hidden_categories") as Array).has(cat), "Segundo clique mostra a categoria de novo")
+		first.emit_signal("pressed")
+		fm.call("close")
+		fm.call("open")
+		for i in 3:
+			await process_frame
+		_check((fm.call("hidden_categories") as Array).is_empty(), "Abrir o mapa restaura os filtros")
+
+	# --- Posicionamento do cartão perto das bordas ---------------------------
+	var area := Rect2(Vector2.ZERO, Vector2(1280, 720))
+	var csize := Vector2(260, 110)
+	var edge_ok := true
+	for ip in [Vector2(20, 20), Vector2(1260, 20), Vector2(20, 700), Vector2(1260, 700),
+			Vector2(640, 360), Vector2(1260, 360)]:
+		var r: Rect2 = FullMap.card_rect(ip, csize, area, [])
+		if not area.encloses(r) or r.has_point(ip):
+			edge_ok = false
+	_check(edge_ok, "card_rect mantém o cartão dentro da área e fora do ícone nas bordas")
+	_check(MapStyle.format_walk_time(310.0 / GpsRouter.WALK_SPEED) == "4 min a pé",
+		"310 m ≈ 4 min a pé")
+
+	# --- Resolução menor -------------------------------------------------------
+	fm.call("close")
+	await process_frame
+	fm.call("open")
+	for i in 4:
+		await process_frame
+	gps.set_destination(_player.global_position, _poi("Praça Norte"))
+	await _settle(6)
+	var o2 := _hud_overlap(fm.call("hud_rects"))
+	_check(o2 == "", "HUD sem sobreposição com rota ativa (%s)" % o2)
+	# Janela pequena (960×540): a HUD continua sem sobreposição.
+	fm.size = Vector2(960.0, 540.0)
+	fm.call("_recompute_layout")
+	await _settle(6)
+	var small_map: Rect2 = fm.get("_map_rect")
+	var o3 := _hud_overlap(fm.call("hud_rects"))
+	_check(small_map.size == Vector2(960.0, 540.0) and o3 == "",
+		"A 960×540 o mapa ocupa a janela e a HUD não se sobrepõe (%s)" % o3)
+	fm.set("_selected", {})
+	fm.call("select_poi", _poi("Praça Norte"))
+	await _settle(3)
+	var crect2: Rect2 = fm.call("card_screen_rect")
+	_check(small_map.encloses(crect2) or not crect2.has_area(),
+		"A 960×540 o cartão fica dentro do mapa")
+	fm.call("handle_cancel")
+	fm.size = Vector2(1280.0, 720.0)
+	fm.call("_recompute_layout")
+	gps.clear()
+	fm.call("close")
+	for i in 3:
+		await process_frame
 
 
 # ------------------------------------------ Ajustes após o teste em jogo ----

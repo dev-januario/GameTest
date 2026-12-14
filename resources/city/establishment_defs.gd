@@ -95,71 +95,65 @@ const FIXED_TARGET := {
 	"subway": 5, "train_station": 4,
 }
 
-## Ícones do mapa: cada GRUPO de categoria tem uma cor própria, para
-## identificação visual imediata na legenda e no mapa. A diferenciação fina
-## dentro do grupo continua sendo feita pela FORMA do ícone (ver PoiIcons).
-const ICON_COLOR := Color(0.62, 0.86, 1.00)
+## Ícones do mapa: cada categoria usa UMA das três cores de detalhe do tema (versões fortes, para o mapa claro)
+## (change `unify-ui-theme`), agrupadas por tipo de lugar: roxo = moda, beleza e
+## lazer; laranja = comida, combustível e comércio; azul claro = saúde,
+## transporte, serviços e natureza. A diferenciação fina continua sendo feita
+## pela FORMA do ícone (ver PoiIcons).
+const ICON_COLOR := UiTheme.SKY_STRONG
 
-## Cor por grupo semântico de categoria.
+## Cor por categoria (sempre um dos três acentos do tema).
 const CATEGORY_GROUP_COLOR := {
-	# Vestuário / moda — roxo
-	"clothing_casual": Color(0.55, 0.40, 0.85),
-	"clothing_sports": Color(0.55, 0.40, 0.85),
-	"luxury": Color(0.55, 0.40, 0.85),
-	"thrift": Color(0.55, 0.40, 0.85),
-	"beachwear": Color(0.55, 0.40, 0.85),
-	"pawnshop": Color(0.55, 0.40, 0.85),
-	"accessories": Color(0.55, 0.40, 0.85),
-	# Armas / segurança privada — grafite
-	"gun_shop": Color(0.35, 0.38, 0.45),
-	"gun_shop_premium": Color(0.35, 0.38, 0.45),
-	"hunting": Color(0.35, 0.38, 0.45),
-	# Beleza — rosa
-	"barber": Color(0.90, 0.45, 0.65),
-	"salon": Color(0.90, 0.45, 0.65),
-	"tattoo": Color(0.90, 0.45, 0.65),
-	# Saúde — vermelho
-	"pharmacy": Color(0.88, 0.25, 0.28),
-	"hospital": Color(0.88, 0.25, 0.28),
-	# Alimentação — laranja
-	"restaurant": Color(0.95, 0.55, 0.15),
-	"snack": Color(0.95, 0.55, 0.15),
-	"drive_thru": Color(0.95, 0.55, 0.15),
-	"bar": Color(0.95, 0.55, 0.15),
-	"pub": Color(0.95, 0.55, 0.15),
-	"liquor": Color(0.95, 0.55, 0.15),
-	# Mercado / conveniência — verde
-	"convenience": Color(0.25, 0.65, 0.40),
-	"supermarket": Color(0.25, 0.65, 0.40),
-	"grocery": Color(0.25, 0.65, 0.40),
-	# Combustível / automotivo — âmbar escuro
-	"fuel": Color(0.80, 0.60, 0.10),
-	"dealership": Color(0.80, 0.60, 0.10),
-	"mechanic": Color(0.80, 0.60, 0.10),
-	# Entretenimento / esporte — magenta
-	"gym": Color(0.85, 0.30, 0.60),
-	"fight_center": Color(0.85, 0.30, 0.60),
-	"nightclub": Color(0.85, 0.30, 0.60),
-	"adult_club": Color(0.85, 0.30, 0.60),
-	"amusement_park": Color(0.85, 0.30, 0.60),
-	"cinema": Color(0.85, 0.30, 0.60),
-	# Transporte / infraestrutura — azul
-	"airport": Color(0.20, 0.50, 0.90),
-	"heliport": Color(0.20, 0.50, 0.90),
-	"marina": Color(0.20, 0.50, 0.90),
-	"dock": Color(0.20, 0.50, 0.90),
-	"subway": Color(0.20, 0.50, 0.90),
-	"train_station": Color(0.20, 0.50, 0.90),
-	"bus_stop": Color(0.20, 0.50, 0.90),
-	# Serviços civis — azul-escuro
-	"bank": Color(0.15, 0.35, 0.70),
-	"jewelry": Color(0.15, 0.35, 0.70),
-	"police": Color(0.15, 0.35, 0.70),
-	# Natureza / lazer — verde-água
-	"beach": Color(0.15, 0.70, 0.70),
-	"waterfront_leisure": Color(0.15, 0.70, 0.70),
-	"swim_test_area": Color(0.15, 0.70, 0.70),
-	"park": Color(0.30, 0.70, 0.35),
+	# Moda, beleza e lazer — roxo
+	"clothing_casual": UiTheme.PURPLE_STRONG,
+	"clothing_sports": UiTheme.PURPLE_STRONG,
+	"luxury": UiTheme.PURPLE_STRONG,
+	"thrift": UiTheme.PURPLE_STRONG,
+	"beachwear": UiTheme.PURPLE_STRONG,
+	"pawnshop": UiTheme.PURPLE_STRONG,
+	"accessories": UiTheme.PURPLE_STRONG,
+	"barber": UiTheme.PURPLE_STRONG,
+	"salon": UiTheme.PURPLE_STRONG,
+	"tattoo": UiTheme.PURPLE_STRONG,
+	"gym": UiTheme.PURPLE_STRONG,
+	"fight_center": UiTheme.PURPLE_STRONG,
+	"nightclub": UiTheme.PURPLE_STRONG,
+	"adult_club": UiTheme.PURPLE_STRONG,
+	"amusement_park": UiTheme.PURPLE_STRONG,
+	"cinema": UiTheme.PURPLE_STRONG,
+	# Comida, combustível e comércio — laranja
+	"restaurant": UiTheme.ORANGE,
+	"snack": UiTheme.ORANGE,
+	"drive_thru": UiTheme.ORANGE,
+	"bar": UiTheme.ORANGE,
+	"pub": UiTheme.ORANGE,
+	"liquor": UiTheme.ORANGE,
+	"fuel": UiTheme.ORANGE,
+	"dealership": UiTheme.ORANGE,
+	"mechanic": UiTheme.ORANGE,
+	"convenience": UiTheme.ORANGE,
+	"supermarket": UiTheme.ORANGE,
+	"grocery": UiTheme.ORANGE,
+	"gun_shop": UiTheme.ORANGE,
+	"gun_shop_premium": UiTheme.ORANGE,
+	"hunting": UiTheme.ORANGE,
+	# Saúde, transporte, serviços e natureza — azul claro
+	"pharmacy": UiTheme.SKY_STRONG,
+	"hospital": UiTheme.SKY_STRONG,
+	"airport": UiTheme.SKY_STRONG,
+	"heliport": UiTheme.SKY_STRONG,
+	"marina": UiTheme.SKY_STRONG,
+	"dock": UiTheme.SKY_STRONG,
+	"subway": UiTheme.SKY_STRONG,
+	"train_station": UiTheme.SKY_STRONG,
+	"bus_stop": UiTheme.SKY_STRONG,
+	"bank": UiTheme.SKY_STRONG,
+	"jewelry": UiTheme.SKY_STRONG,
+	"police": UiTheme.SKY_STRONG,
+	"beach": UiTheme.SKY_STRONG,
+	"waterfront_leisure": UiTheme.SKY_STRONG,
+	"swim_test_area": UiTheme.SKY_STRONG,
+	"park": UiTheme.SKY_STRONG,
 }
 
 ## Afinidade categoria -> regiões preferidas (peso maior = mais provável).
