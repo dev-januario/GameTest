@@ -34,7 +34,7 @@ All of it must stay light enough for weak PCs.
   - the category filters become chips inside the block and filter both map and list;
   - clicking a place marks it as the destination and centres the map on it.
 - **Controls**: each row is a fixed-width dark key chip, a vertical bar and the action. The COMANDO/AÇÃO header row goes away.
-- **Arrival**: when the player reaches the marked point, the destination is cleared. Route and pin disappear from both maps and the HUD shows "Você chegou" for a few seconds.
+- **Arrival**: when the player reaches the marked point, the destination is cleared. Route and pin disappear from both maps and the HUD shows "Você chegou ao seu destino!" for a few seconds.
 - **Colour roles**:
   - blue = route and player;
   - red = destination (pin and its panel icon only);
@@ -63,7 +63,7 @@ None.
     - **LUGARES**: new block with search, list and embedded filters.
 - `map-waypoint`:
   - **DESTINO panel**: dark, with a red pin icon.
-  - **Arrival**: new rule that clears the destination and shows "Você chegou".
+  - **Arrival**: new rule that clears the destination and shows "Você chegou ao seu destino!".
 - `ui-theme`:
   - **Surfaces**: the map and its menu become dark.
   - **Colours**: red is added for the destination only, and the accent roles change.
@@ -77,7 +77,7 @@ None.
   - `scripts/map/minimap.gd`: route glow, new arrow.
   - `scripts/map/full_map.gd`: buildings and lane markings, dark column, LUGARES block, controls table, arrival.
   - `scripts/map/gps_router.gd`: arrival detection.
-  - `scripts/core/hud.gd`: "Você chegou" notice and destination clearing.
+  - `scripts/core/hud.gd`: "Você chegou ao seu destino!" notice and destination clearing.
 - **Tests**:
   - `tools/validate_maps.gd`: palette, column, LUGARES, controls table, markers.
   - `tools/validate_gps.gd`: arrival.

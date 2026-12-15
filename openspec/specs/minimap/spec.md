@@ -33,7 +33,7 @@ to a circle, darkened by a vignette or drawn outside the frame.
 ### Requirement: The minimap is seen tilted toward the horizon
 
 The minimap SHALL show the ground in perspective from behind and above the
-player, with the line of sight to the player about 35° above the ground (camera
+player, with the line of sight to the player about 28° above the ground (camera
 pitch at most 30°: a "horizon" view, not an aerial one), so streets ahead
 converge strongly toward the top of the frame. The player SHALL
 sit on the horizontal centre line in the lower third of the frame. Ground far

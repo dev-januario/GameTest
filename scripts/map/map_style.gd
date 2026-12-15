@@ -12,7 +12,7 @@ class_name MapStyle
 ## Os dois mapas leem SÓ daqui, para as cores nunca divergirem.
 
 # --- Áreas ----------------------------------------------------------------
-const LAND := Color("#1D2024")
+const LAND := UiTheme.MAP_LAND
 const BLOCK := Color("#2A2E33")
 const PARK := Color("#2E4A2B")
 const WATER := Color("#143A4A")
@@ -31,6 +31,8 @@ const RAILWAY := Color("#6A6F76")
 const MEDIAN_FILL := Color("#33502F")
 const MEDIAN_OUTLINE_M := 0.5
 ## Traços de faixa (mesmo sentido) e linha central (sentidos opostos).
+## Desligados: nem o minimapa nem o mapa grande desenham faixas.
+const LANE_MARKS_ON := false
 const LANE_DASH := Color(1.0, 1.0, 1.0, 0.70)
 const LANE_CENTRE := Color(1.0, 1.0, 1.0, 0.85)
 ## Opacos para o minimapa (malhas sem transparência): branco sobre o asfalto.

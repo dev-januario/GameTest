@@ -109,7 +109,8 @@ static func build(data: CityMapData, viewport: SubViewport) -> Node3D:
 	_build_sea_wall(data, root, mats)
 	_build_railways(data, root, mats)
 	_build_roads(data, root, mats)
-	_build_lane_marks(marks, root, mats)
+	if MapStyle.LANE_MARKS_ON:
+		_build_lane_marks(marks, root, mats)
 	return root
 
 

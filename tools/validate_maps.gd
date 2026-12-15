@@ -157,7 +157,7 @@ func _is_theme_color(c: Color) -> bool:
 			UiTheme.TEXT_MUTED, UiTheme.PURPLE, UiTheme.PURPLE_DEEP, UiTheme.ORANGE, UiTheme.SKY,
 			UiTheme.PAPER, UiTheme.INK, UiTheme.INK_MUTED, UiTheme.PAPER_LINE, UiTheme.PAPER_HOVER,
 			UiTheme.PURPLE_STRONG, UiTheme.PURPLE_STRONG_DEEP, UiTheme.SKY_STRONG,
-			UiTheme.RED, UiTheme.MAP_PANEL, UiTheme.MAP_PANEL_BORDER, UiTheme.CHIP, UiTheme.CHIP_BAR,
+			UiTheme.RED, UiTheme.MAP_PANEL, UiTheme.MAP_PANEL_BORDER, UiTheme.CHIP, UiTheme.CHIP_BAR, UiTheme.MAP_LAND,
 			Color(0.027, 0.027, 0.043), Color.WHITE, Color.BLACK]:
 		if rgb.is_equal_approx(Color((ok as Color).r, (ok as Color).g, (ok as Color).b, 1.0)):
 			return true
@@ -411,7 +411,7 @@ func _check_minimap_shape_and_camera() -> void:
 	var pitch := rad_to_deg(-cam.global_rotation.x)
 	var to_player := Vector3(_player.global_position.x, 0.0, _player.global_position.z) - cam.global_position
 	var view_angle := rad_to_deg(asin(-to_player.normalized().y))
-	_check(absf(view_angle - 35.0) <= 1.5 and pitch <= 30.0,
+	_check(absf(view_angle - 28.0) <= 1.5 and pitch <= 30.0,
 		"Câmera de horizonte: jogador visto a %.1f° do chão (inclinação %.1f°)" % [view_angle, pitch])
 	var ps: Vector2 = _minimap.call("player_screen")
 	_check(ps.y > sz.y * 2.0 / 3.0 and absf(ps.x - sz.x * 0.5) <= 4.0,
@@ -491,11 +491,12 @@ func _check_minimap_rotation() -> void:
 	_check(absf(_wrap(y2 - (y0 - PI * 0.5))) < 0.02
 			and absf(_wrap(cam.global_rotation.y - (cam_yaw0 - PI * 0.5))) < 0.02,
 		"Girar a câmera do jogo 90° gira o minimapa 90° (Δ = %.1f°)" % rad_to_deg(_wrap(y2 - y0)))
-	# O que estava à direita agora está à frente (para cima).
-	var ahead: Vector2 = _minimap.call("world_to_screen", p + Vector3(15.0, -0.1, 0.0), false)
+	# O que estava à direita agora está à frente (para cima). Com a vista rasa
+	# (20°) o chão encolhe na tela: 25 m dá cerca de 15 px acima do jogador.
+	var ahead: Vector2 = _minimap.call("world_to_screen", p + Vector3(25.0, -0.1, 0.0), false)
 	var ps: Vector2 = _minimap.call("player_screen")
 	_check(ahead != Vector2.INF and ahead.y < ps.y - 10.0 and absf(ahead.x - ps.x) < 6.0,
-		"Após girar, o chão a leste aparece à frente do jogador")
+		"Após girar, o chão a leste aparece à frente do jogador (ponto %s, jogador %s)" % [ahead, ps])
 
 
 func _check_minimap_zoom() -> void:
@@ -518,8 +519,8 @@ func _check_minimap_zoom() -> void:
 	_check(prev > 1.3, "Correndo 2 s, o minimapa mostra mais chão (zoom %.2f)" % prev)
 	_minimap.call("_update_camera")
 	var lane_node := _minimap.get_node("MinimapViewport").get_node_or_null("MinimapWorld/LaneDash") as Node3D
-	_check(lane_node != null and not lane_node.visible and not bool(_minimap.call("lane_marks_visible")),
-		"Correndo (zoom > %.1f), os traços de faixa somem do minimapa" % Minimap.LANE_HIDE_ZOOM)
+	_check(lane_node == null and not MapStyle.LANE_MARKS_ON,
+		"Sem traços de faixa no minimapa (desligados)")
 	_check(max_jump < 0.10,
 		"Zoom sobe de forma gradual (maior salto por quadro %.1f%%)" % (max_jump * 100.0))
 	_minimap.set("speed_override", 0.0)
@@ -528,7 +529,7 @@ func _check_minimap_zoom() -> void:
 	var z_back: float = _minimap.call("zoom_factor")
 	_check(z_back < 1.05, "Ao parar, o zoom volta (%.2f)" % z_back)
 	_minimap.call("_update_camera")
-	_check(lane_node != null and lane_node.visible, "Parado, os traços de faixa voltam")
+	_check(lane_node == null, "Parado, continua sem traços de faixa")
 	_minimap.set("speed_override", -1.0)
 	_minimap.set_process(true)
 	_check(not _minimap.has_method("cycle_zoom") and not _minimap.has_method("zoom_name"),
@@ -741,6 +742,7 @@ func _check_street_names_and_readout() -> void:
 		"Distância no canto superior esquerdo (%s)" % txt)
 	# Girando a câmera, os nomes nunca ficam de cabeça para baixo na tela.
 	var all_ok := true
+	var bad_names: Array = []
 	var flipped := false
 	var first_dir := {}
 	for k in 8:
@@ -756,12 +758,13 @@ func _check_street_names_and_readout() -> void:
 				continue
 			if (s1 - s0).normalized().x < -0.3:
 				all_ok = false
+				bad_names.append("%s k=%d dir_tela=%s" % [String(l["text"]), k, str((s1 - s0).normalized())])
 			var key := String(l["text"])
 			if first_dir.has(key) and (first_dir[key] as Vector2).dot(dir) < -0.9:
 				flipped = true
 			elif not first_dir.has(key):
 				first_dir[key] = dir
-	_check(all_ok, "Girando o mapa, nenhum nome fica de cabeça para baixo")
+	_check(all_ok, "Girando o mapa, nenhum nome fica de cabeça para baixo %s" % str(bad_names))
 	_check(flipped, "O nome vira 180° quando a câmera dá a volta")
 	gps.clear()
 
@@ -832,8 +835,8 @@ func _check_full_map() -> void:
 	var total_b := _world.data.buildings.size()
 	var drawn0: int = fm.get("buildings_drawn")
 	var lanes0: int = fm.get("lane_marks_drawn")
-	_check(drawn0 > 0 and drawn0 <= total_b and lanes0 > 0,
-		"Mapa completo desenha pegadas dos prédios (%d/%d) e traços de faixa (%d)" % [drawn0, total_b, lanes0])
+	_check(drawn0 > 0 and drawn0 <= total_b and lanes0 == 0,
+		"Mapa completo desenha pegadas dos prédios (%d/%d) e nenhum traço de faixa (%d)" % [drawn0, total_b, lanes0])
 	var vr: Rect2 = fm.call("view_world_rect")
 	var mk := MapMarkings.new()
 	mk.setup(_world.data)
@@ -1052,7 +1055,8 @@ func _check_full_map_interaction() -> void:
 			and ((row as Node).get_node("Action") as Label).get_theme_color("font_color") == UiTheme.TEXT
 	_check(chip_ok, "Chips escuros com texto branco; ações em branco")
 	var dark_ok := true
-	for bname in ["HeaderBlock", "DestinationPanel", "Places", "Controls"]:
+	# O cabeçalho não tem fundo (só o quadrado do ✕): não entra nesta checagem.
+	for bname in ["DestinationPanel", "Places", "Controls"]:
 		var blk := fm.find_child(bname, true, false) as PanelContainer
 		var bsb := blk.get_theme_stylebox("panel") as StyleBoxFlat if blk != null else null
 		dark_ok = dark_ok and bsb != null and bsb.bg_color == UiTheme.MAP_PANEL \
@@ -1351,7 +1355,7 @@ func _check_full_map_interaction() -> void:
 	fm.call("finish_zoom")
 	_check(fm.call("is_open") and is_equal_approx(float(fm.get("_zoom")), z_before)
 			and search.text.length() == 2,
-		"Digitando \"m\" e \"+\" na busca: o mapa fica aberto e o zoom não muda (%s)" % search.text)
+		"Digitando \"m\" e \"+\" na busca: o mapa fica aberto e o zoom não muda (texto '%s', foco em %s, busca visível %s)" % [search.text, root.get_viewport().gui_get_focus_owner(), search.is_visible_in_tree()])
 	var esc := InputEventAction.new()
 	esc.action = "ui_cancel"
 	esc.pressed = true
@@ -1465,12 +1469,15 @@ func _check_detail_tweaks() -> void:
 		var mmi := vp.get_node_or_null("MinimapWorld/" + lname) as MultiMeshInstance3D
 		var count := mmi.multimesh.instance_count if mmi != null and mmi.multimesh != null else 0
 		layer_info += "%s=%d " % [lname, count]
+		if lname.begins_with("Lane"):
+			layers_ok = layers_ok and count == 0
+			continue
 		layers_ok = layers_ok and count > 0
 		if mmi != null:
 			var mat := mmi.material_override as ShaderMaterial
 			layers_ok = layers_ok and mat != null and (mat.get_shader_parameter("albedo") as Color).is_equal_approx(
 				MinimapProxyBuilder.LAYER_COLOR[lname])
-	_check(layers_ok, "Minimapa: prédios planos e traços de faixa, 1 malha por camada (%s)" % layer_info)
+	_check(layers_ok, "Minimapa: prédios planos, 1 malha por camada e sem faixas (%s)" % layer_info)
 	var bmm := vp.get_node_or_null("MinimapWorld/Buildings") as MultiMeshInstance3D
 	var flat := true
 	if bmm != null:
@@ -1517,7 +1524,7 @@ func _check_detail_tweaks() -> void:
 		glo = glo.min(pt)
 		ghi = ghi.max(pt)
 	var gsize := ghi - glo
-	_check(gp.size() == 20 and gsize.x >= 18.0 and gsize.y < gsize.x * 0.95
+	_check(gp.size() == 20 and gsize.x >= 14.0 and gsize.y < gsize.x * 0.95
 			and is_equal_approx(gp[0].y, glo.y),
 		"Aviãozinho deitado no chão, em perspectiva (%.0f × %.0f px)" % [gsize.x, gsize.y])
 	# Olhando para a frente, as asas (atrás do nariz) ficam mais perto da câmera.
@@ -1671,7 +1678,7 @@ func _check(condition: bool, label: String) -> void:
 
 # ------------------------------------------------- Chegada ao destino ----
 # Change `restyle-map-gta-dark`: perto do pino, com o mapa fechado, o destino é
-# limpo e a HUD mostra "Você chegou" por 3 s.
+# limpo e a HUD mostra "Você chegou ao seu destino!" por 3 s.
 
 func _check_arrival() -> void:
 	var gps: GpsRouter = _hud.get("_gps")
@@ -1693,9 +1700,9 @@ func _check_arrival() -> void:
 	var fill := _minimap.get_node("MinimapViewport").get_node_or_null("RouteFill") as MeshInstance3D
 	var dp := fm.find_child("DestinationPanel", true, false) as Control
 	_check(not gps.is_active() and notice.visible
-			and ((notice.get_node("Text") as Label).text == "Você chegou")
+			and ((notice.get_node("Text") as Label).text == "Você chegou ao seu destino!")
 			and (fill == null or not fill.visible),
-		"Chegou: rota e pino somem dos mapas e a HUD mostra \"Você chegou\"")
+		"Chegou: rota e pino somem dos mapas e a HUD mostra \"Você chegou ao seu destino!\"")
 	fm.call("open")
 	await _settle(3)
 	_check(not dp.visible, "Depois de chegar, o painel DESTINO some")
@@ -1713,7 +1720,7 @@ func _check_arrival() -> void:
 	_check(near_active and not notice.visible, "Com o mapa aberto, um destino a 3 m não some")
 	fm.call("close")
 	await _hud_tick()
-	_check(not gps.is_active() and notice.visible, "Ao fechar o mapa, o destino a 3 m é limpo com \"Você chegou\"")
+	_check(not gps.is_active() and notice.visible, "Ao fechar o mapa, o destino a 3 m é limpo com \"Você chegou ao seu destino!\"")
 	# Novo destino depois de chegar: rota de novo e a chegada vale outra vez.
 	gps.set_destination(_player.global_position, _poi("Praça Sul"))
 	await _hud_tick()

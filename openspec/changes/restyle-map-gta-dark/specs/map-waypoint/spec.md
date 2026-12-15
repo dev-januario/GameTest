@@ -31,13 +31,13 @@ panel SHALL NOT show addresses, descriptions or other secondary text.
 When the player comes within 6 m of the destination point (the end of the drawn
 route) while the full map is closed, the destination SHALL be cleared: the route
 and the pin disappear from the minimap and the full map, the destination panel
-hides, and the HUD shows "Você chegou" for 3 seconds. This SHALL apply to places
+hides, and the HUD shows "Você chegou ao seu destino!" for 3 seconds. This SHALL apply to places
 and free destinations alike and SHALL happen once per destination.
 
 #### Scenario: Arrive at a place
 - **WHEN** a place is the destination and the player walks to within 6 m of its
   pin
-- **THEN** the route and pin disappear from both maps and "Você chegou" shows in
+- **THEN** the route and pin disappear from both maps and "Você chegou ao seu destino!" shows in
   the HUD for 3 seconds
 
 #### Scenario: Arrive at a free destination
@@ -51,7 +51,7 @@ and free destinations alike and SHALL happen once per destination.
 #### Scenario: Marked close to the player
 - **WHEN** the player marks a point 3 m away on the full map
 - **THEN** the route and pin stay visible while the map is open, and the
-  destination is cleared with "Você chegou" once the map closes
+  destination is cleared with "Você chegou ao seu destino!" once the map closes
 
 #### Scenario: New destination after arriving
 - **WHEN** the player has arrived and then marks a new destination

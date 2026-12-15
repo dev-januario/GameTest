@@ -23,7 +23,7 @@ The motivation is in `proposal.md` (Why) and the behaviour in the deltas under
   - `Controls`, a table with `Commands` / `Separator` / `Actions` columns and a
     header row.
 - **Arrival**: no logic exists. `GpsRouter.next_instruction()` only returns
-  the text "Você chegou". The HUD (`hud.gd`) owns the `GpsRouter`, polls it in
+  the text "Você chegou ao seu destino!". The HUD (`hud.gd`) owns the `GpsRouter`, polls it in
   `_update_gps_label()`, and clears it on `route_cleared`.
 - **Keyboard**: the HUD handles M and Esc in `_unhandled_input()`. A focused
   `LineEdit` consumes key events before that, so typing in a search field does
@@ -238,7 +238,7 @@ edge and width, each bar's x position, and each action's left edge.
 **HUD**, in `_update_gps_label()`:
 - when the full map is closed and `has_arrived` is true, it calls `_gps.clear()`,
   redraws the minimap and shows the toast;
-- the toast is a near-black HUD label with the text "Você chegou", hidden after
+- the toast is a near-black HUD label with the text "Você chegou ao seu destino!", hidden after
   3 s by a `Timer`.
 
 **Why the HUD**: it already owns the router and the map-open state, and the

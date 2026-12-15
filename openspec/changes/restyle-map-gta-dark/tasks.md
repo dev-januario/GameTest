@@ -31,7 +31,7 @@
 ## 6. Arrival
 
 - [x] 6.1 Add `ARRIVAL_RADIUS_M := 6.0` and `has_arrived(pos)` to `GpsRouter`, measured to `destination_point(pos)`. Verify with `validate_gps` tests: true at 5 m, false at 10 m, works for a place and a free destination.
-- [x] 6.2 In `hud.gd`, when the full map is closed and `has_arrived` is true, clear the GPS, refresh the minimap and show the "Você chegou" toast for 3 s. Skip the check while the full map is open. Verify with a test that moves the player to the pin and expects no active route, the toast visible and then hidden after 3 s; a destination marked 3 m away survives while the map is open and clears on close; and a new destination after arriving routes again.
+- [x] 6.2 In `hud.gd`, when the full map is closed and `has_arrived` is true, clear the GPS, refresh the minimap and show the "Você chegou ao seu destino!" toast for 3 s. Skip the check while the full map is open. Verify with a test that moves the player to the pin and expects no active route, the toast visible and then hidden after 3 s; a destination marked 3 m away survives while the map is open and clears on close; and a new destination after arriving routes again.
 
 ## 7. Documentation and integration
 

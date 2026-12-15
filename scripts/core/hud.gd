@@ -37,7 +37,7 @@ var _registry: PoiRegistry = null
 var _debug_visible: bool = true
 var _refresh_accum: float = 0.0
 var _map_ready: bool = false
-## Aviso de chegada ao destino ("Você chegou"), escondido após ARRIVAL_NOTICE_S.
+## Aviso de chegada ao destino ("Você chegou ao seu destino!"), escondido após ARRIVAL_NOTICE_S.
 const ARRIVAL_NOTICE_S := 3.0
 var _arrival_notice: PanelContainer = null
 var _arrival_timer: Timer = null
@@ -80,7 +80,7 @@ func _apply_theme() -> void:
 		l.add_theme_constant_override("outline_size", 4)
 
 
-## Aviso "Você chegou": painel preto com faixa azul, no alto e no centro.
+## Aviso "Você chegou ao seu destino!": painel preto com faixa azul, no alto e no centro.
 func _build_arrival_notice() -> void:
 	_arrival_notice = PanelContainer.new()
 	_arrival_notice.name = "ArrivalNotice"
@@ -90,7 +90,7 @@ func _build_arrival_notice() -> void:
 		UiTheme.accent_panel(UiTheme.SKY, "left", UiTheme.PANEL_OVERLAY, 18.0, 10.0, 4))
 	var l := Label.new()
 	l.name = "Text"
-	l.text = "Você chegou"
+	l.text = "Você chegou ao seu destino!"
 	l.add_theme_font_size_override("font_size", 22)
 	l.add_theme_color_override("font_color", UiTheme.TEXT)
 	_arrival_notice.add_child(l)

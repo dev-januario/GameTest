@@ -52,6 +52,8 @@ const MAP_PANEL_BORDER := Color(1.0, 1.0, 1.0, 0.10)
 ## Chip das teclas na lista de comandos e a barrinha vertical ao lado.
 const CHIP := Color("#2B2E37")
 const CHIP_BAR := Color("#8A90A0")
+## Chão do mapa (terra escura). A coluna lateral usa a mesma cor: sem degrau.
+const MAP_LAND := Color("#1D2024")
 
 
 ## Luminância relativa (WCAG) de uma cor sRGB.

@@ -469,11 +469,11 @@ Toda a interface usa **fundo preto** e cores de detalhe definidas em um só luga
 
 O mapa completo e o minimapa usam uma **cartografia escura e leve** (inspirada na
 vista de cima dos GTA, sem custo de imagem aérea): terra e quadras cinza-escuro, asfalto
-grafite com borda mais clara e **traços brancos de faixa** (linha central onde não há
-canteiro), **pegadas planas dos prédios** em cinza, parques e canteiros verde-escuro e
-água azul-petróleo. Nada de volume, sombra, árvore, calçada ou faixa de pedestre. Os
-traços e os prédios vêm de `scripts/map/map_markings.gd`, calculados uma vez e
-compartilhados pelos dois mapas; o minimapa os desenha como uma malha por camada e o
+grafite com borda mais clara, **pegadas planas dos prédios** em cinza, parques e canteiros
+verde-escuro e água azul-petróleo. Nada de volume, sombra, árvore, calçada, faixa de pedestre
+ou **traços de faixa** (desligados por `MapStyle.LANE_MARKS_ON = false`). Os prédios e as
+faixas vêm de `scripts/map/map_markings.gd`, calculados uma vez e compartilhados pelos dois
+mapas; o minimapa desenha os prédios como uma malha por camada e o
 mapa completo só os desenha com zoom suficiente e só o que está na tela. O contraste do
 texto sobre os painéis é verificado por teste (≥ 4,5:1).
 
@@ -519,7 +519,7 @@ cache. Não há multas nem perseguição: a contramão só é marcada na rota.
 
 **Chegada:** a menos de 6 m do pino (fim da rota desenhada), com o mapa completo
 fechado, o destino é limpo — rota e pino somem dos dois mapas e a HUD mostra
-**"Você chegou"** por 3 s. Um ponto marcado colado no jogador só é limpo quando o mapa
+**"Você chegou ao seu destino!"** por 3 s. Um ponto marcado colado no jogador só é limpo quando o mapa
 fecha.
 
 ---
@@ -528,7 +528,7 @@ fecha.
 
 `./run_tests.sh` executa dez suítes (todas headless, exceto a de oclusão); `tools/validate_gps.gd`
 cobre faixas, roteamento (alternativas, contramão, bloqueio, recálculo), a linha da rota,
-os traços de faixa e prédios do mapa e a chegada ao destino.
+os dados de faixa que alimentam a rota, os prédios do mapa e a chegada ao destino.
 
 | Suíte | O que valida |
 | --- | --- |

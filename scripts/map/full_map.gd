@@ -51,7 +51,7 @@ const HUD_LINE := UiTheme.MAP_PANEL_BORDER
 const HUD_ACCENT := UiTheme.ORANGE
 const HUD_INFO := UiTheme.SKY
 ## Fundo da coluna lateral (atrás dos blocos).
-const SIDE_BG := UiTheme.BLACK
+const SIDE_BG := UiTheme.MAP_LAND   # mesma cor do mapa: sem degrau entre o mapa e a coluna
 
 # --- Zoom / interação -------------------------------------------------------
 const ZOOM_MIN := 1.0
@@ -120,10 +120,9 @@ var _side_box: BoxContainer
 var _dest_panel: PanelContainer
 var _dest_dist: Label
 var _dest_time: Label
-var _top_right: HBoxContainer       # cabeçalho da coluna: zoom + fechar
-var _zoom_label: Label
+var _top_right: HBoxContainer       # cabeçalho da coluna: só o botão fechar
 var _close_btn: Button
-var _header: PanelContainer         # bloco do cabeçalho (zoom + fechar)
+var _header: PanelContainer         # bloco do cabeçalho (só fechar)
 var _filter_panel: Control          # chips de categoria (dentro de LUGARES)
 var _filter_flow: HFlowContainer
 var _places: PanelContainer         # bloco LUGARES
@@ -215,7 +214,7 @@ func _build_ui() -> void:
 	_canvas.mouse_exited.connect(_on_canvas_mouse_exited)
 	_clip.add_child(_canvas)
 
-	# Coluna lateral: cabeçalho (zoom/fechar), DESTINO, filtros e controles.
+	# Coluna lateral: cabeçalho (fechar), DESTINO, filtros e controles.
 	_side = PanelContainer.new()
 	_side.name = "SideColumn"
 	_side.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -300,7 +299,7 @@ func _build_title() -> void:
 	var sb := _box_style(HUD_BG, 16.0, 8.0)
 	sb.set_corner_radius_all(10)
 	sb.border_width_left = 4
-	sb.border_color = UiTheme.PURPLE
+	sb.border_color = UiTheme.SKY
 	_title_panel.add_theme_stylebox_override("panel", sb)
 	_title_label = _make_label("MAPA", 22, HUD_TEXT)
 	_title_panel.add_child(_title_label)
@@ -373,15 +372,14 @@ func _draw_search_icon(c: Control) -> void:
 
 func _build_top_right() -> void:
 	_header = _make_block("HeaderBlock")
+	# Sem retângulo de fundo: só o quadrado do ✕ aparece.
+	_header.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	_top_right = HBoxContainer.new()
 	_top_right.name = "Header"
 	_top_right.add_theme_constant_override("separation", 8)
+	_top_right.alignment = BoxContainer.ALIGNMENT_END
 	_top_right.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_header.add_child(_top_right)
-	_zoom_label = _make_label("1.0×", 15, HUD_TEXT)
-	_zoom_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_zoom_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_top_right.add_child(_zoom_label)
 	_close_btn = Button.new()
 	_close_btn.name = "CloseButton"
 	_close_btn.text = "✕"
@@ -389,8 +387,8 @@ func _build_top_right() -> void:
 	_close_btn.focus_mode = Control.FOCUS_NONE
 	_close_btn.custom_minimum_size = Vector2(36, 30)
 	_close_btn.add_theme_font_size_override("font_size", 16)
-	_close_btn.add_theme_color_override("font_color", HUD_TEXT)
-	_close_btn.add_theme_color_override("font_hover_color", UiTheme.PURPLE)
+	_close_btn.add_theme_color_override("font_color", UiTheme.RED)
+	_close_btn.add_theme_color_override("font_hover_color", UiTheme.RED)
 	for st in ["normal", "hover", "pressed", "focus"]:
 		var sb := _box_style(UiTheme.CHIP if st == "hover" else Color(0, 0, 0, 0), 8.0, 2.0)
 		sb.border_color = HUD_LINE
@@ -740,7 +738,6 @@ func _recompute_layout() -> void:
 	_side_box.vertical = not band
 	_filter_panel.visible = not band
 	# Faixa inferior estreita: o cabeçalho fica só com o ✕ e as margens encolhem.
-	_zoom_label.visible = not band
 	var pad := SIDE_PAD * (0.6 if band else 1.0)
 	var side_sb := _side.get_theme_stylebox("panel") as StyleBoxFlat
 	side_sb.content_margin_left = pad
@@ -902,7 +899,6 @@ func open() -> void:
 	_zoom = ZOOM_MIN
 	_zoom_target = ZOOM_MIN
 	_zoom_focus = Vector2.INF
-	_update_zoom_label()
 	_update_destination()
 	# O enquadramento depende do tamanho real da janela (o layout só existe
 	# depois que roda). Recalcula no próximo frame.
@@ -991,7 +987,6 @@ func _reset_view() -> void:
 	_view_span = _base_view_span()
 	_view_center = _island_center()
 	_clamp_view()
-	_update_zoom_label()
 	_rebuild_draw_items()
 	if _canvas != null:
 		_canvas.queue_redraw()
@@ -1039,7 +1034,6 @@ func _apply_zoom(new_zoom: float, focus: Vector2) -> void:
 	if has_focus:
 		_view_center = world_at_focus - (focus - _map_rect.get_center()) / maxf(0.0001, _px_per_m())
 	_clamp_view()
-	_update_zoom_label()
 	_rebuild_draw_items()
 	_canvas.queue_redraw()
 
@@ -1064,9 +1058,6 @@ func _center_on_player() -> void:
 	_canvas.queue_redraw()
 
 
-func _update_zoom_label() -> void:
-	if _zoom_label != null:
-		_zoom_label.text = "%.1f×" % _zoom
 
 
 ## Teclas do mapa aberto. Devolve true se tratou a tecla.
@@ -1382,7 +1373,7 @@ func _draw_buildings() -> void:
 func _draw_lane_marks() -> void:
 	lane_marks_drawn = 0
 	var ppm := _px_per_m()
-	if _marks == null or ppm < LANES_MIN_PX_PER_M:
+	if not MapStyle.LANE_MARKS_ON or _marks == null or ppm < LANES_MIN_PX_PER_M:
 		return
 	var view := view_world_rect().grow(4.0)
 	var width := clampf(ppm * 0.18, 1.0, 2.5)

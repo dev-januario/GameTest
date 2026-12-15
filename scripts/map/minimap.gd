@@ -25,14 +25,17 @@ class_name Minimap
 const MAP_SIZE := Vector2(288.0, 180.0)
 ## Resolução interna do SubViewport em relação ao tamanho na tela.
 const OVERSAMPLE := 2.0
-## Ângulo (acima do chão) da linha de visão da câmera até o jogador: ~35°, bem
+## Ângulo (acima do chão) da linha de visão da câmera até o jogador: 28°, bem
 ## "horizonte". A inclinação da câmera sai dele (camera_pitch_deg).
-const VIEW_ANGLE_DEG := 35.0
+const VIEW_ANGLE_DEG := 28.0
 const FOV_DEG := 34.0
+## Alcance (m no zoom 1,0) quando o topo do quadro já aponta para o horizonte:
+## sem isso o chão "infinito" faria a distância de corte virar negativa.
+const HORIZON_REACH_M := 400.0
 ## Altura (fração, de cima para baixo) em que o jogador aparece.
 const PLAYER_SCREEN_Y := 0.78
 ## Altura da câmera (m) no zoom 1,0 e zoom máximo pela velocidade.
-const BASE_HEIGHT := 50.0
+const BASE_HEIGHT := 30.0
 const ZOOM_MAX := 1.6
 const ZOOM_SPEED_LOW := 3.2
 const ZOOM_SPEED_HIGH := 6.5
@@ -51,7 +54,7 @@ const NORTH_DIST_M := 4.0
 const PLAYER_ICON_LENGTH := 24.0
 ## Aviãozinho deitado no chão (m de comprimento no zoom 1,0): sofre a mesma
 ## perspectiva do mapa.
-const PLAYER_ICON_M := 8.5
+const PLAYER_ICON_M := 4.0
 const PIN_RADIUS := 9.0
 ## Opacidade da IMAGEM do mapa (marcadores, textos e moldura ficam opacos).
 const MAP_OPACITY := 0.85
@@ -272,7 +275,9 @@ func zoom_factor() -> float:
 func view_reach() -> float:
 	var h := BASE_HEIGHT * _zoom
 	var top := deg_to_rad(camera_pitch_deg() - FOV_DEG * 0.5)
-	return h / tan(maxf(0.05, top))
+	if top <= 0.02:
+		return HORIZON_REACH_M * _zoom
+	return minf(h / tan(top), HORIZON_REACH_M * _zoom)
 
 
 ## Inclinação da câmera (graus para baixo) que põe o jogador em
@@ -440,7 +445,8 @@ func _update_camera() -> void:
 	# Horizonte: começa a dissolver um pouco depois do meio do caminho entre o
 	# jogador e a borda de cima e termina logo além dela.
 	var d_player := h / sin(dep)
-	var d_top := h / sin(pitch - half_fov)
+	var top_angle := pitch - half_fov
+	var d_top := minf(h / sin(top_angle), HORIZON_REACH_M * _zoom) if top_angle > 0.02 else HORIZON_REACH_M * _zoom
 	var fade_start := lerpf(d_player, d_top, 0.4)
 	var fade_end := d_top * 0.98
 	for m in _materials:
@@ -675,7 +681,13 @@ func _update_street_labels() -> void:
 		var read := d
 		var up := Vector2(read.y, -read.x)
 		var facing := up.dot(fwd)
-		if facing < -0.1 or (absf(facing) <= 0.1 and read.dot(fwd) < 0.0):
+		var right := Vector2(-fwd.y, fwd.x)
+		if absf(facing) <= 0.1:
+			# Via quase na direção da câmera: o texto lê da esquerda para a
+			# direita na tela (senão a inclinação deixa o nome de cabeça para baixo).
+			if read.dot(right) < 0.0:
+				read = -read
+		elif facing < 0.0:
 			read = -read
 		# Primeiro ponto livre (sem cruzamento nem jogador), mais perto do foco,
 		# em que o nome inteiro cabe dentro do quadro.

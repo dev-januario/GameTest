@@ -513,7 +513,7 @@ func next_instruction(from_position: Vector3) -> String:
 			best_i = i
 	var next_i := mini(best_i + 1, points.size() - 1)
 	if next_i == best_i:
-		return "Você chegou"
+		return "Você chegou ao seu destino!"
 	var heading := (points[next_i] - from).normalized()
 	var ahead := (points[mini(next_i + 1, points.size() - 1)] - points[next_i]).normalized()
 	if ahead.length_squared() < 0.01:
