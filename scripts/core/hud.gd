@@ -37,6 +37,10 @@ var _registry: PoiRegistry = null
 var _debug_visible: bool = true
 var _refresh_accum: float = 0.0
 var _map_ready: bool = false
+## Aviso de chegada ao destino ("Você chegou"), escondido após ARRIVAL_NOTICE_S.
+const ARRIVAL_NOTICE_S := 3.0
+var _arrival_notice: PanelContainer = null
+var _arrival_timer: Timer = null
 var _full_map: FullMap = null
 var _state: int = UiState.GAMEPLAY
 
@@ -48,6 +52,7 @@ func _ready() -> void:
 	_hint.text = "WASD mover · Shift correr · Ctrl agachar/afundar · Alt furtivo · Espaço pular/nadar · N dia/noite · T clima · L lua · G gráficos · M mapa/GPS · F1 debug"
 	_debug_panel.visible = _debug_visible
 	_gps_label.text = ""
+	_build_arrival_notice()
 	_build_full_map()
 	_attach_world()
 
@@ -73,6 +78,51 @@ func _apply_theme() -> void:
 	for l in [_gps_label, _clock_label, _hint]:
 		l.add_theme_color_override("font_outline_color", UiTheme.BLACK)
 		l.add_theme_constant_override("outline_size", 4)
+
+
+## Aviso "Você chegou": painel preto com faixa azul, no alto e no centro.
+func _build_arrival_notice() -> void:
+	_arrival_notice = PanelContainer.new()
+	_arrival_notice.name = "ArrivalNotice"
+	_arrival_notice.visible = false
+	_arrival_notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_arrival_notice.add_theme_stylebox_override("panel",
+		UiTheme.accent_panel(UiTheme.SKY, "left", UiTheme.PANEL_OVERLAY, 18.0, 10.0, 4))
+	var l := Label.new()
+	l.name = "Text"
+	l.text = "Você chegou"
+	l.add_theme_font_size_override("font_size", 22)
+	l.add_theme_color_override("font_color", UiTheme.TEXT)
+	_arrival_notice.add_child(l)
+	_arrival_notice.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_arrival_notice.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_arrival_notice.position.y = 72.0
+	_hud_root.add_child(_arrival_notice)
+	_arrival_timer = Timer.new()
+	_arrival_timer.name = "ArrivalTimer"
+	_arrival_timer.one_shot = true
+	_arrival_timer.wait_time = ARRIVAL_NOTICE_S
+	_arrival_timer.timeout.connect(func() -> void: _arrival_notice.visible = false)
+	add_child(_arrival_timer)
+
+
+## Chegou ao destino: limpa a rota (some dos dois mapas) e mostra o aviso.
+## Só com o mapa completo FECHADO — um ponto marcado colado no jogador não some
+## na frente dele enquanto o mapa está aberto.
+func _check_arrival() -> bool:
+	if _gps == null or _player == null or not _gps.is_active():
+		return false
+	if _full_map != null and _full_map.is_open():
+		return false
+	if not _gps.has_arrived(_player.global_position):
+		return false
+	_gps.clear()
+	if _minimap != null:
+		_minimap.refresh_now()
+	if _arrival_notice != null:
+		_arrival_notice.visible = true
+		_arrival_timer.start(ARRIVAL_NOTICE_S)
+	return true
 
 
 ## Cria o mapa completo como camada própria, oculto até a tecla M.
@@ -532,6 +582,7 @@ func _on_map_clear_route() -> void:
 func _update_gps_label() -> void:
 	if not _map_ready or _gps == null:
 		return
+	_check_arrival()
 	if not _gps.is_active():
 		_gps_label.text = "M — abrir mapa e definir destino"
 		return

@@ -2,49 +2,67 @@ extends RefCounted
 class_name MapStyle
 ## Estilo visual ÚNICO dos mapas (minimapa da HUD e mapa completo).
 ##
-## Paleta CLARA e limpa: terra cinza bem claro, quadras um pouco mais escuras,
-## verde suave para praças/parques, azul-claro para água e vias brancas com
-## contorno cinza-azulado. Rota roxa, destino laranja, jogador azul (cores de
-## `UiTheme`). Só o necessário para se localizar — sem calçada, faixa, árvore
-## ou mobiliário.
+## Cartografia ESCURA e leve (change `restyle-map-gta-dark`): terra e quadras
+## cinza-escuro, asfalto grafite com borda mais clara e traços brancos de faixa,
+## pegadas planas dos prédios em cinza, parques e canteiros verde-escuro, água
+## azul-petróleo. Símbolos de GPS: rota AZUL com brilho, pino VERMELHO, jogador
+## em seta arredondada BRANCA com brilho azul-claro. Tudo plano — sem volume,
+## sombra, árvore, calçada ou faixa de pedestre.
 ##
 ## Os dois mapas leem SÓ daqui, para as cores nunca divergirem.
 
 # --- Áreas ----------------------------------------------------------------
-const LAND := Color("#F2F3F5")
-const BLOCK := Color("#E3E5E9")
-const PARK := Color("#C9E7C1")
-const WATER := Color("#A9D3EC")
-const SAND := Color("#F3EBD3")
-const COAST_LINE := Color("#8FBBD6")
+const LAND := Color("#1D2024")
+const BLOCK := Color("#2A2E33")
+const PARK := Color("#2E4A2B")
+const WATER := Color("#143A4A")
+const SAND := Color("#4B4636")
+const COAST_LINE := Color("#2C5A6E")
+## Pegadas planas dos prédios (preenchimento e borda sutil).
+const BUILDING := Color("#42474E")
+const BUILDING_EDGE := Color("#585E66")
 
 # --- Vias -----------------------------------------------------------------
-const ROAD_FILL := Color("#FFFFFF")
-const ROAD_OUTLINE := Color("#C3CBD8")
-const RAILWAY := Color("#B4B8C0")
-## Canteiro central das avenidas (faixa verde clara com contorno da via).
-const MEDIAN_FILL := Color("#D9EAD3")
+const ROAD_FILL := Color("#36393E")
+## Borda da via: MAIS CLARA que o asfalto (separa a via da terra e das quadras).
+const ROAD_OUTLINE := Color("#5A5F66")
+const RAILWAY := Color("#6A6F76")
+## Canteiro central das avenidas (verde-escuro com a borda da via).
+const MEDIAN_FILL := Color("#33502F")
 const MEDIAN_OUTLINE_M := 0.5
+## Traços de faixa (mesmo sentido) e linha central (sentidos opostos).
+const LANE_DASH := Color(1.0, 1.0, 1.0, 0.70)
+const LANE_CENTRE := Color(1.0, 1.0, 1.0, 0.85)
+## Opacos para o minimapa (malhas sem transparência): branco sobre o asfalto.
+const LANE_DASH_OPAQUE := Color("#BFC0C2")
+const LANE_CENTRE_OPAQUE := Color("#DADBDC")
 
 # --- Rota, destino e jogador ----------------------------------------------
-const ROUTE := UiTheme.PURPLE_STRONG
-const ROUTE_OUTLINE := UiTheme.PURPLE_STRONG_DEEP
-## Pino do destino: laranja (ação).
-const DESTINATION := UiTheme.ORANGE
-## Jogador: azul com contorno branco (a rota é roxa).
-const PLAYER := UiTheme.SKY_STRONG
-const PLAYER_OUTLINE := Color(1, 1, 1)
-const HALO := Color(1.0, 1.0, 1.0, 0.55)
+## Rota: azul de GPS, com contorno mais fundo, brilho e um filete claro no meio.
+const ROUTE := Color("#2E9BFF")
+const ROUTE_OUTLINE := Color("#0B5FB8")
+const ROUTE_CORE := Color("#CDEBFF")
+## Brilho do mapa completo (translúcido) e do minimapa (opaco: azul a 35 % sobre a
+## terra, sem transparência nem ordenação).
+const ROUTE_GLOW := Color(0.18, 0.61, 1.0, 0.28)
+const ROUTE_GLOW_OPAQUE := Color("#234B71")
+## Pino do destino: vermelho (só o destino usa vermelho).
+const DESTINATION := UiTheme.RED
+## Jogador: seta branca com contorno e brilho azul-claro.
+const PLAYER := Color(1, 1, 1)
+const PLAYER_OUTLINE := UiTheme.SKY
+const PLAYER_GLOW := Color(UiTheme.SKY, 0.35)
+const HALO := Color(UiTheme.SKY, 0.16)
 
 # --- Texto, balões e moldura ----------------------------------------------
-const LABEL_TEXT := UiTheme.INK_MUTED
-const LABEL_HALO := Color(1.0, 1.0, 1.0, 0.9)
+const LABEL_TEXT := Color("#C8CDD5")
+const LABEL_HALO := Color(0.06, 0.07, 0.08, 0.9)
 ## Nome escrito sobre a via: cinza bem clarinho, sem caixa nem balão.
 const STREET_LABEL := Color("#A9B0BC")
 const FRAME_DARK := UiTheme.INK
 const FRAME_LIGHT := Color("#F2F3F5")
-const READOUT_TEXT := UiTheme.INK
-const READOUT_BG := Color(1.0, 1.0, 1.0, 0.82)
+const READOUT_TEXT := UiTheme.TEXT
+const READOUT_BG := UiTheme.MAP_PANEL
 
 ## Largura MÍNIMA das vias no mapa (m), por classe: garante a hierarquia
 ## (rodovia/arterial > avenida > rua > residencial/acesso) e que nenhuma rua
@@ -79,6 +97,31 @@ static func road_width(road_class: int) -> float:
 static func map_road_width(road: Dictionary) -> float:
 	var cls := int(road.get("class", CityTypes.RoadClass.STREET))
 	return maxf(road_width(cls), float(road.get("width", 0.0)))
+
+
+## Quebra uma polilinha em traços de `dash` m separados por `gap` m (conectores
+## tracejados da rota). Devolve Array[PackedVector2Array] de 2 pontos.
+static func dash_polylines(points: PackedVector2Array, dash: float, gap: float) -> Array:
+	var out: Array = []
+	var carry := 0.0          # distância já percorrida no ciclo traço+vão
+	for i in range(1, points.size()):
+		var a := points[i - 1]
+		var b := points[i]
+		var len := a.distance_to(b)
+		if len < 0.001:
+			continue
+		var d := (b - a) / len
+		var t := 0.0
+		while t < len:
+			var phase := fmod(carry + t, dash + gap)
+			if phase < dash:
+				var run := minf(dash - phase, len - t)
+				out.append(PackedVector2Array([a + d * t, a + d * (t + run)]))
+				t += run
+			else:
+				t += minf(dash + gap - phase, len - t)
+		carry = fmod(carry + len, dash + gap)
+	return out
 
 
 ## Espessura do contorno (m, de cada lado) para uma via de largura `width`.
@@ -125,10 +168,11 @@ static func pin_polygon(tip: Vector2, radius: float, segments: int = 28) -> Pack
 	return pts
 
 
-## Pino de destino: gota laranja com contorno branco, furo branco e sombra no chão.
+## Pino de destino: o pino de GPS padrão — gota VERMELHA com contorno branco,
+## furo branco e sombra no chão. Nunca um X nem laranja.
 static func draw_pin(canvas: CanvasItem, tip: Vector2, radius: float = 9.0) -> void:
 	canvas.draw_set_transform(tip, 0.0, Vector2(1.0, 0.38))
-	canvas.draw_circle(Vector2.ZERO, radius * 0.8, Color(0.0, 0.0, 0.0, 0.22))
+	canvas.draw_circle(Vector2.ZERO, radius * 0.8, Color(0.0, 0.0, 0.0, 0.35))
 	canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	var poly := pin_polygon(tip, radius)
 	var outline := poly.duplicate()
@@ -139,19 +183,54 @@ static func draw_pin(canvas: CanvasItem, tip: Vector2, radius: float = 9.0) -> v
 	canvas.draw_circle(head, radius * 0.42, Color(1, 1, 1))
 
 
-## Aviãozinho de papel visto de cima, SIMÉTRICO (espelhado no eixo
-## nariz–cauda): nariz, asa direita, entalhe da cauda, asa esquerda. Nariz para
-## cima, comprimento 1, centrado em (0, 0). O índice 0 é o nariz.
-const PLANE_TEMPLATE := [Vector2(0.0, -0.5), Vector2(0.40, 0.5), Vector2(0.0, 0.2),
-	Vector2(-0.40, 0.5)]
+## Seta de navegação (chevron) vista de cima, SIMÉTRICA no eixo nariz–cauda e
+## com os QUATRO cantos arredondados (nariz, asa direita, entalhe, asa
+## esquerda). Nariz para cima, comprimento 1, centrada em (0, 0).
+const PLANE_CORNERS := [Vector2(0.0, -0.5), Vector2(0.42, 0.5), Vector2(0.0, 0.22),
+	Vector2(-0.42, 0.5)]
+## Raio do arredondamento de cada canto (fração do comprimento).
+const PLANE_ROUND := [0.13, 0.11, 0.07, 0.11]
+## Pontos por canto (ímpar: o do meio é o vértice arredondado).
+const PLANE_CORNER_STEPS := 5
+## Índices no polígono: 0 = ponta do nariz (no eixo), asas e entalhe no meio de
+## cada arco.
+const PLANE_NOSE := 0
+const PLANE_RIGHT := 5
+const PLANE_NOTCH := 10
+const PLANE_LEFT := 15
 
 
 static func plane_template() -> PackedVector2Array:
-	return PackedVector2Array(PLANE_TEMPLATE)
+	var arcs: Array = []
+	var n := PLANE_CORNERS.size()
+	for i in n:
+		var c: Vector2 = PLANE_CORNERS[i]
+		var prev: Vector2 = PLANE_CORNERS[(i - 1 + n) % n]
+		var next: Vector2 = PLANE_CORNERS[(i + 1) % n]
+		var r: float = PLANE_ROUND[i]
+		var a := c + (prev - c).normalized() * r
+		var b := c + (next - c).normalized() * r
+		var arc := PackedVector2Array()
+		for k in PLANE_CORNER_STEPS:
+			var t := float(k) / float(PLANE_CORNER_STEPS - 1)
+			# Bézier quadrática a → (canto) → b: curva tangente às duas arestas.
+			arc.append(a * (1.0 - t) * (1.0 - t) + c * 2.0 * t * (1.0 - t) + b * t * t)
+		arcs.append(arc)
+	# Começa no MEIO do arco do nariz (índice 0 = ponta, no eixo).
+	var half := PLANE_CORNER_STEPS / 2
+	var out := PackedVector2Array()
+	for k in range(half, PLANE_CORNER_STEPS):
+		out.append((arcs[0] as PackedVector2Array)[k])
+	for i in range(1, n):
+		out.append_array(arcs[i])
+	for k in range(0, half):
+		out.append((arcs[0] as PackedVector2Array)[k])
+	out[0].x = 0.0
+	return out
 
 
-## Aviãozinho em tela: centrado em `center`, nariz apontando para `screen_dir`,
-## com `length` px de comprimento.
+## Seta em tela: centrada em `center`, nariz apontando para `screen_dir`, com
+## `length` px de comprimento.
 static func plane_polygon(center: Vector2, screen_dir: Vector2, length: float) -> PackedVector2Array:
 	var dir := screen_dir.normalized() if screen_dir.length() > 0.001 else Vector2.UP
 	var rot := Vector2.UP.angle_to(dir)
@@ -161,28 +240,38 @@ static func plane_polygon(center: Vector2, screen_dir: Vector2, length: float) -
 	return out
 
 
-## Marcador do jogador: aviãozinho azul claro com contorno branco e sombra suave,
-## apontando para `screen_dir` (frente do personagem na tela). Uma dobra central
-## mais clara dá a leitura de papel sem quebrar a simetria.
+## Marcador do jogador: seta arredondada branca com contorno e brilho azul-claro,
+## apontando para `screen_dir` (frente do personagem na tela).
 static func draw_player(canvas: CanvasItem, center: Vector2, screen_dir: Vector2,
 		length: float = 22.0) -> void:
 	draw_player_polygon(canvas, plane_polygon(center, screen_dir, length), length)
 
 
-## Desenha o aviãozinho a partir do polígono já posicionado na tela (nariz,
-## asa direita, cauda, asa esquerda) — o minimapa passa o polígono projetado no
-## chão, em perspectiva.
+## Desenha a seta a partir do polígono já posicionado na tela (ver índices
+## `PLANE_*`) — o minimapa passa o polígono projetado no chão, em perspectiva.
+## Camadas: brilho azul (polígono ampliado), sombra, contorno azul, branco.
 static func draw_player_polygon(canvas: CanvasItem, poly: PackedVector2Array,
 		length: float = 22.0) -> void:
+	if poly.size() < 3:
+		return
+	var centre := Vector2.ZERO
+	for p in poly:
+		centre += p
+	centre /= float(poly.size())
+	var glow := PackedVector2Array()
 	var shadow := PackedVector2Array()
 	for p in poly:
+		glow.append(centre + (p - centre) * 1.35)
 		shadow.append(p + Vector2(0.0, 1.6))
-	canvas.draw_colored_polygon(shadow, Color(0, 0, 0, 0.22))
+	canvas.draw_colored_polygon(glow, PLAYER_GLOW)
+	canvas.draw_colored_polygon(shadow, Color(0, 0, 0, 0.30))
 	var outline := poly.duplicate()
 	outline.append(poly[0])
-	canvas.draw_polyline(outline, PLAYER_OUTLINE, maxf(2.2, length * 0.11), true)
+	canvas.draw_polyline(outline, PLAYER_OUTLINE, maxf(2.2, length * 0.10), true)
 	canvas.draw_colored_polygon(poly, PLAYER)
-	canvas.draw_line(poly[0], poly[2], PLAYER.lightened(0.35), maxf(1.0, length * 0.05), true)
+	if poly.size() > PLANE_NOTCH:
+		canvas.draw_line(poly[PLANE_NOSE].lerp(poly[PLANE_NOTCH], 0.18), poly[PLANE_NOTCH],
+				Color(PLAYER_OUTLINE, 0.55), maxf(1.0, length * 0.05), true)
 
 
 # ------------------------------------------------------- Nomes de rua ----

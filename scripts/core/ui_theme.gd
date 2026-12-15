@@ -42,6 +42,16 @@ const SKY := Color("#6EC8FF")
 const PURPLE_STRONG := Color("#7B2FF7")
 const PURPLE_STRONG_DEEP := Color("#5A1BC4")
 const SKY_STRONG := Color("#0B74C9")
+## Vermelho: SÓ o destino (pino de GPS e o ícone do painel DESTINO).
+const RED := Color("#FF3B3B")
+
+# --- Mapa escuro (change `restyle-map-gta-dark`) --------------------------------
+## Painéis da coluna lateral do mapa: escuro translúcido com borda discreta.
+const MAP_PANEL := Color(0.071, 0.078, 0.102, 0.88)
+const MAP_PANEL_BORDER := Color(1.0, 1.0, 1.0, 0.10)
+## Chip das teclas na lista de comandos e a barrinha vertical ao lado.
+const CHIP := Color("#2B2E37")
+const CHIP_BAR := Color("#8A90A0")
 
 
 ## Luminância relativa (WCAG) de uma cor sRGB.

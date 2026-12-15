@@ -55,6 +55,11 @@ const PLAYER_ICON_M := 8.5
 const PIN_RADIUS := 9.0
 ## Opacidade da IMAGEM do mapa (marcadores, textos e moldura ficam opacos).
 const MAP_OPACITY := 0.85
+## Acima deste zoom (andando rápido) os traços de faixa somem: em baixa escala
+## viram ruído serrilhado.
+const LANE_HIDE_ZOOM := 1.3
+## Brilho da rota: fita opaca mais larga por baixo do contorno.
+const ROUTE_GLOW_FACTOR := 2.2
 ## Nomes de rua no chão: altura das letras (m), quantos no máximo e quão à
 ## frente do jogador procurar o ponto de cada nome.
 const LABEL_HEIGHT_M := 3.2
@@ -86,6 +91,8 @@ var _frame: Control
 var _materials: Array[ShaderMaterial] = []
 var _route_fill: MeshInstance3D
 var _route_outline: MeshInstance3D
+var _route_glow: MeshInstance3D
+var _lane_nodes: Array[Node3D] = []
 var _halo: MeshInstance3D
 var _label_pool: Array[Label3D] = []
 
@@ -193,7 +200,13 @@ func _build_world() -> void:
 	var proxy := MinimapProxyBuilder.build(_data, _viewport)
 	var mats: Array[ShaderMaterial] = proxy.get_meta(MinimapProxyBuilder.META_MATERIALS)
 	_materials = mats.duplicate()
+	_lane_nodes.clear()
+	for lname in ["LaneDash", "LaneCentre"]:
+		var ln := proxy.get_node_or_null(lname)
+		if ln is Node3D:
+			_lane_nodes.append(ln)
 
+	_route_glow = _make_layer_node("RouteGlow")
 	_route_outline = _make_layer_node("RouteOutline")
 	_route_fill = _make_layer_node("RouteFill")
 	_halo = _make_layer_node("Halo")
@@ -244,6 +257,11 @@ func inner_rect() -> Rect2:
 ## Yaw atual do mapa (o da câmera do jogo; 0 = olhando para −Z/norte).
 func camera_yaw() -> float:
 	return _yaw
+
+
+## Os traços de faixa estão visíveis (zoom baixo o bastante)?
+func lane_marks_visible() -> bool:
+	return _zoom <= LANE_HIDE_ZOOM
 
 
 func zoom_factor() -> float:
@@ -429,6 +447,9 @@ func _update_camera() -> void:
 		m.set_shader_parameter("fade_start", fade_start)
 		m.set_shader_parameter("fade_end", fade_end)
 	_camera.far = d_top * 4.0
+	var lanes_on := lane_marks_visible()
+	for ln in _lane_nodes:
+		ln.visible = lanes_on
 	if _halo != null:
 		var r := HALO_RADIUS_M * _zoom
 		_halo.global_transform = Transform3D(Basis.from_scale(Vector3(r, 1.0, r)), ground)
@@ -447,37 +468,63 @@ func _update_slow() -> void:
 
 
 ## Reconstrói a fita da rota só quando a rota muda ou o jogador se move: ela
-## sempre começa embaixo do jogador (caminho desenhado do GPS).
+## sempre começa embaixo do jogador (caminho desenhado do GPS). A linha sólida
+## corre na faixa; os conectores (jogador → pista, pista → porta) são tracejados.
 func _update_route_mesh() -> void:
 	if _route_fill == null:
 		return
 	var active := _gps != null and _gps.is_active()
 	var key := ""
-	var ahead := PackedVector2Array()
+	var polys: Array = []
 	if active:
-		ahead = _gps.display_path(_player_pos)
-		var q := ahead[0] if ahead.size() > 0 else Vector2.ZERO
-		key = "%d|%d|%d|%d" % [_gps.revision, ahead.size(), roundi(q.x * 2.0), roundi(q.y * 2.0)]
+		var parts := _gps.display_parts(_player_pos)
+		var lane: PackedVector2Array = parts["lane"]
+		if lane.size() >= 2:
+			polys.append(lane)
+		for k in ["start_connector", "end_connector"]:
+			polys.append_array(MapStyle.dash_polylines(parts[k], 3.0, 2.0))
+		var q := lane[0] if lane.size() > 0 else Vector2.ZERO
+		key = "%d|%d|%d|%d" % [_gps.revision, polys.size(), roundi(q.x * 2.0), roundi(q.y * 2.0)]
 	if key == _route_key:
 		return
 	_route_key = key
-	if not active or ahead.size() < 2:
+	if not active or polys.is_empty():
 		_route_fill.mesh = null
 		_route_outline.mesh = null
+		_route_glow.mesh = null
 		_route_fill.visible = false
 		_route_outline.visible = false
+		_route_glow.visible = false
 		return
 	route_rebuilds += 1
-	_route_fill.mesh = _ribbon_mesh(ahead, MapStyle.ROUTE_WIDTH_M)
-	_route_outline.mesh = _ribbon_mesh(ahead, MapStyle.ROUTE_WIDTH_M + MapStyle.ROUTE_OUTLINE_M * 2.0)
+	_route_fill.mesh = _multi_ribbon_mesh(polys, MapStyle.ROUTE_WIDTH_M)
+	_route_outline.mesh = _multi_ribbon_mesh(polys, MapStyle.ROUTE_WIDTH_M + MapStyle.ROUTE_OUTLINE_M * 2.0)
+	_route_glow.mesh = _multi_ribbon_mesh(polys, MapStyle.ROUTE_WIDTH_M * ROUTE_GLOW_FACTOR)
 	_route_fill.visible = true
 	_route_outline.visible = true
+	_route_glow.visible = true
 
 
 ## Fita plana no chão ao longo de uma polilinha (trechos + discos nas juntas).
 static func _ribbon_mesh(points: PackedVector2Array, width: float) -> ArrayMesh:
+	return _multi_ribbon_mesh([points], width)
+
+
+## Várias polilinhas numa malha só (linha da faixa + traços dos conectores).
+static func _multi_ribbon_mesh(polys: Array, width: float) -> ArrayMesh:
 	var verts := PackedVector3Array()
 	var half := width * 0.5
+	for points in polys:
+		_append_ribbon(verts, points, half)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
+static func _append_ribbon(verts: PackedVector3Array, points: PackedVector2Array, half: float) -> void:
 	for k in range(1, points.size()):
 		var a := points[k - 1]
 		var b := points[k]
@@ -499,12 +546,6 @@ static func _ribbon_mesh(points: PackedVector2Array, width: float) -> ArrayMesh:
 			verts.append_array([Vector3(p.x, 0, p.y),
 				Vector3(p.x + cos(t0) * half, 0, p.y + sin(t0) * half),
 				Vector3(p.x + cos(t1) * half, 0, p.y + sin(t1) * half)])
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = verts
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	return mesh
 
 
 static func _disc_mesh(radius: float, segments: int) -> ArrayMesh:

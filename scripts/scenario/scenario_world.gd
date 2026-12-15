@@ -188,6 +188,7 @@ func _build_data() -> CityMapData:
 		"one_way": false, "dir": Vector2.RIGHT, "name": "Avenida Principal",
 		"lanes": 6, "elevated": false, "bridge": false, "tunnel": false,
 		"viaduct": false, "ya": 0.0, "yb": 0.0,
+		"lane_layout": RoadLanes.scenario_avenue_layout(),
 	})
 	d.roads.append({
 		"id": 1, "a": Vector2(0.0, -ScenarioPlan.STREET_ASPHALT_END),
@@ -196,6 +197,7 @@ func _build_data() -> CityMapData:
 		"one_way": false, "dir": Vector2.DOWN, "name": "Rua Residencial",
 		"lanes": 4, "elevated": false, "bridge": false, "tunnel": false,
 		"viaduct": false, "ya": 0.0, "yb": 0.0,
+		"lane_layout": RoadLanes.scenario_street_layout(),
 	})
 
 	# --- Cruzamentos (nós do grafo) ---
@@ -222,6 +224,13 @@ func _build_data() -> CityMapData:
 		d.blocks.append({"id": bid, "rect": pr, "raw_rect": pr, "district": 0,
 			"park": true, "parking": false, "park_kind": "plaza", "roads": []})
 		bid += 1
+
+	# --- Prédios (pegadas planas para os mapas): casas e edifícios dos lotes ---
+	for lot in ScenarioPlan.lot_layout():
+		var kind := String(lot.get("kind", "house"))
+		d.buildings.append({"id": d.buildings.size(), "rect": ScenarioPlan.building_footprint(lot),
+			"height": 9.3 if kind == "building" else 3.0, "floors": 3 if kind == "building" else 1,
+			"district": 0, "kind": kind, "block_id": -1, "poi_id": -1})
 
 	# --- POIs (naturais, sem comércio): as duas praças de encerramento ---
 	d.pois.append({"id": 0, "category": "park", "name": "Praça Norte",

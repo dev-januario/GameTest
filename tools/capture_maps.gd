@@ -136,6 +136,31 @@ func _initialize() -> void:
 			for i in 6:
 				await process_frame
 			await _save_full("mapa_destino_livre")
+			# Curva à esquerda a partir da faixa externa: troca de faixa e curva na pista.
+			var gps2: GpsRouter = _hud.get("_gps")
+			gps2.set_destination(Vector3(-40.0, 0.1, 12.1), {"name": "Teste", "pos": Vector3(0.0, 0.0, -42.0)})
+			for i in 6:
+				await process_frame
+			await _save_full("mapa_rota_esquerda")
+			# LUGARES: busca filtrando a lista (sem acento/caixa).
+			var search := full_map.find_child("PlacesSearch", true, false) as LineEdit
+			if search != null:
+				search.text = "praca n"
+				search.text_changed.emit(search.text)
+				for i in 4:
+					await process_frame
+				await _save_full("mapa_lugares_busca")
+				search.text = ""
+				search.text_changed.emit(search.text)
+			# Janela pequena (coluna estreita) e muito pequena (faixa inferior).
+			for sz in [Vector2(800, 480), Vector2(600, 520)]:
+				full_map.size = sz
+				full_map.call("_recompute_layout")
+				for i in 6:
+					await process_frame
+				await _save_full("mapa_%dx%d" % [int(sz.x), int(sz.y)])
+			full_map.size = get_root().get_visible_rect().size
+			full_map.call("_recompute_layout")
 		full_map.call("close")
 	quit(0)
 

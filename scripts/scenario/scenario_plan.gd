@@ -237,6 +237,20 @@ static func house_frame(lot: Dictionary) -> Dictionary:
 	}
 
 
+## Pegada (retângulo no plano XZ) da casa ou do edifício de um lote — a mesma
+## largura/profundidade que o construtor usa (edifícios = 92 % do lote). As
+## frentes são alinhadas aos eixos, então a pegada é um Rect2.
+static func building_footprint(lot: Dictionary) -> Rect2:
+	var frame := house_frame(lot)
+	var scale := 0.92 if String(lot.get("kind", "")) == "building" else 1.0
+	var w := float(frame["width"]) * scale
+	var d := float(frame["depth"]) * scale
+	var front: Vector2 = lot["front"]
+	var size := Vector2(w, d) if absf(front.y) >= absf(front.x) else Vector2(d, w)
+	var c: Vector3 = frame["center"]
+	return Rect2(Vector2(c.x, c.z) - size * 0.5, size)
+
+
 ## Árvores do canteiro central (nas FAIXAS DE GRAMA, z = ±2,1).
 ##
 ## Antes as árvores ficavam em z = 0 — no meio da calçada central do canteiro

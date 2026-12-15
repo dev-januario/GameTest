@@ -17,7 +17,15 @@ var nodes: Array[Vector2] = []
 var adjacency: Array[Array] = []
 ## arestas completas: {from, to, road, len, cost, class}
 var edges: Array[Dictionary] = []
+## arestas CONTRA a mão (vias de mão única percorridas no sentido proibido):
+## mesma forma de `adjacency`, com "wrong": true. Só entram na busca de contramão.
+var adjacency_ww: Array[Array] = []
+## Sobe a cada mudança de disponibilidade de trecho (bloqueio/liberação).
+var blocked_revision: int = 0
+## Custo multiplicador de um trecho na contramão (a busca prefere o convencional).
+const WRONG_WAY_PENALTY := 3.0
 
+var _blocked: Dictionary = {}   # "via:sentido" -> true
 var _data: CityMapData
 ## road_id -> [índices de nós sobre aquela via]
 var _road_nodes: Dictionary = {}
@@ -27,6 +35,7 @@ func build(data: CityMapData) -> void:
 	_data = data
 	nodes.clear()
 	adjacency.clear()
+	adjacency_ww.clear()
 	edges.clear()
 
 	# Indexa os nós por via (evita varredura quadrática na construção).
@@ -55,6 +64,7 @@ func build(data: CityMapData) -> void:
 		index_by_pos[_key(pos)] = nodes.size()
 		nodes.append(pos)
 		adjacency.append([])
+		adjacency_ww.append([])
 
 	for node in data.intersections:
 		var from_pos: Vector2 = node["pos"]
@@ -122,27 +132,80 @@ func _add_edge(from_idx: int, to_idx: int, road: Dictionary) -> void:
 
 	if allowed_forward:
 		_register(from_idx, to_idx, road, length, cost, cls)
+	else:
+		_register(from_idx, to_idx, road, length, cost, cls, true)
 	if allowed_backward:
 		_register(to_idx, from_idx, road, length, cost, cls)
+	else:
+		_register(to_idx, from_idx, road, length, cost, cls, true)
 
 
 func _register(from_idx: int, to_idx: int, road: Dictionary, length: float,
-		cost: float, cls: int) -> void:
-	var edge := {
+		cost: float, cls: int, wrong: bool = false) -> void:
+	var forward := ((road["b"] as Vector2) - (road["a"] as Vector2)).dot(
+		nodes[to_idx] - nodes[from_idx]) >= 0.0
+	var entry := {
+		"to": to_idx,
+		"road": int(road["id"]),
+		"cost": cost,
+		"len": length,
+		"dir": 1 if forward else -1,
+		"wrong": wrong,
+	}
+	if wrong:
+		adjacency_ww[from_idx].append(entry)
+		return
+	edges.append({
 		"from": from_idx,
 		"to": to_idx,
 		"road": int(road["id"]),
 		"len": length,
 		"cost": cost,
 		"class": cls,
-	}
-	edges.append(edge)
-	adjacency[from_idx].append({
-		"to": to_idx,
-		"road": int(road["id"]),
-		"cost": cost,
-		"len": length,
 	})
+	adjacency[from_idx].append(entry)
+
+
+## Bloqueia (ou libera) um trecho: `dir_sign` = +1 só a→b, -1 só b→a, 0 os dois.
+func set_road_blocked(road_id: int, blocked: bool, dir_sign: int = 0) -> void:
+	var signs: Array = [1, -1] if dir_sign == 0 else [dir_sign]
+	for sgn in signs:
+		var key := "%d:%d" % [road_id, int(sgn)]
+		if blocked:
+			_blocked[key] = true
+		else:
+			_blocked.erase(key)
+	blocked_revision += 1
+
+
+func is_blocked(road_id: int, dir_sign: int) -> bool:
+	return _blocked.has("%d:%d" % [road_id, dir_sign])
+
+
+func map_data() -> CityMapData:
+	return _data
+
+
+## Ir de `from` a `to` ao longo da via é CONTRA a mão (via de mão única)?
+func leg_is_wrong(road_id: int, from: Vector2, to: Vector2) -> bool:
+	if _data == null or road_id < 0:
+		return false
+	var road := _road_by_id(road_id)
+	if road.is_empty() or not bool(road.get("one_way", false)):
+		return false
+	var dir: Vector2 = road.get("dir", Vector2.ZERO)
+	return (to - from).dot(dir) < -0.01
+
+
+## O trecho from→to da via está bloqueado nesse sentido?
+func is_leg_blocked(road_id: int, from: Vector2, to: Vector2) -> bool:
+	if _blocked.is_empty() or road_id < 0 or _data == null or from.distance_to(to) < 0.01:
+		return false
+	var road := _road_by_id(road_id)
+	if road.is_empty():
+		return false
+	var fwd := ((road["b"] as Vector2) - (road["a"] as Vector2)).dot(to - from) >= 0.0
+	return is_blocked(road_id, 1 if fwd else -1)
 
 
 # ------------------------------------------------------------ Consultas -----
@@ -167,11 +230,16 @@ func node_position(index: int) -> Vector2:
 
 ## A* com heurística de distância/velocidade máxima (admissível).
 ## Devolve {"found": bool, "path": Array[int], "cost": float}.
-func find_path(start_idx: int, goal_idx: int) -> Dictionary:
+##
+## `allow_wrong_way` liga as arestas contra a mão (custo × WRONG_WAY_PENALTY);
+## trechos bloqueados nunca são usados. O resultado inclui "hops": uma entrada
+## {from, to, road, wrong} por aresta do caminho.
+func find_path(start_idx: int, goal_idx: int, allow_wrong_way: bool = false) -> Dictionary:
 	if start_idx < 0 or goal_idx < 0 or nodes.is_empty():
-		return {"found": false, "path": [], "cost": INF}
+		return {"found": false, "path": [], "cost": INF, "hops": []}
 	if start_idx == goal_idx:
-		return {"found": true, "path": [start_idx], "cost": 0.0}
+		return {"found": true, "path": [start_idx], "cost": 0.0, "hops": []}
+	var came_edge := {}
 
 	var count := nodes.size()
 	var open := [start_idx]
@@ -193,23 +261,38 @@ func find_path(start_idx: int, goal_idx: int) -> Dictionary:
 				best_i = i
 		var current: int = open[best_i]
 		if current == goal_idx:
-			return {"found": true, "path": _reconstruct(came_from, current),
+			var path := _reconstruct(came_from, current)
+			var hops: Array = []
+			for i in range(1, path.size()):
+				var e: Dictionary = came_edge[path[i]]
+				hops.append({"from": path[i - 1], "to": path[i], "road": int(e["road"]),
+					"wrong": bool(e["wrong"])})
+			return {"found": true, "path": path, "hops": hops,
 				"cost": float(g_score.get(current, INF))}
 		open.remove_at(best_i)
 		closed[current] = true
 
-		for edge in adjacency[current]:
+		var out_edges: Array = adjacency[current]
+		if allow_wrong_way and not adjacency_ww[current].is_empty():
+			out_edges = out_edges + adjacency_ww[current]
+		for edge in out_edges:
 			var neighbor := int(edge["to"])
 			if closed.has(neighbor):
 				continue
-			var tentative := float(g_score.get(current, INF)) + float(edge["cost"])
+			if not _blocked.is_empty() and is_blocked(int(edge["road"]), int(edge["dir"])):
+				continue
+			var step := float(edge["cost"])
+			if bool(edge["wrong"]):
+				step *= WRONG_WAY_PENALTY
+			var tentative := float(g_score.get(current, INF)) + step
 			if tentative < float(g_score.get(neighbor, INF)):
+				came_edge[neighbor] = edge
 				came_from[neighbor] = current
 				g_score[neighbor] = tentative
 				f_score[neighbor] = tentative + _heuristic(neighbor, goal_idx)
 				if not open.has(neighbor):
 					open.append(neighbor)
-	return {"found": false, "path": [], "cost": INF}
+	return {"found": false, "path": [], "cost": INF, "hops": []}
 
 
 func _heuristic(a: int, b: int) -> float:

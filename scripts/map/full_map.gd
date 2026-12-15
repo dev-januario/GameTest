@@ -18,8 +18,8 @@ class_name FullMap
 ##   - botão direito limpa o destino; passar o mouse destaca o ícone;
 ##   - chips de categoria filtram os ícones (substituem a legenda).
 ## Teclas: +/− zoom, Home enquadra a cidade, espaço/C centraliza no jogador.
-## A HUD flutuante (título, chip do destino, zoom/fechar, filtros, dicas, escala)
-## ocupa só os cantos e nunca se sobrepõe.
+## O mapa tem VIEWPORT próprio ao lado de uma coluna reservada (DESTINO, filtros,
+## controles, zoom/fechar); sobre o mapa ficam só o bairro, a escala e o cartão.
 ##
 ## O mapa NÃO altera o mouse nem congela o jogador: emite `opened`/`closed` e a
 ## HUD (única autoridade de entrada) aplica o estado. Ver scripts/core/hud.gd.
@@ -42,14 +42,16 @@ const ROUTE_COLOR := MapStyle.ROUTE
 const PLAYER_COLOR := MapStyle.PLAYER
 const SELECT_COLOR := UiTheme.ORANGE
 
-# --- Paleta da HUD flutuante (painéis claros com acentos) ---------------------
-const HUD_BG := Color(UiTheme.PAPER, 0.95)
-const HUD_TEXT := UiTheme.INK
-const HUD_MUTED := UiTheme.INK_MUTED
-const HUD_LINE := UiTheme.PAPER_LINE
-## Ação/destaque (seleção, chamada do cartão): laranja. Informação: azul.
+# --- Paleta da interface do mapa (painéis escuros translúcidos) ----------------
+const HUD_BG := UiTheme.MAP_PANEL
+const HUD_TEXT := UiTheme.TEXT
+const HUD_MUTED := UiTheme.TEXT_MUTED
+const HUD_LINE := UiTheme.MAP_PANEL_BORDER
+## Ação/destaque (seleção, chamada do cartão, distâncias da lista): laranja.
 const HUD_ACCENT := UiTheme.ORANGE
-const HUD_INFO := UiTheme.SKY_STRONG
+const HUD_INFO := UiTheme.SKY
+## Fundo da coluna lateral (atrás dos blocos).
+const SIDE_BG := UiTheme.BLACK
 
 # --- Zoom / interação -------------------------------------------------------
 const ZOOM_MIN := 1.0
@@ -71,27 +73,65 @@ const CLUSTER_MAX_ZOOM := 3.0     # acima disto, sempre mostra ícones individua
 
 const HUD_MARGIN := 16.0
 const CARD_GAP := 18.0
+## Coluna lateral reservada: largura normal, estreita (< NARROW_BELOW px de
+## janela) e, abaixo de BAND_BELOW px, uma faixa sob o mapa com BAND_H de altura.
+const SIDE_W := 264.0
+const SIDE_W_NARROW := 232.0
+const NARROW_BELOW := 900.0
+const BAND_BELOW := 640.0
+const BAND_H := 196.0
+const SIDE_PAD := 12.0
+## Tabela de controles: largura do botão de comando e altura de cada linha.
+const KEY_W := 84.0
+const ROW_H := 24.0
+## Faixa inferior (janela estreita): chips mais estreitos e LUGARES mais largo.
+const KEY_W_BAND := 66.0
+const PLACES_MIN_W_BAND := 176.0
+const KEY_BG := UiTheme.CHIP
+## Lista de LUGARES: no máximo N linhas; recalcula se o jogador andar > 5 m.
+const PLACES_MAX := 50
+const PLACES_MOVE_M := 5.0
+const PLACES_CHECK_S := 0.5
+## Zoom mínimo ao escolher um lugar da lista (para poder centralizar nele).
+const PLACE_FOCUS_ZOOM := 2.5
+## Pegadas dos prédios só a partir desta escala (px por metro), e só as da tela.
+const BUILDINGS_MIN_PX_PER_M := 1.2
+## Traços de faixa só a partir desta escala (px por metro).
+const LANES_MIN_PX_PER_M := 1.5
 
 var _data: CityMapData
 var _registry: PoiRegistry
 var _gps: GpsRouter
 var _player: Node3D
+var _marks: MapMarkings
+## Prédios desenhados no último quadro (diagnóstico/testes).
+var buildings_drawn: int = 0
+## Traços de faixa desenhados no último quadro (diagnóstico/testes).
+var lane_marks_drawn: int = 0
 
 # Nós da interface.
+var _clip: Control                  # viewport do mapa: recorta o desenho à área cartográfica
 var _canvas: Control
 var _hud: Control
 var _title_panel: PanelContainer
 var _title_label: Label
-var _dest_chip: PanelContainer
-var _chip_title: Label
-var _chip_dist: Label
-var _chip_time: Label
-var _top_right: HBoxContainer
+var _side: PanelContainer           # coluna lateral reservada (ou faixa inferior)
+var _side_box: BoxContainer
+var _dest_panel: PanelContainer
+var _dest_dist: Label
+var _dest_time: Label
+var _top_right: HBoxContainer       # cabeçalho da coluna: zoom + fechar
 var _zoom_label: Label
 var _close_btn: Button
-var _filter_panel: VBoxContainer
+var _header: PanelContainer         # bloco do cabeçalho (zoom + fechar)
+var _filter_panel: Control          # chips de categoria (dentro de LUGARES)
 var _filter_flow: HFlowContainer
-var _hint_bar: PanelContainer
+var _places: PanelContainer         # bloco LUGARES
+var _search: LineEdit
+var _places_list: VBoxContainer
+var _places_pos: Vector3 = Vector3.INF
+var _places_accum: float = 0.0
+var _controls: PanelContainer
 var _card: PanelContainer
 var _card_cat: Label
 var _card_title: Label
@@ -128,6 +168,8 @@ func setup(data: CityMapData, registry: PoiRegistry, gps: GpsRouter, player: Nod
 	_registry = registry
 	_gps = gps
 	_player = player
+	_marks = MapMarkings.new()
+	_marks.setup(data, gps.lanes() if gps != null else null)
 	_refresh_title()
 	if _filter_flow != null:
 		_build_filters()
@@ -157,17 +199,45 @@ func _fit_to_viewport() -> void:
 # --------------------------------------------------------------- Construção
 
 func _build_ui() -> void:
-	# Camada do mapa: ocupa a tela inteira e recebe a entrada.
+	# Viewport do mapa: recorta o desenho à área cartográfica. O canvas dentro
+	# dele usa coordenadas da tela inteira (a origem é compensada em
+	# `_recompute_layout`), então a projeção e a entrada não mudam.
+	_clip = Control.new()
+	_clip.name = "MapViewport"
+	_clip.clip_contents = true
+	_clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_clip)
 	_canvas = Control.new()
 	_canvas.name = "Canvas"
-	_canvas.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_canvas.mouse_filter = Control.MOUSE_FILTER_STOP
 	_canvas.draw.connect(_draw_map)
 	_canvas.gui_input.connect(_on_canvas_input)
 	_canvas.mouse_exited.connect(_on_canvas_mouse_exited)
-	add_child(_canvas)
+	_clip.add_child(_canvas)
 
-	# Camada da HUD: só os elementos clicáveis capturam o mouse.
+	# Coluna lateral: cabeçalho (zoom/fechar), DESTINO, filtros e controles.
+	_side = PanelContainer.new()
+	_side.name = "SideColumn"
+	_side.mouse_filter = Control.MOUSE_FILTER_STOP
+	var side_sb := StyleBoxFlat.new()
+	side_sb.bg_color = SIDE_BG
+	side_sb.border_width_left = 1
+	side_sb.border_width_top = 1
+	side_sb.border_color = HUD_LINE
+	side_sb.content_margin_left = SIDE_PAD
+	side_sb.content_margin_right = SIDE_PAD
+	side_sb.content_margin_top = SIDE_PAD
+	side_sb.content_margin_bottom = SIDE_PAD
+	_side.add_theme_stylebox_override("panel", side_sb)
+	add_child(_side)
+	_side_box = BoxContainer.new()
+	_side_box.name = "SideBox"
+	_side_box.vertical = true
+	_side_box.add_theme_constant_override("separation", 8)
+	_side_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_side.add_child(_side_box)
+
+	# Camada da HUD sobre o mapa: só o nome do bairro e o cartão.
 	_hud = Control.new()
 	_hud.name = "Hud"
 	_hud.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -175,10 +245,10 @@ func _build_ui() -> void:
 	add_child(_hud)
 
 	_build_title()
-	_build_dest_chip()
 	_build_top_right()
-	_build_filter_panel()
-	_build_hint_bar()
+	_build_dest_panel()
+	_build_places()
+	_build_controls()
 	_build_card()
 
 
@@ -186,6 +256,7 @@ static func _box_style(bg: Color, margin_h: float = 14.0, margin_v: float = 8.0)
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg
 	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(8)
 	sb.border_color = HUD_LINE
 	sb.content_margin_left = margin_h
 	sb.content_margin_right = margin_h
@@ -203,20 +274,23 @@ static func _make_label(text: String, font_size: int, color: Color) -> Label:
 	return l
 
 
-## Ancora `c` num canto/borda da HUD; cresce para dentro a partir da âncora.
-func _anchor_hud(c: Control, ax: float, ay: float, off_x: float, off_y: float) -> void:
-	c.anchor_left = ax
-	c.anchor_right = ax
-	c.anchor_top = ay
-	c.anchor_bottom = ay
-	c.offset_left = off_x
-	c.offset_right = off_x
-	c.offset_top = off_y
-	c.offset_bottom = off_y
-	c.grow_horizontal = (Control.GROW_DIRECTION_END if ax < 0.25
-		else (Control.GROW_DIRECTION_BEGIN if ax > 0.75 else Control.GROW_DIRECTION_BOTH))
-	c.grow_vertical = (Control.GROW_DIRECTION_END if ay < 0.5 else Control.GROW_DIRECTION_BEGIN)
-	_hud.add_child(c)
+## Bloco da coluna lateral: escuro translúcido, cantos de 12 px, borda
+## discreta e margens iguais. TODOS os blocos usam este estilo e a largura da
+## coluna (mesma borda esquerda e direita).
+static func _block_style() -> StyleBoxFlat:
+	var sb := _box_style(HUD_BG, 12.0, 8.0)
+	sb.set_corner_radius_all(12)
+	return sb
+
+
+func _make_block(node_name: String) -> PanelContainer:
+	var p := PanelContainer.new()
+	p.name = node_name
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	p.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	p.add_theme_stylebox_override("panel", _block_style())
+	return p
 
 
 func _build_title() -> void:
@@ -224,85 +298,165 @@ func _build_title() -> void:
 	_title_panel.name = "Title"
 	_title_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var sb := _box_style(HUD_BG, 16.0, 8.0)
+	sb.set_corner_radius_all(10)
 	sb.border_width_left = 4
-	sb.border_color = UiTheme.PURPLE_STRONG
+	sb.border_color = UiTheme.PURPLE
 	_title_panel.add_theme_stylebox_override("panel", sb)
 	_title_label = _make_label("MAPA", 22, HUD_TEXT)
 	_title_panel.add_child(_title_label)
-	_anchor_hud(_title_panel, 0.0, 0.0, HUD_MARGIN, HUD_MARGIN)
+	_hud.add_child(_title_panel)   # posicionado em `_recompute_layout` (canto do mapa)
 
 
-func _build_dest_chip() -> void:
-	_dest_chip = PanelContainer.new()
-	_dest_chip.name = "DestinationChip"
-	_dest_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_dest_chip.visible = false
-	var sb := _box_style(HUD_BG, 16.0, 7.0)
-	sb.border_width_bottom = 3
-	sb.border_color = MapStyle.ROUTE
-	_dest_chip.add_theme_stylebox_override("panel", sb)
+## Painel DESTINO: título, pino vermelho, distância em roxo, tempo com ícone azul.
+func _build_dest_panel() -> void:
+	_dest_panel = _make_block("DestinationPanel")
+	_dest_panel.visible = false
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 0)
+	col.add_theme_constant_override("separation", 4)
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_dest_chip.add_child(col)
-	_chip_title = _make_label("DESTINO GPS", 11, HUD_MUTED)
-	_chip_title.clip_text = true
-	_chip_title.custom_minimum_size = Vector2(310, 0)
-	col.add_child(_chip_title)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 10)
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.add_child(row)
-	_chip_dist = _make_label("", 22, HUD_INFO)
-	row.add_child(_chip_dist)
-	_chip_time = _make_label("", 13, HUD_MUTED)
-	_chip_time.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	row.add_child(_chip_time)
-	_anchor_hud(_dest_chip, 0.5, 0.0, 0.0, HUD_MARGIN)
+	_dest_panel.add_child(col)
+	var title := _make_label("DESTINO", 12, HUD_MUTED)
+	title.name = "DestinationTitle"
+	col.add_child(title)
+	var row1 := HBoxContainer.new()
+	row1.add_theme_constant_override("separation", 8)
+	row1.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(row1)
+	row1.add_child(_icon_control("PinIcon", Vector2(22, 30), _draw_pin_icon))
+	_dest_dist = _make_label("", 30, UiTheme.PURPLE)
+	_dest_dist.name = "DestinationDistance"
+	row1.add_child(_dest_dist)
+	var row2 := HBoxContainer.new()
+	row2.add_theme_constant_override("separation", 8)
+	row2.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(row2)
+	row2.add_child(_icon_control("WalkIcon", Vector2(22, 24), _draw_walk_icon))
+	_dest_time = _make_label("", 14, HUD_TEXT)
+	_dest_time.name = "DestinationTime"
+	row2.add_child(_dest_time)
+	_side_box.add_child(_dest_panel)
+
+
+func _icon_control(node_name: String, min_size: Vector2, painter: Callable) -> Control:
+	var c := Control.new()
+	c.name = node_name
+	c.custom_minimum_size = min_size
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	c.draw.connect(func() -> void: painter.call(c))
+	return c
+
+
+## Ícone de localização (o pino vermelho do destino).
+func _draw_pin_icon(c: Control) -> void:
+	var poly := PackedVector2Array([Vector2(11, 28), Vector2(3, 14), Vector2(19, 14)])
+	c.draw_circle(Vector2(11, 10), 8.0, MapStyle.DESTINATION)
+	c.draw_colored_polygon(poly, MapStyle.DESTINATION)
+	c.draw_circle(Vector2(11, 10), 3.2, Color(1, 1, 1))
+
+
+## Ícone de caminhada (azul-claro, cor do jogador).
+func _draw_walk_icon(c: Control) -> void:
+	var col := MapStyle.PLAYER_OUTLINE
+	c.draw_circle(Vector2(12, 4.5), 3.2, col)
+	c.draw_line(Vector2(12, 8), Vector2(11, 15), col, 2.6, true)
+	c.draw_line(Vector2(11, 15), Vector2(7, 22), col, 2.6, true)
+	c.draw_line(Vector2(11, 15), Vector2(16, 21), col, 2.6, true)
+	c.draw_line(Vector2(12, 9.5), Vector2(7, 13), col, 2.4, true)
+	c.draw_line(Vector2(12, 9.5), Vector2(17, 13), col, 2.4, true)
+
+
+## Ícone de lupa (campo de busca).
+func _draw_search_icon(c: Control) -> void:
+	c.draw_arc(Vector2(8, 8), 5.5, 0.0, TAU, 20, HUD_MUTED, 1.8, true)
+	c.draw_line(Vector2(12, 12), Vector2(17, 17), HUD_MUTED, 2.2, true)
 
 
 func _build_top_right() -> void:
+	_header = _make_block("HeaderBlock")
 	_top_right = HBoxContainer.new()
-	_top_right.name = "TopRight"
+	_top_right.name = "Header"
 	_top_right.add_theme_constant_override("separation", 8)
 	_top_right.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var zp := PanelContainer.new()
-	zp.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	zp.add_theme_stylebox_override("panel", _box_style(HUD_BG, 14.0, 8.0))
+	_header.add_child(_top_right)
 	_zoom_label = _make_label("1.0×", 15, HUD_TEXT)
-	_zoom_label.custom_minimum_size = Vector2(40, 0)
-	_zoom_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	zp.add_child(_zoom_label)
-	_top_right.add_child(zp)
+	_zoom_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_zoom_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_top_right.add_child(_zoom_label)
 	_close_btn = Button.new()
 	_close_btn.name = "CloseButton"
 	_close_btn.text = "✕"
 	_close_btn.tooltip_text = "Fechar (M)"
 	_close_btn.focus_mode = Control.FOCUS_NONE
-	_close_btn.custom_minimum_size = Vector2(44, 0)
-	_close_btn.add_theme_font_size_override("font_size", 18)
+	_close_btn.custom_minimum_size = Vector2(36, 30)
+	_close_btn.add_theme_font_size_override("font_size", 16)
 	_close_btn.add_theme_color_override("font_color", HUD_TEXT)
-	_close_btn.add_theme_color_override("font_hover_color", UiTheme.PURPLE_STRONG)
+	_close_btn.add_theme_color_override("font_hover_color", UiTheme.PURPLE)
 	for st in ["normal", "hover", "pressed", "focus"]:
-		_close_btn.add_theme_stylebox_override(st, _box_style(
-			UiTheme.PAPER_HOVER if st == "hover" else HUD_BG, 10.0, 6.0))
+		var sb := _box_style(UiTheme.CHIP if st == "hover" else Color(0, 0, 0, 0), 8.0, 2.0)
+		sb.border_color = HUD_LINE
+		_close_btn.add_theme_stylebox_override(st, sb)
 	_close_btn.pressed.connect(close)
 	_top_right.add_child(_close_btn)
-	_anchor_hud(_top_right, 1.0, 0.0, -HUD_MARGIN, HUD_MARGIN)
+	_side_box.add_child(_header)
 
 
-func _build_filter_panel() -> void:
+## Bloco LUGARES: título, busca, chips de categoria (filtram mapa E lista) e a
+## lista dos lugares do mais perto ao mais longe. Clicar num lugar marca o
+## destino e centraliza o mapa nele.
+func _build_places() -> void:
+	_places = _make_block("Places")
+	_places.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_places.size_flags_stretch_ratio = 1.4
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 8)
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_places.add_child(col)
+	var title := _make_label("LUGARES", 16, HUD_TEXT)
+	title.name = "PlacesTitle"
+	col.add_child(title)
+	_search = LineEdit.new()
+	_search.name = "PlacesSearch"
+	_search.placeholder_text = "Pesquisar…"
+	_search.clear_button_enabled = true
+	_search.custom_minimum_size = Vector2(0, 32)
+	_search.add_theme_font_size_override("font_size", 13)
+	_search.add_theme_color_override("font_color", HUD_TEXT)
+	_search.add_theme_color_override("font_placeholder_color", HUD_MUTED)
+	_search.add_theme_color_override("caret_color", HUD_TEXT)
+	for st in ["normal", "focus", "read_only"]:
+		var sb := _box_style(Color(0, 0, 0, 0.35), 30.0, 4.0)
+		sb.content_margin_left = 30.0
+		sb.border_color = UiTheme.PURPLE if st == "focus" else HUD_LINE
+		_search.add_theme_stylebox_override(st, sb)
+	var lens := _icon_control("SearchIcon", Vector2(18, 18), _draw_search_icon)
+	lens.position = Vector2(8, 7)
+	_search.add_child(lens)
+	_search.text_changed.connect(func(_t: String) -> void: _refresh_places())
+	col.add_child(_search)
+	# Chips de categoria (os antigos filtros), escondidos na faixa inferior.
 	_filter_panel = VBoxContainer.new()
 	_filter_panel.name = "Filters"
-	_filter_panel.add_theme_constant_override("separation", 6)
 	_filter_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_filter_panel.add_child(_make_label("FILTRAR NO MAPA", 11, HUD_MUTED))
+	col.add_child(_filter_panel)
 	_filter_flow = HFlowContainer.new()
 	_filter_flow.add_theme_constant_override("h_separation", 6)
 	_filter_flow.add_theme_constant_override("v_separation", 6)
+	_filter_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_filter_flow.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_filter_panel.add_child(_filter_flow)
-	_anchor_hud(_filter_panel, 0.0, 1.0, HUD_MARGIN, -HUD_MARGIN)
+	var scroll := ScrollContainer.new()
+	scroll.name = "PlacesScroll"
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.custom_minimum_size = Vector2(0, 0)
+	col.add_child(scroll)
+	_places_list = VBoxContainer.new()
+	_places_list.name = "PlacesList"
+	_places_list.add_theme_constant_override("separation", 2)
+	_places_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_places_list.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	scroll.add_child(_places_list)
+	_side_box.add_child(_places)
 	_build_filters()
 
 
@@ -321,27 +475,29 @@ func _build_filters() -> void:
 		chip.tooltip_text = EstablishmentDefs.description(cat)
 		chip.focus_mode = Control.FOCUS_NONE
 		chip.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		chip.custom_minimum_size = Vector2(0, 36)
-		chip.add_theme_font_size_override("font_size", 13)
+		chip.custom_minimum_size = Vector2(0, 30)
+		chip.add_theme_font_size_override("font_size", 12)
 		chip.add_theme_color_override("font_color", HUD_TEXT)
 		chip.add_theme_color_override("font_hover_color", HUD_TEXT)
 		chip.add_theme_color_override("font_pressed_color", HUD_TEXT)
 		for st in ["normal", "hover", "pressed", "focus"]:
-			var sb := _box_style(UiTheme.PAPER_HOVER if st == "hover" else HUD_BG, 12.0, 6.0)
-			sb.content_margin_left = 38.0
+			var sb := _box_style(UiTheme.CHIP if st == "hover" else Color(0, 0, 0, 0.30), 10.0, 4.0)
+			sb.set_corner_radius_all(15)
+			sb.content_margin_left = 32.0
 			chip.add_theme_stylebox_override(st, sb)
 		var icon := Control.new()
 		icon.custom_minimum_size = Vector2(22, 22)
-		icon.position = Vector2(8, 7)
+		icon.position = Vector2(6, 4)
 		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var cat_copy: String = cat
 		icon.draw.connect(func() -> void:
-			PoiIcons.draw_badge(icon, cat_copy, Vector2(11, 11), 9.0,
+			PoiIcons.draw_badge(icon, cat_copy, Vector2(11, 11), 8.5,
 				EstablishmentDefs.icon_color(cat_copy)))
 		chip.add_child(icon)
 		chip.pressed.connect(toggle_category.bind(cat_copy))
 		_filter_flow.add_child(chip)
 	_sync_filter_chips()
+	_refresh_places()
 	_recompute_layout.call_deferred()
 
 
@@ -353,29 +509,186 @@ func _sync_filter_chips() -> void:
 		(chip as Control).modulate = Color(1, 1, 1, 0.42 if _hidden.has(cat) else 1.0)
 
 
-func _build_hint_bar() -> void:
-	_hint_bar = PanelContainer.new()
-	_hint_bar.name = "Hints"
-	_hint_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_hint_bar.add_theme_stylebox_override("panel", _box_style(HUD_BG, 10.0, 6.0))
+## Texto sem acentos e em minúsculas (busca de lugares).
+const _FOLD := {"á": "a", "à": "a", "â": "a", "ã": "a", "ä": "a", "é": "e", "è": "e",
+	"ê": "e", "ë": "e", "í": "i", "ì": "i", "î": "i", "ï": "i", "ó": "o", "ò": "o",
+	"ô": "o", "õ": "o", "ö": "o", "ú": "u", "ù": "u", "û": "u", "ü": "u", "ç": "c",
+	"ñ": "n"}
+
+
+static func fold_text(text: String) -> String:
+	var t := text.to_lower()
+	for k in _FOLD:
+		t = t.replace(k, _FOLD[k])
+	return t
+
+
+## Lugares da lista, na ordem mostrada: categorias visíveis, nome contendo a
+## busca (sem acento/caixa), do mais perto ao mais longe, até PLACES_MAX.
+func places_listed() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if _registry == null:
+		return out
+	var query := fold_text(_search.text.strip_edges()) if _search != null else ""
+	for poi in _registry.sorted_by_distance(_player_pos3(), _registry.count()):
+		if _hidden.has(String(poi.get("category", ""))):
+			continue
+		if query != "" and not fold_text(_registry.label_for(poi)).contains(query) \
+				and not fold_text(String(poi.get("name", ""))).contains(query):
+			continue
+		out.append(poi)
+		if out.size() >= PLACES_MAX:
+			break
+	return out
+
+
+## Reconstrói as linhas da lista de LUGARES.
+func _refresh_places() -> void:
+	if _places_list == null:
+		return
+	_places_pos = _player_pos3()
+	_places_accum = 0.0
+	for child in _places_list.get_children():
+		_places_list.remove_child(child)
+		child.queue_free()
+	var items := places_listed()
+	if items.is_empty():
+		var none := _make_label("Nenhum lugar encontrado", 13, HUD_MUTED)
+		none.name = "PlacesEmpty"
+		_places_list.add_child(none)
+		return
+	for poi in items:
+		_places_list.add_child(_place_row(poi))
+
+
+func _place_row(poi: Dictionary) -> Button:
+	var row := Button.new()
+	row.name = "Place_%d" % int(poi.get("id", -1))
+	row.focus_mode = Control.FOCUS_NONE
+	row.flat = false
+	row.custom_minimum_size = Vector2(0, 34)
+	row.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	for st in ["normal", "hover", "pressed", "focus"]:
+		var sb := _box_style(UiTheme.CHIP if st == "hover" else Color(0, 0, 0, 0), 6.0, 2.0)
+		sb.set_border_width_all(0)
+		row.add_theme_stylebox_override(st, sb)
+	var box := HBoxContainer.new()
+	box.set_anchors_preset(Control.PRESET_FULL_RECT)
+	box.offset_left = 6.0
+	box.offset_right = -6.0
+	box.add_theme_constant_override("separation", 8)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(box)
+	var cat := String(poi.get("category", ""))
+	var icon := Control.new()
+	icon.custom_minimum_size = Vector2(22, 22)
+	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon.draw.connect(func() -> void:
+		PoiIcons.draw_badge(icon, cat, Vector2(11, 11), 8.5, EstablishmentDefs.icon_color(cat)))
+	box.add_child(icon)
+	var name_l := _make_label(String(poi.get("name", _registry.label_for(poi))), 14, HUD_TEXT)
+	name_l.name = "Name"
+	name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_l.clip_text = true
+	name_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	name_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	name_l.size_flags_vertical = Control.SIZE_FILL
+	box.add_child(name_l)
+	var dot := _make_label("•", 14, HUD_ACCENT)
+	dot.name = "Dot"
+	dot.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	dot.size_flags_vertical = Control.SIZE_FILL
+	box.add_child(dot)
+	var p3: Vector3 = poi["pos"]
+	var here := _player_pos3()
+	var dist := Vector2(p3.x - here.x, p3.z - here.z).length()
+	var dist_l := _make_label(MapStyle.format_distance(dist), 13, HUD_MUTED)
+	dist_l.name = "Distance"
+	dist_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	dist_l.size_flags_vertical = Control.SIZE_FILL
+	box.add_child(dist_l)
+	row.pressed.connect(choose_place.bind(poi))
+	return row
+
+
+## Escolhe um lugar da lista: vira o destino, o mapa centraliza nele e o cartão
+## abre (como marcar pelo cartão).
+func choose_place(poi: Dictionary) -> void:
+	if _search != null and _search.has_focus():
+		_search.release_focus()
+	var p3: Vector3 = poi["pos"]
+	_inertia = Vector2.ZERO
+	# Com a cidade inteira à vista não há como centralizar: aproxima antes.
+	if _zoom < PLACE_FOCUS_ZOOM:
+		_zoom_target = PLACE_FOCUS_ZOOM
+		_apply_zoom(PLACE_FOCUS_ZOOM, Vector2.INF)
+	_view_center = Vector2(p3.x, p3.z)
+	_clamp_view()
+	destination_requested.emit(poi)
+	select_poi(poi)
+	_update_destination()
+	_rebuild_draw_items()
+	if _canvas != null:
+		_canvas.queue_redraw()
+
+
+## O campo de busca está com o foco (teclas vão para ele, não para o mapa)?
+func search_has_focus() -> bool:
+	return _search != null and _search.has_focus()
+
+
+## Lista de comandos: cada linha é um chip escuro de largura fixa (tecla), uma
+## barrinha vertical e a ação em branco. Sem cabeçalho.
+func _build_controls() -> void:
+	_controls = _make_block("Controls")
+	var col := VBoxContainer.new()
+	col.name = "Rows"
+	col.add_theme_constant_override("separation", 6)
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_controls.add_child(col)
+	for pair in [["CLIQUE", "Marcar destino"], ["DIREITO", "Limpar destino"],
+			["SCROLL", "Zoom"], ["ARRASTAR", "Mover mapa"]]:
+		col.add_child(_control_row(pair[0], pair[1]))
+	_side_box.add_child(_controls)
+
+
+func _control_row(key: String, action: String) -> HBoxContainer:
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 14)
+	row.name = "Row_%s" % key
+	row.add_theme_constant_override("separation", 10)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_hint_bar.add_child(row)
-	for pair in [["CLIQUE", "destino"], ["DIREITO", "limpar"], ["SCROLL", "zoom"],
-			["ARRASTAR", "mover"]]:
-		var item := HBoxContainer.new()
-		item.add_theme_constant_override("separation", 6)
-		item.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var key := PanelContainer.new()
-		key.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		# Teclas em cápsula escura (o laranja fica só nas ações do cartão).
-		key.add_theme_stylebox_override("panel", _box_style(UiTheme.INK, 7.0, 1.0))
-		key.add_child(_make_label(pair[0], 11, UiTheme.PAPER))
-		item.add_child(key)
-		item.add_child(_make_label(pair[1], 12, HUD_MUTED))
-		row.add_child(item)
-	_anchor_hud(_hint_bar, 0.5, 1.0, 0.0, -HUD_MARGIN)
+	var chip := PanelContainer.new()
+	chip.name = "Key"
+	chip.custom_minimum_size = Vector2(KEY_W, ROW_H)
+	chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = KEY_BG
+	sb.set_corner_radius_all(6)
+	sb.set_border_width_all(1)
+	sb.border_color = HUD_LINE
+	chip.add_theme_stylebox_override("panel", sb)
+	var kl := _make_label(key, 11, HUD_TEXT)
+	kl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	kl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	kl.add_theme_constant_override("outline_size", 1)
+	kl.add_theme_color_override("font_outline_color", HUD_TEXT)
+	chip.add_child(kl)
+	row.add_child(chip)
+	var bar := ColorRect.new()
+	bar.name = "Bar"
+	bar.color = UiTheme.CHIP_BAR
+	bar.custom_minimum_size = Vector2(2, 16)
+	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(bar)
+	var al := _make_label(action, 13, HUD_TEXT)
+	al.name = "Action"
+	al.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	al.size_flags_vertical = Control.SIZE_FILL
+	al.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(al)
+	return row
 
 
 func _build_card() -> void:
@@ -421,15 +734,42 @@ func _recompute_layout() -> void:
 		return
 	if size.x <= 1.0 or size.y <= 1.0:
 		return
-	# O mapa ocupa a janela inteira.
-	_map_rect = Rect2(Vector2.ZERO, size)
-	# Filtros: ocupam o espaço à esquerda da barra de dicas.
-	if _filter_flow != null and _hint_bar != null:
-		var hint_w := _hint_bar.get_combined_minimum_size().x
-		var avail := (size.x - hint_w) * 0.5 - HUD_MARGIN * 2.0
-		var w := maxf(150.0, avail)
-		if not is_equal_approx(_filter_flow.custom_minimum_size.x, w):
-			_filter_flow.custom_minimum_size = Vector2(w, 0)
+	# Viewport do mapa + área reservada: coluna à direita; abaixo de BAND_BELOW px
+	# de largura, uma faixa sob o mapa. O mapa nunca ocupa a área da interface.
+	var band := size.x < BAND_BELOW
+	_side_box.vertical = not band
+	_filter_panel.visible = not band
+	# Faixa inferior estreita: o cabeçalho fica só com o ✕ e as margens encolhem.
+	_zoom_label.visible = not band
+	var pad := SIDE_PAD * (0.6 if band else 1.0)
+	var side_sb := _side.get_theme_stylebox("panel") as StyleBoxFlat
+	side_sb.content_margin_left = pad
+	side_sb.content_margin_right = pad
+	side_sb.content_margin_top = pad
+	side_sb.content_margin_bottom = pad
+	_side_box.add_theme_constant_override("separation", 6 if band else 8)
+	_places.custom_minimum_size.x = PLACES_MIN_W_BAND if band else 0.0
+	for row in _controls.find_children("Row_*", "HBoxContainer", true, false):
+		var key := (row as Node).get_node("Key") as Control
+		key.custom_minimum_size.x = KEY_W_BAND if band else KEY_W
+		(row as HBoxContainer).add_theme_constant_override("separation", 6 if band else 10)
+	if band:
+		var bh := minf(maxf(BAND_H, _side.get_combined_minimum_size().y), size.y * 0.6)
+		_map_rect = Rect2(Vector2.ZERO, Vector2(size.x, size.y - bh))
+		_side.position = Vector2(0.0, size.y - bh)
+		_side.size = Vector2(size.x, bh)
+	else:
+		var sw := maxf(SIDE_W_NARROW if size.x < NARROW_BELOW else SIDE_W,
+			_side.get_combined_minimum_size().x)
+		_map_rect = Rect2(Vector2.ZERO, Vector2(size.x - sw, size.y))
+		_side.position = Vector2(size.x - sw, 0.0)
+		_side.size = Vector2(sw, size.y)
+	_clip.position = _map_rect.position
+	_clip.size = _map_rect.size
+	_canvas.position = -_map_rect.position
+	_canvas.size = size
+	if _title_panel != null:
+		_title_panel.position = _map_rect.position + Vector2(HUD_MARGIN, HUD_MARGIN)
 	# Se ainda estamos no enquadramento "base" (zoom 1×), recalculamos o span
 	# agora que a área tem tamanho real: ele depende da proporção da janela.
 	if _zoom <= ZOOM_MIN + 0.001:
@@ -438,6 +778,18 @@ func _recompute_layout() -> void:
 	_clamp_view()
 	_rebuild_draw_items()
 	_canvas.queue_redraw()
+
+
+## Retângulo (tela) da área cartográfica (o viewport do mapa).
+func map_viewport_rect() -> Rect2:
+	return _map_rect
+
+
+## Retângulo (tela) da coluna lateral reservada (ou da faixa inferior).
+func side_rect() -> Rect2:
+	if _side == null:
+		return Rect2()
+	return Rect2(_side.position, _side.size)
 
 
 ## Define o enquadramento base (zoom 1.0) para caber toda a cidade na janela.
@@ -516,8 +868,8 @@ func _refresh_title() -> void:
 ## (para não cobri-los) e pelos testes de sobreposição.
 func hud_rects() -> Dictionary:
 	var out := {}
-	var pairs := [["title", _title_panel], ["chip", _dest_chip], ["top_right", _top_right],
-		["filters", _filter_panel], ["hint", _hint_bar]]
+	var pairs := [["title", _title_panel], ["destination", _dest_panel], ["header", _header],
+		["places", _places], ["controls", _controls]]
 	for pair in pairs:
 		var c: Control = pair[1]
 		if c != null and c.visible:
@@ -538,6 +890,9 @@ func open() -> void:
 	# Estado limpo: cidade inteira, sem cartão, sem filtros, sem inércia.
 	_hidden.clear()
 	_sync_filter_chips()
+	if _search != null:
+		_search.text = ""
+	_refresh_places()
 	_selected = {}
 	_hover = {}
 	_card.visible = false
@@ -548,7 +903,7 @@ func open() -> void:
 	_zoom_target = ZOOM_MIN
 	_zoom_focus = Vector2.INF
 	_update_zoom_label()
-	_update_chip()
+	_update_destination()
 	# O enquadramento depende do tamanho real da janela (o layout só existe
 	# depois que roda). Recalcula no próximo frame.
 	_recompute_layout.call_deferred()
@@ -560,6 +915,8 @@ func close() -> void:
 	if not _open:
 		return
 	_open = false
+	if search_has_focus():
+		_search.release_focus()
 	visible = false
 	set_process(false)
 	_selected = {}
@@ -581,6 +938,9 @@ func toggle() -> void:
 ## Esc: fecha primeiro o cartão aberto. Devolve true se consumiu o Esc (o mapa
 ## continua aberto); false se não havia cartão (o chamador fecha o mapa).
 func handle_cancel() -> bool:
+	if search_has_focus():
+		_search.release_focus()
+		return true
 	if not _selected.is_empty() or (_card != null and _card.visible):
 		_close_card()
 		return true
@@ -608,10 +968,17 @@ func _process(delta: float) -> void:
 		animating = true
 	elif not _dragging:
 		_inertia = Vector2.ZERO
+	# Lista de LUGARES: distâncias valem para onde o jogador está.
+	_places_accum += delta
+	if _places_accum >= PLACES_CHECK_S:
+		_places_accum = 0.0
+		var here := _player_pos3()
+		if _places_pos == Vector3.INF or here.distance_to(_places_pos) > PLACES_MOVE_M:
+			_refresh_places()
 	_redraw_accum += delta
 	if animating or _dragging or _redraw_accum >= 0.1:
 		_redraw_accum = 0.0
-		_update_chip()
+		_update_destination()
 		_canvas.queue_redraw()
 
 
@@ -704,7 +1071,7 @@ func _update_zoom_label() -> void:
 
 ## Teclas do mapa aberto. Devolve true se tratou a tecla.
 func handle_key(keycode: int) -> bool:
-	if not _open:
+	if not _open or search_has_focus():
 		return false
 	match keycode:
 		KEY_EQUAL, KEY_PLUS, KEY_KP_ADD:
@@ -763,22 +1130,29 @@ func _draw_map() -> void:
 		var r: Rect2 = block["rect"]
 		var col := PARK_COLOR if block.get("park", false) else BLOCK_COLOR
 		_draw_world_rect(r, col)
+	_draw_buildings()
 	_draw_roads()
+	_draw_lane_marks()
 	_draw_railways()
 
-	# Rota ativa (roxa, com contorno), por baixo dos nomes e ícones.
+	# Rota ativa (azul com brilho), por baixo dos nomes e ícones.
 	var route_active := _gps != null and _gps.is_active()
 	if route_active:
-		# Só o trecho ainda à frente (como no minimapa): começa no jogador.
-		var points: PackedVector2Array = _gps.route["points"]
-		if _player != null and is_instance_valid(_player):
-			points = _gps.display_path(_player.global_position)
-		var screen_pts := PackedVector2Array()
-		for p in points:
-			screen_pts.append(_world_to_screen(p))
-		if screen_pts.size() >= 2:
-			_canvas.draw_polyline(screen_pts, MapStyle.ROUTE_OUTLINE, 7.0, true)
-			_canvas.draw_polyline(screen_pts, ROUTE_COLOR, 4.5, true)
+		# Só o trecho ainda à frente (como no minimapa): começa no jogador. A linha
+		# sólida corre na faixa; os conectores até a pista/porta são tracejados.
+		# Camadas: brilho translúcido, contorno, azul e um filete claro no meio.
+		var parts := _gps.display_parts(_player_pos3())
+		var lane_px := _to_screen(parts["lane"])
+		if lane_px.size() >= 2:
+			_canvas.draw_polyline(lane_px, MapStyle.ROUTE_GLOW, 12.0, true)
+			_canvas.draw_polyline(lane_px, MapStyle.ROUTE_OUTLINE, 7.0, true)
+			_canvas.draw_polyline(lane_px, ROUTE_COLOR, 4.5, true)
+			_canvas.draw_polyline(lane_px, MapStyle.ROUTE_CORE, 1.5, true)
+		for k in ["start_connector", "end_connector"]:
+			var conn := _to_screen(parts[k])
+			for i in range(1, conn.size()):
+				_canvas.draw_dashed_line(conn[i - 1], conn[i], MapStyle.ROUTE_OUTLINE, 5.0, 7.0, true, true)
+				_canvas.draw_dashed_line(conn[i - 1], conn[i], ROUTE_COLOR, 3.0, 7.0, true, true)
 
 	_draw_street_labels()
 
@@ -819,7 +1193,7 @@ func _draw_poi(item: Dictionary) -> void:
 	if selected:
 		_canvas.draw_circle(screen, POI_ICON_BASE + 5.0, SELECT_COLOR)
 	if hovered:
-		_canvas.draw_circle(screen, POI_ICON_BASE + 8.0, Color(UiTheme.SKY_STRONG, 0.25))
+		_canvas.draw_circle(screen, POI_ICON_BASE + 8.0, Color(UiTheme.SKY, 0.25))
 	PoiIcons.draw_badge(_canvas, cat, screen,
 		POI_ICON_BASE * (1.25 if hovered else 1.0), EstablishmentDefs.icon_color(cat))
 
@@ -865,14 +1239,14 @@ func _draw_card_leader() -> void:
 	var r := Rect2(_card.position, _card.size)
 	var edge := Vector2(clampf(icon.x, r.position.x, r.end.x), clampf(icon.y, r.position.y, r.end.y))
 	var dir := (edge - icon).normalized()
-	_canvas.draw_line(icon + dir * (POI_ICON_BASE + 6.0), edge, UiTheme.INK, 2.0, true)
+	_canvas.draw_line(icon + dir * (POI_ICON_BASE + 6.0), edge, HUD_TEXT, 2.0, true)
 
 
 func _draw_cluster(item: Dictionary) -> void:
 	var screen: Vector2 = item["pos"]
 	var count: int = int(item["count"])
 	_canvas.draw_circle(screen, POI_ICON_BASE + 3.0, Color(1, 1, 1, 0.96))
-	_canvas.draw_arc(screen, POI_ICON_BASE + 3.0, 0, TAU, 24, UiTheme.SKY_STRONG, 2.0, true)
+	_canvas.draw_arc(screen, POI_ICON_BASE + 3.0, 0, TAU, 24, UiTheme.SKY, 2.0, true)
 	_canvas.draw_string(ThemeDB.fallback_font,
 		screen + Vector2(-10, 5), str(count),
 		HORIZONTAL_ALIGNMENT_CENTER, 20, 13, UiTheme.SKY_STRONG)
@@ -888,8 +1262,8 @@ func _draw_player_marker() -> void:
 	var visual := _player.get_node_or_null("Visual")
 	if visual is Node3D:
 		heading = (visual as Node3D).global_rotation.y
-	# Mesmo marcador do minimapa: halo claro + aviãozinho roxo apontando para a
-	# frente do personagem (norte para cima: frente = (−sin h, −cos h) no XZ).
+	# Mesmo marcador do minimapa: halo azul + seta arredondada branca apontando
+	# para a frente do personagem (norte para cima: frente = (−sin h, −cos h)).
 	_canvas.draw_circle(pp, 20.0, MapStyle.HALO)
 	MapStyle.draw_player(_canvas, pp, Vector2(0, -1).rotated(-heading), 28.0)
 
@@ -923,12 +1297,12 @@ func _draw_scale_bar() -> void:
 	var r := _scale_rect()
 	var x0 := r.position.x + (r.size.x - bar_px) * 0.5
 	var y0 := r.end.y - 2.0
-	var ink := UiTheme.INK
+	var ink := HUD_TEXT
 	_canvas.draw_line(Vector2(x0, y0), Vector2(x0 + bar_px, y0), ink, 2.0)
 	_canvas.draw_line(Vector2(x0, y0 - 4), Vector2(x0, y0 + 4), ink, 2.0)
 	_canvas.draw_line(Vector2(x0 + bar_px, y0 - 4), Vector2(x0 + bar_px, y0 + 4), ink, 2.0)
 	_canvas.draw_string(font, Vector2(r.position.x, y0 - 8), "%d m" % int(spec["metres"]),
-		HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 11, Color(UiTheme.INK, 0.9))
+		HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 11, Color(HUD_TEXT, 0.9))
 
 
 func _draw_world_rect(rect: Rect2, color: Color) -> void:
@@ -980,6 +1354,51 @@ func _draw_roads() -> void:
 		_canvas.draw_colored_polygon(_screen_quad(q), ROAD_OUTLINE_COLOR)
 	for q in med["fill"]:
 		_canvas.draw_colored_polygon(_screen_quad(q), MapStyle.MEDIAN_FILL)
+
+
+## Retângulo do mundo (plano XZ) visível no viewport do mapa.
+func view_world_rect() -> Rect2:
+	var ppm := maxf(0.0001, _px_per_m())
+	return Rect2(_screen_to_world(_map_rect.position), _map_rect.size / ppm)
+
+
+## Pegadas planas dos prédios: só com zoom suficiente e só as que estão na tela
+## (grade de baldes do MapMarkings). Borda sutil + preenchimento.
+func _draw_buildings() -> void:
+	buildings_drawn = 0
+	if _marks == null or _px_per_m() < BUILDINGS_MIN_PX_PER_M:
+		return
+	for r in _marks.buildings_in(view_world_rect()):
+		var a := _world_to_screen(r.position)
+		var b := _world_to_screen(r.end)
+		var sr := Rect2(a, b - a).abs()
+		_canvas.draw_rect(sr, MapStyle.BUILDING_EDGE, true)
+		if sr.size.x > 3.0 and sr.size.y > 3.0:
+			_canvas.draw_rect(sr.grow(-1.0), MapStyle.BUILDING, true)
+		buildings_drawn += 1
+
+
+## Traços de faixa (tracejado branco) e linhas centrais, só com zoom suficiente.
+func _draw_lane_marks() -> void:
+	lane_marks_drawn = 0
+	var ppm := _px_per_m()
+	if _marks == null or ppm < LANES_MIN_PX_PER_M:
+		return
+	var view := view_world_rect().grow(4.0)
+	var width := clampf(ppm * 0.18, 1.0, 2.5)
+	for pair in [[_marks.dashes, MapStyle.LANE_DASH], [_marks.centre_lines, MapStyle.LANE_CENTRE]]:
+		var pts := PackedVector2Array()
+		for seg in pair[0]:
+			var p: Vector2 = seg[0]
+			var q: Vector2 = seg[1]
+			if not view.has_point(p) and not view.has_point(q) \
+					and not Rect2(p, Vector2.ZERO).expand(q).intersects(view):
+				continue
+			pts.append(_world_to_screen(p))
+			pts.append(_world_to_screen(q))
+		if pts.size() >= 2:
+			_canvas.draw_multiline(pts, pair[1], width)
+			lane_marks_drawn += pts.size() / 2
 
 
 func _screen_quad(q: PackedVector2Array) -> PackedVector2Array:
@@ -1254,6 +1673,8 @@ func _on_canvas_mouse_exited() -> void:
 
 
 func _press_begin(pos: Vector2, button: int) -> void:
+	if search_has_focus():
+		_search.release_focus()
 	_press_active = true
 	_press_button = button
 	_press_pos = pos
@@ -1357,6 +1778,7 @@ func toggle_category(cat: String) -> void:
 	else:
 		_hidden[cat] = true
 	_sync_filter_chips()
+	_refresh_places()
 	_rebuild_draw_items()
 	_canvas.queue_redraw()
 
@@ -1392,7 +1814,7 @@ func confirm_destination() -> void:
 	var poi := _selected
 	_close_card()
 	destination_requested.emit(poi)
-	_update_chip()
+	_update_destination()
 
 
 ## Remove o destino e a rota (botão direito). Sem destino, não faz nada.
@@ -1400,7 +1822,7 @@ func clear_destination() -> void:
 	if _gps == null or not _gps.is_active():
 		return
 	route_cleared.emit()
-	_update_chip()
+	_update_destination()
 	if _canvas != null:
 		_canvas.queue_redraw()
 
@@ -1417,8 +1839,16 @@ func mark_free_destination(world: Vector2) -> bool:
 	destination_requested.emit({
 		"id": -1, "free": true, "name": "Destino marcado", "subtitle": sub,
 		"category": "", "pos": Vector3(world.x, 0.0, world.y)})
-	_update_chip()
+	_update_destination()
 	return true
+
+
+## Pontos do mundo (plano XZ) → tela.
+func _to_screen(points: PackedVector2Array) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for p in points:
+		out.append(_world_to_screen(p))
+	return out
 
 
 func _player_pos3() -> Vector3:
@@ -1519,20 +1949,15 @@ func _player_screen() -> Vector2:
 	return _world_to_screen(Vector2(_player.global_position.x, _player.global_position.z))
 
 
-## Atualiza o chip do destino (distância e tempo a pé restantes).
-func _update_chip() -> void:
-	if _dest_chip == null:
+## Atualiza o painel DESTINO (distância restante e tempo a pé).
+func _update_destination() -> void:
+	if _dest_panel == null:
 		return
 	if _gps == null or not _gps.is_active():
-		_dest_chip.visible = false
+		_dest_panel.visible = false
 		return
 	var dist := _gps.remaining_distance(_player_pos3()) if _player != null \
 		and is_instance_valid(_player) else float(_gps.route.get("distance_m", 0.0))
-	var title := "DESTINO GPS · %s" % String(_gps.route.get("target_name", ""))
-	var sub := String(_gps.route.get("target_subtitle", ""))
-	if sub != "":
-		title += " · %s" % sub
-	_chip_title.text = title
-	_chip_dist.text = MapStyle.format_distance(dist)
-	_chip_time.text = MapStyle.format_walk_time(dist / GpsRouter.WALK_SPEED)
-	_dest_chip.visible = true
+	_dest_dist.text = MapStyle.format_distance(dist)
+	_dest_time.text = MapStyle.format_walk_time(dist / GpsRouter.WALK_SPEED)
+	_dest_panel.visible = true

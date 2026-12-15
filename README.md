@@ -457,22 +457,38 @@ vermelhas de depuração no personagem` confirma isso.
 
 ### Tema da interface
 
-Toda a interface usa **fundo preto** com três cores de detalhe, definidas em um só
-lugar (`scripts/core/ui_theme.gd`; o `MapStyle` deriva dele):
+Toda a interface usa **fundo preto** e cores de detalhe definidas em um só lugar
+(`scripts/core/ui_theme.gd`; o `MapStyle` deriva dele), cada uma com um papel:
 
 | Cor | Papel |
 | ------- | -------- |
-| **Roxo** `#A06BFF` | rota, caminho e navegação (GPS, chip do destino, moldura do minimapa) |
-| **Laranja** `#FF8A1F` | ação e destaque (dicas de clique, seleção, pino do destino) |
-| **Azul claro** `#6EC8FF` | informação (títulos, filtros, distâncias, jogador no mapa) |
+| **Azul** `#2E9BFF` / azul claro `#6EC8FF` | rota do GPS (com brilho) e jogador (seta branca com brilho azul) |
+| **Vermelho** `#FF3B3B` | **só** o destino: pino de GPS padrão e o ícone do painel DESTINO |
+| **Roxo** `#A06BFF` | destaques de navegação (distância no DESTINO, seleção, título do bairro) |
+| **Laranja** `#FF8A1F` | ação e distâncias da lista de lugares (cartão, "• 80 m") |
 
-O mapa e o minimapa também são escuros (terra preta, vias em cinza-lavanda, água azul
-profundo, parques violeta escuro) e os ícones de lugar usam uma das três cores por
-tipo de lugar. O contraste do texto sobre o painel é verificado por teste (≥ 4,5:1).
+O mapa completo e o minimapa usam uma **cartografia escura e leve** (inspirada na
+vista de cima dos GTA, sem custo de imagem aérea): terra e quadras cinza-escuro, asfalto
+grafite com borda mais clara e **traços brancos de faixa** (linha central onde não há
+canteiro), **pegadas planas dos prédios** em cinza, parques e canteiros verde-escuro e
+água azul-petróleo. Nada de volume, sombra, árvore, calçada ou faixa de pedestre. Os
+traços e os prédios vêm de `scripts/map/map_markings.gd`, calculados uma vez e
+compartilhados pelos dois mapas; o minimapa os desenha como uma malha por camada e o
+mapa completo só os desenha com zoom suficiente e só o que está na tela. O contraste do
+texto sobre os painéis é verificado por teste (≥ 4,5:1).
 
 ### Mapa completo (`M`) — controles do mouse e do teclado
 
-O mapa ocupa a tela inteira e se opera direto, como nos GTA:
+O mapa tem **viewport próprio** à esquerda e uma **coluna reservada** à direita com
+blocos escuros translúcidos, **todos da mesma largura**: zoom e fechar; **DESTINO**
+(pino vermelho, distância em roxo e tempo a pé); **LUGARES** (busca sem acento/caixa,
+chips de categoria que filtram mapa e lista, e a lista dos lugares do mais perto ao mais
+longe com "• N m" — clicar num lugar marca o destino e centraliza o mapa nele); e os
+**comandos** (chip da tecla, barra e ação). Nada da interface cobre ruas, quadras ou
+parques; sobre o mapa ficam só o nome do bairro, a escala e o cartão do lugar. Em
+janelas estreitas (< 900 px) a coluna encolhe; abaixo de 640 px ela vira uma faixa sob o
+mapa (sem os chips). Enquanto a busca tem o foco, as teclas vão para ela (Esc sai do
+campo antes de fechar o mapa). Opera-se direto, como nos GTA:
 
 | Ação | Função |
 | ------- | -------- |
@@ -482,14 +498,37 @@ O mapa ocupa a tela inteira e se opera direto, como nos GTA:
 | Clique em terra livre | Marca um destino ali (rota até a via mais próxima) |
 | Botão direito | Limpa o destino e a rota |
 | Passar o mouse | Destaca o ícone e mostra o nome |
-| Chips "Filtrar no mapa" | Mostram/escondem cada categoria de lugar |
+| Linha da lista LUGARES | Marca o lugar como destino e centraliza o mapa nele |
+| Chips de categoria (em LUGARES) | Mostram/escondem cada categoria no mapa e na lista |
 | `+` / `−` · `Home` · `Espaço` ou `C` | Zoom · enquadra a cidade · centraliza no jogador |
+
+### GPS por faixas
+
+A rota não corre mais no eixo da via: ela segue o **centro de uma faixa real**
+(`scripts/map/road_lanes.gd` guarda número, largura, posição e sentido das faixas, com as
+medidas do cenário; trânsito pela direita). O roteador (`gps_router.gd`) busca primeiro
+um caminho **só no sentido convencional** e, se não houver, repete permitindo a
+**contramão** (com penalidade), sempre sobre vias e cruzamentos reais; trechos podem ser
+bloqueados (`RoadGraph.set_road_blocked`) e a rota se refaz sem passar por eles. A linha
+(`route_line.gd`) escolhe a faixa pela próxima manobra (direita → externa, esquerda →
+interna), troca de faixa em rampa suave (≥ 10 m por faixa) e faz curvas arredondadas que
+nunca saem do asfalto (`RoadLanes.is_drivable`). Só os conectores tracejados (jogador →
+pista e pista → porta) saem da pista. A rota só é recalculada quando o destino muda, o
+jogador sai dela por mais de 20 m ou um trecho muda de disponibilidade; a linha fica em
+cache. Não há multas nem perseguição: a contramão só é marcada na rota.
+
+**Chegada:** a menos de 6 m do pino (fim da rota desenhada), com o mapa completo
+fechado, o destino é limpo — rota e pino somem dos dois mapas e a HUD mostra
+**"Você chegou"** por 3 s. Um ponto marcado colado no jogador só é limpo quando o mapa
+fecha.
 
 ---
 
 ## Testes
 
-`./run_tests.sh` executa seis suítes (todas headless):
+`./run_tests.sh` executa dez suítes (todas headless, exceto a de oclusão); `tools/validate_gps.gd`
+cobre faixas, roteamento (alternativas, contramão, bloqueio, recálculo), a linha da rota,
+os traços de faixa e prédios do mapa e a chegada ao destino.
 
 | Suíte | O que valida |
 | --- | --- |

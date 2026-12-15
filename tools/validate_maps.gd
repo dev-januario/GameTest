@@ -59,6 +59,7 @@ func _initialize() -> void:
 		await _check_street_names_and_readout()
 	await _check_full_map()
 	await _check_full_map_interaction()
+	await _check_arrival()
 	await _check_detail_tweaks()
 	await _check_round_two()
 	_finish()
@@ -110,11 +111,25 @@ func _check_style() -> void:
 				distinct = false
 				print("         cores parecidas: %s × %s" % [names[i], names[j]])
 	_check(distinct, "Cores de terra, quadra, parque, água e via são distintas")
-	_check(MapStyle.ROAD_OUTLINE.v < MapStyle.ROAD_FILL.v, "Contorno da via mais escuro que o preenchimento")
-	_check(UiTheme.luminance(MapStyle.ROAD_FILL) > 0.85 and UiTheme.luminance(MapStyle.LAND) > 0.8,
-		"Mapa claro: vias brancas e terra clara")
-	_check(MapStyle.PARK.g > MapStyle.PARK.r and MapStyle.PARK.g > MapStyle.PARK.b,
-		"Parques em verde (cor de mato)")
+	_check(MapStyle.ROAD_OUTLINE.v > MapStyle.ROAD_FILL.v, "Borda da via mais clara que o asfalto")
+	var lum := func(c: Color) -> float: return UiTheme.luminance(c)
+	_check(lum.call(MapStyle.LAND) < lum.call(MapStyle.BLOCK)
+			and lum.call(MapStyle.BLOCK) < lum.call(MapStyle.ROAD_FILL)
+			and lum.call(MapStyle.ROAD_FILL) < lum.call(MapStyle.BUILDING)
+			and lum.call(MapStyle.BUILDING) < 0.12,
+		"Mapa escuro: terra < quadra < asfalto < prédio, todos escuros")
+	_check(MapStyle.PARK.g > MapStyle.PARK.r and MapStyle.PARK.g > MapStyle.PARK.b
+			and lum.call(MapStyle.PARK) < 0.08, "Parques em verde-escuro")
+	_check(MapStyle.WATER.b > MapStyle.WATER.r and lum.call(MapStyle.WATER) < 0.08,
+		"Água azul-petróleo escura")
+	_check(MapStyle.LANE_DASH.r == 1.0 and MapStyle.LANE_DASH.g == 1.0 and MapStyle.LANE_DASH.b == 1.0,
+		"Traços de faixa brancos")
+	_check(MapStyle.DESTINATION == UiTheme.RED and UiTheme.RED.r > 0.9 and UiTheme.RED.g < 0.3,
+		"Pino de destino vermelho")
+	_check(MapStyle.ROUTE.b > 0.9 and MapStyle.ROUTE.b > MapStyle.ROUTE.r + 0.5,
+		"Rota azul")
+	_check(MapStyle.PLAYER == Color(1, 1, 1) and MapStyle.PLAYER_OUTLINE == UiTheme.SKY,
+		"Jogador: seta branca com contorno azul-claro")
 
 
 # ------------------------------------------------- Tema único (unify-ui-theme) ----
@@ -142,8 +157,9 @@ func _is_theme_color(c: Color) -> bool:
 			UiTheme.TEXT_MUTED, UiTheme.PURPLE, UiTheme.PURPLE_DEEP, UiTheme.ORANGE, UiTheme.SKY,
 			UiTheme.PAPER, UiTheme.INK, UiTheme.INK_MUTED, UiTheme.PAPER_LINE, UiTheme.PAPER_HOVER,
 			UiTheme.PURPLE_STRONG, UiTheme.PURPLE_STRONG_DEEP, UiTheme.SKY_STRONG,
+			UiTheme.RED, UiTheme.MAP_PANEL, UiTheme.MAP_PANEL_BORDER, UiTheme.CHIP, UiTheme.CHIP_BAR,
 			Color(0.027, 0.027, 0.043), Color.WHITE, Color.BLACK]:
-		if rgb.is_equal_approx(ok):
+		if rgb.is_equal_approx(Color((ok as Color).r, (ok as Color).g, (ok as Color).b, 1.0)):
 			return true
 	return false
 
@@ -159,14 +175,20 @@ func _check_theme() -> void:
 		worst_light = minf(worst_light, UiTheme.contrast(c, UiTheme.PAPER))
 	_check(worst_light >= 4.5, "Texto e acentos têm contraste ≥ 4,5:1 sobre o painel claro (pior %.2f)" % worst_light)
 	_check(UiTheme.contrast(UiTheme.INK, UiTheme.ORANGE) >= 4.5, "Texto escuro legível sobre o laranja")
+	var map_panel := Color(UiTheme.MAP_PANEL, 1.0)
+	var worst_map := 99.0
+	for c in [UiTheme.TEXT, UiTheme.PURPLE, UiTheme.ORANGE, UiTheme.SKY]:
+		worst_map = minf(worst_map, UiTheme.contrast(c, map_panel))
+	_check(worst_map >= 4.5,
+		"Roxo, laranja, azul e branco ≥ 4,5:1 sobre o painel escuro do mapa (pior %.2f)" % worst_map)
 	var th := UiTheme.make_theme()
 	_check(th.has_stylebox("panel", "PanelContainer") and th.has_stylebox("normal", "Button")
 			and th.get_color("font_color", "Label") == UiTheme.TEXT,
 		"UiTheme.make_theme() traz painel, botão e rótulo na paleta")
 	# Fonte única: o MapStyle deriva do UiTheme.
-	_check(MapStyle.ROUTE == UiTheme.PURPLE_STRONG and MapStyle.DESTINATION == UiTheme.ORANGE
-			and MapStyle.PLAYER == UiTheme.SKY_STRONG,
-		"Rota roxa, destino laranja e jogador azul vêm do UiTheme")
+	_check(MapStyle.DESTINATION == UiTheme.RED and MapStyle.PLAYER_OUTLINE == UiTheme.SKY
+			and MapStyle.READOUT_BG == UiTheme.MAP_PANEL,
+		"Destino vermelho, jogador azul-claro e painéis do mapa vêm do UiTheme")
 	# Ícones: toda categoria presente usa um dos três acentos.
 	var accents := [UiTheme.PURPLE_STRONG, UiTheme.ORANGE, UiTheme.SKY_STRONG]
 	var all_ok := true
@@ -216,7 +238,8 @@ func _check_theme() -> void:
 # ------------------------------------------- Mundo simplificado (proxy) ----
 
 const PROXY_ALLOWED := ["Sea", "Beach", "River", "IslandLand", "Blocks", "Parks",
-	"SeaWall", "Railways", "RoadOutline", "RoadFill", "MedianOutline", "MedianFill"]
+	"SeaWall", "Railways", "RoadOutline", "RoadFill", "MedianOutline", "MedianFill",
+	"BuildingEdge", "Buildings", "LaneDash", "LaneCentre"]
 
 
 func _check_proxy_world() -> void:
@@ -320,6 +343,14 @@ func _bigger_data(src: CityMapData) -> CityMapData:
 			var b: Dictionary = block.duplicate()
 			b["rect"] = Rect2((block["rect"] as Rect2).position + off, (block["rect"] as Rect2).size)
 			d.blocks.append(b)
+		for bld in src.buildings:
+			var bb: Dictionary = bld.duplicate()
+			bb["rect"] = Rect2((bld["rect"] as Rect2).position + off, (bld["rect"] as Rect2).size)
+			d.buildings.append(bb)
+		for node in src.intersections:
+			var nn: Dictionary = node.duplicate()
+			nn["pos"] = (node["pos"] as Vector2) + off
+			d.intersections.append(nn)
 	return d
 
 
@@ -485,6 +516,10 @@ func _check_minimap_zoom() -> void:
 		max_jump = maxf(max_jump, absf(z - prev) / prev)
 		prev = z
 	_check(prev > 1.3, "Correndo 2 s, o minimapa mostra mais chão (zoom %.2f)" % prev)
+	_minimap.call("_update_camera")
+	var lane_node := _minimap.get_node("MinimapViewport").get_node_or_null("MinimapWorld/LaneDash") as Node3D
+	_check(lane_node != null and not lane_node.visible and not bool(_minimap.call("lane_marks_visible")),
+		"Correndo (zoom > %.1f), os traços de faixa somem do minimapa" % Minimap.LANE_HIDE_ZOOM)
 	_check(max_jump < 0.10,
 		"Zoom sobe de forma gradual (maior salto por quadro %.1f%%)" % (max_jump * 100.0))
 	_minimap.set("speed_override", 0.0)
@@ -492,6 +527,8 @@ func _check_minimap_zoom() -> void:
 		_minimap.call("_update_speed", 1.0 / 60.0)
 	var z_back: float = _minimap.call("zoom_factor")
 	_check(z_back < 1.05, "Ao parar, o zoom volta (%.2f)" % z_back)
+	_minimap.call("_update_camera")
+	_check(lane_node != null and lane_node.visible, "Parado, os traços de faixa voltam")
 	_minimap.set("speed_override", -1.0)
 	_minimap.set_process(true)
 	_check(not _minimap.has_method("cycle_zoom") and not _minimap.has_method("zoom_name"),
@@ -620,11 +657,20 @@ func _check_route_and_halo() -> void:
 	gps.clear()
 	await _pose(Vector3(-16.0, 0.1, 6.0), -PI * 0.5)
 	await _settle()
-	_check(not fill.visible or fill.mesh == null, "Sem rota, não há fita roxa")
+	_check(not fill.visible or fill.mesh == null, "Sem rota, não há fita azul")
 	gps.set_destination(_player.global_position, _poi("Praça Norte"))
 	await _settle()
 	_check(fill.visible and fill.mesh != null and fill.mesh.get_surface_count() > 0,
-		"Com rota, a fita roxa existe no chão")
+		"Com rota, a fita azul existe no chão")
+	var glow := vp.get_node_or_null("RouteGlow") as MeshInstance3D
+	var glow_ok := glow != null and glow.visible and glow.mesh != null
+	if glow_ok:
+		var ga := glow.mesh.get_aabb()
+		var fa := fill.mesh.get_aabb()
+		glow_ok = ga.encloses(fa) and ga.size.length() > fa.size.length() \
+			and (glow.material_override as ShaderMaterial).render_priority \
+				< ((vp.get_node("RouteOutline") as MeshInstance3D).material_override as ShaderMaterial).render_priority
+	_check(glow_ok, "Brilho da rota: fita mais larga por baixo do contorno, no mesmo traçado")
 	var n0: int = _minimap.get("route_rebuilds")
 	for i in 30:
 		await process_frame
@@ -735,7 +781,7 @@ func _check_full_map() -> void:
 		and consts.get("ROAD_COLOR") == MapStyle.ROAD_FILL)
 	_check(same, "Mapa completo usa as cores do MapStyle (terra, quadra, parque, água, via)")
 	_check(consts.get("ROUTE_COLOR") == MapStyle.ROUTE and consts.get("PLAYER_COLOR") == MapStyle.PLAYER,
-		"Rota e jogador em roxo no mapa completo")
+		"Rota azul e jogador branco/azul no mapa completo (mesmas cores do minimapa)")
 	_check(not consts.has("DISTRICT_TINT"), "Mapa completo não pinta distritos")
 
 	# Abre como o jogador (M) e verifica rótulos de rua.
@@ -782,6 +828,37 @@ func _check_full_map() -> void:
 				if not Geometry2D.intersect_polygons(poly_i, rp).is_empty():
 					no_overlap = false
 		_check(no_overlap, "Rótulos de rua não se sobrepõem entre si nem aos lugares")
+	# Cartografia escura: prédios planos e traços de faixa (com recorte pela tela).
+	var total_b := _world.data.buildings.size()
+	var drawn0: int = fm.get("buildings_drawn")
+	var lanes0: int = fm.get("lane_marks_drawn")
+	_check(drawn0 > 0 and drawn0 <= total_b and lanes0 > 0,
+		"Mapa completo desenha pegadas dos prédios (%d/%d) e traços de faixa (%d)" % [drawn0, total_b, lanes0])
+	var vr: Rect2 = fm.call("view_world_rect")
+	var mk := MapMarkings.new()
+	mk.setup(_world.data)
+	_check(drawn0 == mk.buildings_in(vr).size(),
+		"Só os prédios dentro da vista são desenhados (%d)" % drawn0)
+	var span_keep: float = fm.get("_view_span")
+	fm.set("_view_span", 9000.0)
+	fm.call("_draw_buildings")
+	fm.call("_draw_lane_marks")
+	_check(int(fm.get("buildings_drawn")) == 0 and int(fm.get("lane_marks_drawn")) == 0,
+		"Muito afastado (< %.1f px/m), sem prédios nem traços de faixa" % FullMap.BUILDINGS_MIN_PX_PER_M)
+	fm.set("_view_span", span_keep)
+	var mr0: Rect2 = fm.call("map_viewport_rect")
+	fm.call("_zoom_by", 6.0, mr0.get_center() + Vector2(mr0.size.x * 0.3, mr0.size.y * 0.3))
+	fm.call("finish_zoom")
+	for i in 3:
+		await process_frame
+	var drawn_in: int = fm.get("buildings_drawn")
+	var vr_in: Rect2 = fm.call("view_world_rect")
+	_check(drawn_in > 0 and drawn_in < total_b and drawn_in == mk.buildings_in(vr_in).size(),
+		"Aproximando num quarteirão, só os prédios da tela são desenhados (%d de %d)" % [drawn_in, total_b])
+	fm.call("_zoom_by", 0.0001, mr0.get_center())
+	fm.call("finish_zoom")
+	for i in 3:
+		await process_frame
 	# Definir destino pelo mapa reestilizado: rota aparece nos dois mapas.
 	var gps: GpsRouter = _hud.get("_gps")
 	gps.clear()
@@ -865,6 +942,74 @@ func _hud_overlap(rects: Dictionary) -> String:
 	return ""
 
 
+## Problema de layout da interface do mapa completo ("" se está tudo certo):
+## elementos sobrepostos, interface sobre o viewport do mapa (exceto bairro e
+## escala), elementos da coluna fora dela, tabela de controles desalinhada.
+func _layout_issue(fm: Control) -> String:
+	var rects: Dictionary = fm.call("hud_rects")
+	var ov := _hud_overlap(rects)
+	if ov != "":
+		return "sobrepostos: " + ov
+	var map_rect: Rect2 = fm.call("map_viewport_rect")
+	var side: Rect2 = fm.call("side_rect")
+	if map_rect.intersects(side):
+		return "coluna sobre o mapa"
+	if not Rect2(Vector2.ZERO, fm.size).encloses(map_rect) or not Rect2(Vector2.ZERO, fm.size).grow(0.5).encloses(side):
+		return "fora da janela (mapa %s, coluna %s, janela %s)" % [str(map_rect), str(side), str(fm.size)]
+	for k in rects:
+		var r: Rect2 = rects[k]
+		if not r.has_area():
+			continue
+		if k == "title" or k == "scale":
+			if not map_rect.encloses(r):
+				return "%s fora do mapa" % k
+		else:
+			if map_rect.intersects(r):
+				return "%s sobre o mapa" % k
+			if not side.grow(0.5).encloses(r):
+				return "%s fora da coluna reservada (%s / %s)" % [k, str(r), str(side)]
+	# Lista de comandos: chips de mesma largura e borda, barras alinhadas, ações
+	# alinhadas, uma linha por comando.
+	var rows := fm.find_children("Row_*", "HBoxContainer", true, false)
+	if rows.size() > 0 and (rows[0] as Control).is_visible_in_tree():
+		var kx := -1.0
+		var kw := -1.0
+		var bx := -1.0
+		var ax := -1.0
+		for row in rows:
+			var kg := ((row as Node).get_node("Key") as Control).get_global_rect()
+			var bg := ((row as Node).get_node("Bar") as Control).get_global_rect()
+			var ag := ((row as Node).get_node("Action") as Control).get_global_rect()
+			if kx < 0.0:
+				kx = kg.position.x
+				kw = kg.size.x
+				bx = bg.position.x
+				ax = ag.position.x
+			if absf(kg.position.x - kx) > 0.5 or absf(kg.size.x - kw) > 0.5:
+				return "chips de comando desalinhados"
+			if absf(bg.position.x - bx) > 0.5:
+				return "barras desalinhadas"
+			if absf(ag.position.x - ax) > 0.5:
+				return "ações desalinhadas"
+			if absf(kg.get_center().y - ag.get_center().y) > 1.0:
+				return "linha de comando desalinhada"
+	# Blocos da coluna (modo coluna): mesma largura e mesma borda esquerda.
+	var box := fm.find_child("SideBox", true, false) as BoxContainer
+	if box != null and box.vertical:
+		var lx := -1.0
+		var lw := -1.0
+		for k in ["header", "destination", "places", "controls"]:
+			if not rects.has(k):
+				continue
+			var r2: Rect2 = rects[k]
+			if lx < 0.0:
+				lx = r2.position.x
+				lw = r2.size.x
+			elif absf(r2.position.x - lx) > 0.5 or absf(r2.size.x - lw) > 0.5:
+				return "bloco %s com largura/borda diferente (%s)" % [k, str(r2)]
+	return ""
+
+
 func _check_full_map_interaction() -> void:
 	var fm: Control = _hud.get("_full_map")
 	var gps: GpsRouter = _hud.get("_gps")
@@ -876,22 +1021,46 @@ func _check_full_map_interaction() -> void:
 	var vsize: Vector2 = fm.size
 	var map_rect: Rect2 = fm.get("_map_rect")
 
-	# --- Tela cheia e HUD flutuante ------------------------------------------
-	_check(map_rect == Rect2(Vector2.ZERO, vsize) and vsize.x >= 900.0,
-		"Mapa ocupa a janela inteira (%s)" % str(vsize))
-	_check(fm.get_node_or_null("Sidebar") == null and fm.get_node_or_null("Panel") == null
-			and fm.find_child("Sidebar", true, false) == null,
-		"Sem painel moldurado nem barra lateral")
-	var hint_texts := PackedStringArray()
-	for l in fm.find_child("Hints", true, false).find_children("*", "Label", true, false):
-		hint_texts.append((l as Label).text)
-	var hints_ok := true
-	for w in ["CLIQUE", "destino", "DIREITO", "limpar", "SCROLL", "zoom", "ARRASTAR", "mover"]:
-		hints_ok = hints_ok and hint_texts.has(w)
-	_check(hints_ok, "Barra de dicas: CLIQUE/DIREITO/SCROLL/ARRASTAR (%s)" % ", ".join(hint_texts))
-	_check(fm.find_child("DestinationChip", true, false) != null
-			and not (fm.find_child("DestinationChip", true, false) as Control).visible,
-		"Sem destino, o chip do destino não aparece")
+	# --- Viewport do mapa + coluna lateral -------------------------------------
+	var side: Rect2 = fm.call("side_rect")
+	_check(vsize.x >= 900.0 and map_rect.position == Vector2.ZERO
+			and is_equal_approx(map_rect.size.x + side.size.x, vsize.x)
+			and map_rect.size.y == vsize.y and not map_rect.intersects(side),
+		"Mapa e coluna lateral dividem a janela sem se sobrepor (%s | %s)" % [str(map_rect), str(side)])
+	_check(fm.find_child("MapViewport", true, false) != null
+			and (fm.find_child("MapViewport", true, false) as Control).clip_contents
+			and (fm.find_child("MapViewport", true, false) as Control).size == map_rect.size,
+		"O mapa tem viewport próprio, recortado ao tamanho da área cartográfica")
+	_check(fm.find_child("Sidebar", true, false) == null, "Sem barra lateral antiga")
+	var controls: Control = fm.find_child("Controls", true, false)
+	var table := PackedStringArray()
+	for l in controls.find_children("*", "Label", true, false):
+		table.append((l as Label).text)
+	var table_ok := true
+	for w in ["CLIQUE", "Marcar destino", "DIREITO", "Limpar destino", "SCROLL", "Zoom", "ARRASTAR", "Mover mapa"]:
+		table_ok = table_ok and table.has(w)
+	_check(table_ok, "Tabela de controles: CLIQUE/DIREITO/SCROLL/ARRASTAR (%s)" % ", ".join(table))
+	_check(table.size() == 8 and not table.has("COMANDO") and not table.has("AÇÃO")
+			and controls.find_children("Row_*", "HBoxContainer", true, false).size() == 4,
+		"Comandos: 4 linhas chip + barra + ação, sem cabeçalho")
+	var chip_ok := true
+	for row in controls.find_children("Row_*", "HBoxContainer", true, false):
+		var key := (row as Node).get_node("Key") as PanelContainer
+		var ksb := key.get_theme_stylebox("panel") as StyleBoxFlat
+		var kl := key.get_child(0) as Label
+		chip_ok = chip_ok and ksb.bg_color == UiTheme.CHIP and kl.get_theme_color("font_color") == UiTheme.TEXT \
+			and ((row as Node).get_node("Action") as Label).get_theme_color("font_color") == UiTheme.TEXT
+	_check(chip_ok, "Chips escuros com texto branco; ações em branco")
+	var dark_ok := true
+	for bname in ["HeaderBlock", "DestinationPanel", "Places", "Controls"]:
+		var blk := fm.find_child(bname, true, false) as PanelContainer
+		var bsb := blk.get_theme_stylebox("panel") as StyleBoxFlat if blk != null else null
+		dark_ok = dark_ok and bsb != null and bsb.bg_color == UiTheme.MAP_PANEL \
+			and bsb.corner_radius_top_left >= 10 and bsb.border_width_left == 1
+	_check(dark_ok, "Blocos da coluna escuros translúcidos, cantos arredondados e borda fina")
+	_check(_layout_issue(fm) == "", "Layout da interface sem problemas: %s" % _layout_issue(fm))
+	var dp: Control = fm.find_child("DestinationPanel", true, false)
+	_check(dp != null and not dp.visible, "Sem destino, o painel DESTINO não aparece")
 
 	# --- Zoom ancorado e limites ---------------------------------------------
 	var c := map_rect.get_center() + Vector2(60.0, 40.0)
@@ -1044,13 +1213,17 @@ func _check_full_map_interaction() -> void:
 		"Clicar em terra livre marca um destino livre")
 	_check(String(gps.route.get("target_subtitle", "")).begins_with("perto da "),
 		"Destino livre é nomeado pela rua próxima (%s)" % String(gps.route.get("target_subtitle", "")))
-	var chip: Control = fm.find_child("DestinationChip", true, false)
-	_check(chip.visible, "Com destino, o chip aparece")
+	var chip: Control = fm.find_child("DestinationPanel", true, false)
+	_check(chip.visible, "Com destino, o painel DESTINO aparece")
 	var chip_texts := PackedStringArray()
 	for l in chip.find_children("*", "Label", true, false):
 		chip_texts.append((l as Label).text)
-	_check(" ".join(chip_texts).contains("min a pé") and " ".join(chip_texts).contains("m"),
-		"Chip mostra distância e tempo a pé (%s)" % " | ".join(chip_texts))
+	_check(chip_texts.size() == 3 and chip_texts[0] == "DESTINO" and chip_texts[1].ends_with(" m")
+			and chip_texts[2].ends_with("min a pé") and not " ".join(chip_texts).contains("GPS"),
+		"Painel mostra só DESTINO, distância e tempo a pé (%s)" % " | ".join(chip_texts))
+	_check(fm.call("side_rect").encloses(chip.get_global_rect()) and
+			not (fm.get("_map_rect") as Rect2).intersects(chip.get_global_rect()),
+		"T8: painel DESTINO fica na coluna lateral, fora do mapa")
 	_check(String(gps.route["target_name"]) != "" and bool(gps.route["active"]),
 		"Rota até a via mais próxima traçada")
 	var tpos: Vector3 = gps.route["target_pos"]
@@ -1083,7 +1256,7 @@ func _check_full_map_interaction() -> void:
 	# Botão direito limpa.
 	_click_at(fm, free_screen, MOUSE_BUTTON_RIGHT)
 	await process_frame
-	_check(not gps.is_active() and not chip.visible, "Botão direito limpa destino, rota e chip")
+	_check(not gps.is_active() and not chip.visible, "Botão direito limpa destino, rota e painel")
 	var clears := [0]
 	fm.connect("route_cleared", func() -> void: clears[0] += 1)
 	_click_at(fm, free_screen, MOUSE_BUTTON_RIGHT)
@@ -1116,6 +1289,95 @@ func _check_full_map_interaction() -> void:
 			await process_frame
 		_check((fm.call("hidden_categories") as Array).is_empty(), "Abrir o mapa restaura os filtros")
 
+	# --- LUGARES: lista, busca, filtro e escolha ----------------------------------
+	var search := fm.find_child("PlacesSearch", true, false) as LineEdit
+	var plist := fm.find_child("PlacesList", true, false) as Control
+	_check(search != null and plist != null and search.placeholder_text.begins_with("Pesquisar"),
+		"Bloco LUGARES com busca e lista")
+	var listed: Array = fm.call("places_listed")
+	var here := _player.global_position
+	var sorted_ok := listed.size() == _world.data.pois.size()
+	for i in range(1, listed.size()):
+		var pa: Vector3 = listed[i - 1]["pos"]
+		var pb: Vector3 = listed[i]["pos"]
+		sorted_ok = sorted_ok and Vector2(pa.x - here.x, pa.z - here.z).length() \
+			<= Vector2(pb.x - here.x, pb.z - here.z).length() + 0.001
+	var row0 := plist.get_child(0) if plist.get_child_count() > 0 else null
+	var row_ok := row0 != null and row0.find_child("Name", true, false) != null \
+		and (row0.find_child("Dot", true, false) as Label).text == "•" \
+		and (row0.find_child("Dot", true, false) as Label).get_theme_color("font_color") == UiTheme.ORANGE \
+		and (row0.find_child("Distance", true, false) as Label).text.ends_with(" m")
+	_check(sorted_ok and row_ok, "Lugares do mais perto ao mais longe, com ícone, nome e \"• N m\" (%d)" % listed.size())
+	search.text = "praca nor"
+	search.text_changed.emit(search.text)
+	listed = fm.call("places_listed")
+	_check(listed.size() == 1 and String(listed[0]["name"]) == "Praça Norte"
+			and plist.get_child_count() == 1,
+		"Busca \"praca nor\" (sem acento/caixa) deixa só a Praça Norte")
+	search.text = "zzz"
+	search.text_changed.emit(search.text)
+	await process_frame
+	var empty_l := plist.find_child("PlacesEmpty", true, false) as Label
+	_check(empty_l != null and empty_l.text == "Nenhum lugar encontrado", "Sem resultado: \"Nenhum lugar encontrado\"")
+	search.text = ""
+	search.text_changed.emit(search.text)
+	_check((fm.call("places_listed") as Array).size() == _world.data.pois.size(),
+		"Limpar a busca traz todos os lugares de volta")
+	if chips.size() >= 1:
+		var c0 := chips[0] as Button
+		var hcat := String(c0.name).trim_prefix("Chip_")
+		c0.emit_signal("pressed")
+		var gone := true
+		for poi in fm.call("places_listed"):
+			gone = gone and String(poi["category"]) != hcat
+		_check(gone, "Categoria escondida sai também da lista de LUGARES")
+		c0.emit_signal("pressed")
+	# Teclas no campo de busca não comandam o mapa; Esc sai do campo primeiro.
+	search.grab_focus()
+	await process_frame
+	var z_before: float = fm.get("_zoom")
+	for code in [KEY_M, KEY_EQUAL]:
+		var ev := InputEventKey.new()
+		ev.keycode = code
+		ev.physical_keycode = code
+		ev.unicode = 109 if code == KEY_M else 43
+		ev.pressed = true
+		root.push_input(ev)
+		await process_frame
+		var up := ev.duplicate() as InputEventKey
+		up.pressed = false
+		root.push_input(up)
+		await process_frame
+	fm.call("finish_zoom")
+	_check(fm.call("is_open") and is_equal_approx(float(fm.get("_zoom")), z_before)
+			and search.text.length() == 2,
+		"Digitando \"m\" e \"+\" na busca: o mapa fica aberto e o zoom não muda (%s)" % search.text)
+	var esc := InputEventAction.new()
+	esc.action = "ui_cancel"
+	esc.pressed = true
+	root.push_input(esc)
+	await process_frame
+	_check(fm.call("is_open") and not search.has_focus(), "Esc sai do campo de busca antes de fechar o mapa")
+	search.text = ""
+	search.text_changed.emit(search.text)
+	# Escolher um lugar da lista marca o destino e centraliza o mapa nele.
+	gps.clear()
+	var target := _poi("Praça Norte")
+	var prow := plist.find_child("Place_%d" % int(target["id"]), true, false) as Button
+	_check(prow != null, "Praça Norte tem linha na lista")
+	if prow != null:
+		prow.emit_signal("pressed")
+		await _settle(3)
+		var vc: Vector2 = fm.get("_view_center")
+		var tp: Vector3 = target["pos"]
+		var dpanel := fm.find_child("DestinationPanel", true, false) as Control
+		_check(gps.is_active() and String(gps.route.get("target_name", "")) == "Praça Norte"
+				and dpanel.visible and (fm.get("_selected") as Dictionary).get("id", -1) == target["id"]
+				and vc.distance_to(Vector2(tp.x, tp.z)) < 30.0,
+			"Clicar na Praça Norte da lista: rota, painel DESTINO, cartão aberto e mapa centralizado")
+		fm.call("handle_cancel")
+		gps.clear()
+
 	# --- Posicionamento do cartão perto das bordas ---------------------------
 	var area := Rect2(Vector2.ZERO, Vector2(1280, 720))
 	var csize := Vector2(260, 110)
@@ -1139,14 +1401,25 @@ func _check_full_map_interaction() -> void:
 	await _settle(6)
 	var o2 := _hud_overlap(fm.call("hud_rects"))
 	_check(o2 == "", "HUD sem sobreposição com rota ativa (%s)" % o2)
-	# Janela pequena (960×540): a HUD continua sem sobreposição.
+	# Janela pequena (960×540): coluna estreita, nada se sobrepõe nem cobre o mapa.
 	fm.size = Vector2(960.0, 540.0)
 	fm.call("_recompute_layout")
 	await _settle(6)
 	var small_map: Rect2 = fm.get("_map_rect")
-	var o3 := _hud_overlap(fm.call("hud_rects"))
-	_check(small_map.size == Vector2(960.0, 540.0) and o3 == "",
-		"A 960×540 o mapa ocupa a janela e a HUD não se sobrepõe (%s)" % o3)
+	var o3 := _layout_issue(fm)
+	_check(small_map.size == Vector2(960.0 - FullMap.SIDE_W, 540.0) and o3 == "",
+		"A 960×540 a coluna lateral não cobre o mapa (%s)" % o3)
+	# T8: vários tamanhos de janela, com e sem destino.
+	for sz in [Vector2(1280, 720), Vector2(1920, 1080), Vector2(1024, 600), Vector2(800, 480), Vector2(600, 520)]:
+		fm.size = sz
+		fm.call("_recompute_layout")
+		await _settle(4)
+		var issue := _layout_issue(fm)
+		_check(issue == "", "T8: %dx%d — painéis na área reservada, sem sobreposição (%s)" % [sz.x, sz.y, issue])
+	fm.size = Vector2(960.0, 540.0)
+	fm.call("_recompute_layout")
+	await _settle(4)
+	small_map = fm.get("_map_rect")
 	fm.set("_selected", {})
 	fm.call("select_poi", _poi("Praça Norte"))
 	await _settle(3)
@@ -1185,6 +1458,25 @@ func _check_detail_tweaks() -> void:
 	var vp := _minimap.get_node("MinimapViewport")
 	_check(vp.get_node_or_null("MinimapWorld/MedianFill") != null,
 		"Minimapa desenha o canteiro central")
+	# Cartografia escura: prédios planos e traços de faixa, uma malha por camada.
+	var layers_ok := true
+	var layer_info := ""
+	for lname in ["Buildings", "BuildingEdge", "LaneDash", "LaneCentre"]:
+		var mmi := vp.get_node_or_null("MinimapWorld/" + lname) as MultiMeshInstance3D
+		var count := mmi.multimesh.instance_count if mmi != null and mmi.multimesh != null else 0
+		layer_info += "%s=%d " % [lname, count]
+		layers_ok = layers_ok and count > 0
+		if mmi != null:
+			var mat := mmi.material_override as ShaderMaterial
+			layers_ok = layers_ok and mat != null and (mat.get_shader_parameter("albedo") as Color).is_equal_approx(
+				MinimapProxyBuilder.LAYER_COLOR[lname])
+	_check(layers_ok, "Minimapa: prédios planos e traços de faixa, 1 malha por camada (%s)" % layer_info)
+	var bmm := vp.get_node_or_null("MinimapWorld/Buildings") as MultiMeshInstance3D
+	var flat := true
+	if bmm != null:
+		for i in bmm.multimesh.instance_count:
+			flat = flat and absf(bmm.multimesh.get_instance_transform(i).basis.y.length() - 1.0) < 0.001
+	_check(flat, "Prédios do minimapa sem altura (planos no chão)")
 
 	# 8.2 Aviãozinho do jogador.
 	var plane := MapStyle.plane_polygon(Vector2.ZERO, Vector2.RIGHT, Minimap.PLAYER_ICON_LENGTH)
@@ -1204,7 +1496,17 @@ func _check_detail_tweaks() -> void:
 	_check(hi.x - lo.x >= 20.0 and is_equal_approx(plane[0].x, hi.x),
 		"Aviãozinho com %.0f px e nariz na frente" % (hi.x - lo.x))
 	_check(mirrored and is_zero_approx(tpl[0].x),
-		"Aviãozinho simétrico (asas espelhadas, nariz no eixo)")
+		"Seta simétrica (asas espelhadas, nariz no eixo)")
+	# Cantos arredondados: nenhum ângulo interno mais agudo que o arco permite
+	# (a seta de cantos vivos tinha ~45° no nariz).
+	var sharpest := 180.0
+	for i in tpl.size():
+		var a: Vector2 = tpl[(i - 1 + tpl.size()) % tpl.size()]
+		var b: Vector2 = tpl[i]
+		var c2: Vector2 = tpl[(i + 1) % tpl.size()]
+		sharpest = minf(sharpest, rad_to_deg((a - b).angle_to(c2 - b)) * signf((a - b).angle_to(c2 - b)))
+	_check(tpl.size() == 20 and sharpest > 100.0,
+		"Seta com os quatro cantos arredondados (%d pontos, ângulo mais agudo %.0f°)" % [tpl.size(), sharpest])
 	# Deitado no chão: olhando para a frente, achata na vertical (perspectiva).
 	await _pose(Vector3(-25.0, 0.1, -6.0), 0.0, 0.0)
 	await _settle()
@@ -1215,15 +1517,15 @@ func _check_detail_tweaks() -> void:
 		glo = glo.min(pt)
 		ghi = ghi.max(pt)
 	var gsize := ghi - glo
-	_check(gp.size() == 4 and gsize.x >= 18.0 and gsize.y < gsize.x * 0.95
+	_check(gp.size() == 20 and gsize.x >= 18.0 and gsize.y < gsize.x * 0.95
 			and is_equal_approx(gp[0].y, glo.y),
 		"Aviãozinho deitado no chão, em perspectiva (%.0f × %.0f px)" % [gsize.x, gsize.y])
 	# Olhando para a frente, as asas (atrás do nariz) ficam mais perto da câmera.
-	var near_wing := absf(gp[1].x - gp[3].x) if gp.size() == 4 else 0.0
+	var near_wing := absf(gp[MapStyle.PLANE_RIGHT].x - gp[MapStyle.PLANE_LEFT].x) if gp.size() == 20 else 0.0
 	await _pose(Vector3(-25.0, 0.1, -6.0), 0.0, PI)
 	await _settle()
 	var gb: PackedVector2Array = _minimap.call("player_ground_polygon")
-	var far_wing := absf(gb[1].x - gb[3].x) if gb.size() == 4 else 0.0
+	var far_wing := absf(gb[MapStyle.PLANE_RIGHT].x - gb[MapStyle.PLANE_LEFT].x) if gb.size() == 20 else 0.0
 	_check(near_wing > far_wing, "Asas mais perto da câmera ficam maiores (%.1f > %.1f px)" % [near_wing, far_wing])
 	await _pose(Vector3(-25.0, 0.1, -6.0), 0.0, -PI * 0.5)
 	await _settle()
@@ -1240,8 +1542,8 @@ func _check_detail_tweaks() -> void:
 	print("         caminho desenhado: ", path)
 	var p0 := Vector2(_player.global_position.x, _player.global_position.z)
 	_check(path.size() >= 3 and path[0].distance_to(p0) < 0.01, "Rota desenhada começa no jogador")
-	_check(path.size() >= 2 and absf(path[1].y - path[0].y) < 0.5,
-		"Primeiro trecho segue paralelo à avenida (sem diagonal)")
+	_check(path.size() >= 2 and path[1].distance_to(path[0]) < 3.0 and path[1].x > path[0].x - 2.0,
+		"Rota entra na faixa logo adiante do jogador (conector curto, sem grande volta)")
 	var no_back := true
 	for i in range(1, path.size() - 1):
 		var u := (path[i] - path[i - 1]).normalized()
@@ -1365,3 +1667,68 @@ func _check(condition: bool, label: String) -> void:
 	else:
 		_failures += 1
 		print("  [FAIL] ", label)
+
+
+# ------------------------------------------------- Chegada ao destino ----
+# Change `restyle-map-gta-dark`: perto do pino, com o mapa fechado, o destino é
+# limpo e a HUD mostra "Você chegou" por 3 s.
+
+func _check_arrival() -> void:
+	var gps: GpsRouter = _hud.get("_gps")
+	var fm: Control = _hud.get("_full_map")
+	var notice := _hud.find_child("ArrivalNotice", true, false) as Control
+	_check(notice != null and not notice.visible, "HUD tem o aviso de chegada (oculto)")
+	if notice == null:
+		return
+	if fm.call("is_open"):
+		fm.call("close")
+	gps.clear()
+	await _pose(Vector3(-16.0, 0.1, 6.0), -PI * 0.5)
+	gps.set_destination(_player.global_position, _poi("Praça Norte"))
+	await _hud_tick()
+	_check(gps.is_active() and not notice.visible, "Longe do pino, o destino continua ativo")
+	var pin := gps.destination_point(_player.global_position)
+	await _pose(Vector3(pin.x + 4.0, 0.1, pin.y), -PI * 0.5)
+	await _hud_tick()
+	var fill := _minimap.get_node("MinimapViewport").get_node_or_null("RouteFill") as MeshInstance3D
+	var dp := fm.find_child("DestinationPanel", true, false) as Control
+	_check(not gps.is_active() and notice.visible
+			and ((notice.get_node("Text") as Label).text == "Você chegou")
+			and (fill == null or not fill.visible),
+		"Chegou: rota e pino somem dos mapas e a HUD mostra \"Você chegou\"")
+	fm.call("open")
+	await _settle(3)
+	_check(not dp.visible, "Depois de chegar, o painel DESTINO some")
+	fm.call("close")
+	await create_timer(3.0 + 0.3).timeout
+	_check(not notice.visible, "O aviso some depois de 3 s")
+	# Destino marcado a 3 m com o mapa aberto: fica até o mapa fechar.
+	fm.call("open")
+	await _settle(3)
+	var here := _player.global_position
+	gps.set_destination(here, {"id": -1, "free": true, "name": "Destino marcado",
+		"pos": Vector3(here.x + 3.0, 0.0, here.z)})
+	await _hud_tick()
+	var near_active := gps.is_active()
+	_check(near_active and not notice.visible, "Com o mapa aberto, um destino a 3 m não some")
+	fm.call("close")
+	await _hud_tick()
+	_check(not gps.is_active() and notice.visible, "Ao fechar o mapa, o destino a 3 m é limpo com \"Você chegou\"")
+	# Novo destino depois de chegar: rota de novo e a chegada vale outra vez.
+	gps.set_destination(_player.global_position, _poi("Praça Sul"))
+	await _hud_tick()
+	_check(gps.is_active() and gps.route_line().get("valid", false),
+		"Novo destino depois de chegar: nova rota")
+	var pin2 := gps.destination_point(_player.global_position)
+	await _pose(Vector3(pin2.x, 0.1, pin2.y + 3.0), -PI * 0.5)
+	await _hud_tick()
+	_check(not gps.is_active(), "A chegada vale de novo para o novo destino")
+	gps.clear()
+	await _pose(Vector3(-16.0, 0.1, 6.0), -PI * 0.5)
+
+
+## Alguns quadros + um ciclo da HUD (o GPS da HUD roda a cada 0,1 s de jogo).
+func _hud_tick() -> void:
+	await _settle(4)
+	_hud.call("_update_gps_label")
+	await process_frame

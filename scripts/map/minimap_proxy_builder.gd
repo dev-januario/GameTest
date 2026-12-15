@@ -4,11 +4,12 @@ class_name MinimapProxyBuilder
 ##
 ## O minimapa é um SubViewport com `own_world_3d = true`: ele tem o próprio
 ## mundo, só com as peças que importam para se localizar (terra, quadras,
-## praças, água, vias). Nada de calçada, faixa, árvore, poste ou prédio, e
+## praças, água, vias com os traços de faixa, pegadas PLANAS dos prédios).
+## Nada de calçada, faixa de pedestre, árvore, poste ou prédio em volume, e
 ## nada de luz, sombra ou névoa — custo baixíssimo em PC básico.
 ##
-## Estilo: paleta clara do MapStyle (a mesma do mapa completo). As vias são
-## faixas brancas com contorno cinza-azulado: cada via entra duas vezes, numa
+## Estilo: cartografia escura do MapStyle (a mesma do mapa completo). As vias
+## são faixas grafite com borda mais clara: cada via entra duas vezes, numa
 ## camada de contorno (mais larga) e numa de preenchimento por cima. Como TODOS
 ## os contornos ficam abaixo de TODOS os preenchimentos, os cruzamentos saem
 ## limpos, sem linhas cortando a pista.
@@ -29,12 +30,17 @@ const PRIORITY := {
 	"IslandLand": -85,
 	"Blocks": -70,
 	"Parks": -65,
+	"BuildingEdge": -63,
+	"Buildings": -62,
 	"SeaWall": -60,
 	"Railways": -50,
 	"RoadOutline": -40,
 	"RoadFill": -30,
 	"MedianOutline": -25,
 	"MedianFill": -24,
+	"LaneDash": -5,
+	"LaneCentre": -4,
+	"RouteGlow": 5,
 	"RouteOutline": 10,
 	"RouteFill": 20,
 	"Halo": 30,
@@ -48,12 +54,17 @@ const LAYER_COLOR := {
 	"IslandLand": MapStyle.LAND,
 	"Blocks": MapStyle.BLOCK,
 	"Parks": MapStyle.PARK,
+	"BuildingEdge": MapStyle.BUILDING_EDGE,
+	"Buildings": MapStyle.BUILDING,
 	"SeaWall": MapStyle.COAST_LINE,
 	"Railways": MapStyle.RAILWAY,
 	"RoadOutline": MapStyle.ROAD_OUTLINE,
 	"RoadFill": MapStyle.ROAD_FILL,
 	"MedianOutline": MapStyle.ROAD_OUTLINE,
 	"MedianFill": MapStyle.MEDIAN_FILL,
+	"LaneDash": MapStyle.LANE_DASH_OPAQUE,
+	"LaneCentre": MapStyle.LANE_CENTRE_OPAQUE,
+	"RouteGlow": MapStyle.ROUTE_GLOW_OPAQUE,
 	"RouteOutline": MapStyle.ROUTE_OUTLINE,
 	"RouteFill": MapStyle.ROUTE,
 	"Halo": MapStyle.HALO,
@@ -62,6 +73,11 @@ const LAYER_COLOR := {
 ## Meta da raiz com a lista de materiais (para o minimapa ajustar o
 ## esmaecimento conforme o zoom).
 const META_MATERIALS := "map_materials"
+## Largura dos traços de faixa no minimapa (m): mais largos que a pintura real
+## para não sumirem na distância da câmera.
+const LANE_MARK_W := 0.35
+## Borda sutil das pegadas dos prédios (m, de cada lado).
+const BUILDING_EDGE_M := 0.6
 
 
 ## Material de uma camada do mapa (sem luz, sem profundidade, com esmaecimento).
@@ -87,10 +103,38 @@ static func build(data: CityMapData, viewport: SubViewport) -> Node3D:
 	_build_water(data, root, mats)
 	_build_island_land(data, root, mats)
 	_build_blocks(data, root, mats)
+	var marks := MapMarkings.new()
+	marks.setup(data)
+	_build_buildings(marks, root, mats)
 	_build_sea_wall(data, root, mats)
 	_build_railways(data, root, mats)
 	_build_roads(data, root, mats)
+	_build_lane_marks(marks, root, mats)
 	return root
+
+
+## Pegadas planas dos prédios: borda (retângulo cheio) e preenchimento um pouco
+## menor por cima — 2 MultiMeshes no total.
+static func _build_buildings(marks: MapMarkings, root: Node3D, mats: Array[ShaderMaterial]) -> void:
+	if marks.buildings.is_empty():
+		return
+	var fills: Array[Rect2] = []
+	for r in marks.buildings:
+		fills.append(r.grow(-minf(BUILDING_EDGE_M, minf(r.size.x, r.size.y) * 0.2)))
+	_mm_rects(root, marks.buildings, -0.036, "BuildingEdge", mats)
+	_mm_rects(root, fills, -0.035, "Buildings", mats)
+
+
+## Traços de faixa e linhas centrais (MapMarkings): 2 MultiMeshes.
+static func _build_lane_marks(marks: MapMarkings, root: Node3D, mats: Array[ShaderMaterial]) -> void:
+	var dash_quads: Array[PackedVector2Array] = []
+	for seg in marks.dashes:
+		dash_quads.append(segment_quad(seg[0], seg[1], LANE_MARK_W, 0.0))
+	var centre_quads: Array[PackedVector2Array] = []
+	for seg in marks.centre_lines:
+		centre_quads.append(segment_quad(seg[0], seg[1], LANE_MARK_W, 0.0))
+	_mm_quads(root, dash_quads, -0.004, "LaneDash", mats)
+	_mm_quads(root, centre_quads, -0.003, "LaneCentre", mats)
 
 
 static func _build_water(data: CityMapData, root: Node3D, mats: Array[ShaderMaterial]) -> void:
